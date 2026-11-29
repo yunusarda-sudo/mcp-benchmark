@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-4080_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-4776_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://yunusarda-sudo.github.io/mcp-benchmark/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -197,16 +197,16 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-11-28 | [**On 문서**](https://github.com/on-munseo/on-munseo.github.io) · `io.github.on-munseo/on-document` | `A` | 92 | 39 | [json](registry/servers/io-github-on-munseo-on-document.json) |
-| 2026-11-28 | **EnterTAO — Bittensor Service Registry** · `com.entertao/registry` | `A` | 93 | 11 | [json](registry/servers/com-entertao-registry.json) |
-| 2026-11-28 | [**TrueInterview**](https://github.com/kevin-2023-code/job-agent) · `io.trueinterview/trueinterview` | `B` | 87 | 40 | [json](registry/servers/io-trueinterview-trueinterview.json) |
-| 2026-11-28 | **Allureve shop search** · `uk.co.allureve/search` | `B` | 84 | 1 | [json](registry/servers/uk-co-allureve-search.json) |
-| 2026-11-28 | [**Agent Desk**](https://github.com/yellowstake/agent-desk) · `com.yellowstake/agent-desk` | `A` | 90 | 7 | [json](registry/servers/com-yellowstake-agent-desk.json) |
-| 2026-11-28 | [**TraceCheck**](https://github.com/TGS-checker/tracecheck-mcp) · `io.github.TGS-checker/tracecheck` | `C` | 76 | 2 | [json](registry/servers/io-github-tgs-checker-tracecheck.json) |
-| 2026-11-28 | **SalesSignals: UK public sector IT contract awards** · `io.salessignals/awards` | `A` | 89 | 5 | [json](registry/servers/io-salessignals-awards.json) |
-| 2026-11-28 | [**Cloud FinOps Skill &amp; MCP**](https://github.com/OptimNow/cloud-finops-skills) · `io.github.OptimNow/cloud-finops` | `C` | 66 | 7 | [json](registry/servers/io-github-optimnow-cloud-finops.json) |
-| 2026-11-28 | **Jammin** · `chat.jammin/rooms` | `A` | 93 | 19 | [json](registry/servers/chat-jammin-rooms.json) |
-| 2026-11-28 | **Find It Differently** · `com.finditdifferently/tours` | `A+` | 96 | 3 | [json](registry/servers/com-finditdifferently-tours.json) |
+| 2026-11-29 | [**Clipform**](https://github.com/clipform/mcp-server) · `io.github.Clipform/mcp-server` | `A` | 88 | 30 | [json](registry/servers/io-github-clipform-mcp-server.json) |
+| 2026-11-29 | **AdvancedTCG Pokémon card catalog** · `com.advancedtcg/catalog` | `A` | 94 | 6 | [json](registry/servers/com-advancedtcg-catalog.json) |
+| 2026-11-29 | [**CookiesForAI**](https://github.com/cookiesforai/mcp) · `app.cookiesforai/mcp` | `A` | 90 | 10 | [json](registry/servers/app-cookiesforai-mcp.json) |
+| 2026-11-29 | **Marketgenius** · `app.marketgenius/mcp` | `A` | 93 | 17 | [json](registry/servers/app-marketgenius-mcp.json) |
+| 2026-11-29 | **OSINTtools.io** · `io.osinttools/osint-tools` | `B` | 87 | 15 | [json](registry/servers/io-osinttools-osint-tools.json) |
+| 2026-11-29 | [**sevdesk MCP by usefulapi**](https://github.com/m190/usefulapi-mcp) · `io.usefulapi/sevdesk` | `A+` | 96 | 28 | [json](registry/servers/io-usefulapi-sevdesk.json) |
+| 2026-11-29 | **Recall Canary** · `com.recallcanary/recall-canary` | `B` | 82 | 2 | [json](registry/servers/com-recallcanary-recall-canary.json) |
+| 2026-11-29 | **DMARC checker, SPF and DKIM check + is this email spoofed** · `work.agentexchange/dmarc-spf-checker` | `A+` | 96 | 3 | [json](registry/servers/work-agentexchange-dmarc-spf-checker.json) |
+| 2026-11-29 | **Bot Town: DMARC checker, SPF and DKIM, email spoof check** · `work.agentexchange/bot-town` | `A+` | 95 | 10 | [json](registry/servers/work-agentexchange-bot-town.json) |
+| 2026-11-29 | **Sakina talbina guides** · `com.sakinafoods/guides-mcp` | `A` | 93 | 3 | [json](registry/servers/com-sakinafoods-guides-mcp.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top Synced Servers
@@ -217,23 +217,23 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 | 1 | **Sidetrip GitHub** · `ai.sidetrip.connect/github` | `A+` | 100 | 6 | 163 | [json](registry/servers/ai-sidetrip-connect-github.json) |
 | 2 | **Sidetrip Hacker News** · `ai.sidetrip.connect/hackernews` | `A+` | 100 | 5 | 142 | [json](registry/servers/ai-sidetrip-connect-hackernews.json) |
 | 3 | **Sidetrip demo: Less Annoying CRM** · `ai.sidetrip.connect/lacrm` | `A+` | 100 | 2 | 189 | [json](registry/servers/ai-sidetrip-connect-lacrm.json) |
-| 4 | **Game Chronica** · `com.gamechronica/gamechronica` | `A+` | 100 | 3 | 146 | [json](registry/servers/com-gamechronica-gamechronica.json) |
-| 5 | [**Wigoo**](https://github.com/youssbim/wigoo-mcp) · `com.getwigoo/wigoo` | `A+` | 100 | 4 | 222 | [json](registry/servers/com-getwigoo-wigoo.json) |
-| 6 | [**LifeVerse Product Discovery**](https://github.com/lifeversegu/lifeverse-mcp) · `com.gufreelancer.lifeverse/public-catalog` | `A+` | 100 | 4 | 110 | [json](registry/servers/com-gufreelancer-lifeverse-public-catalog.json) |
-| 7 | **QIXUA China-EU Trade, Supplier Risk &amp; China Proxy MCP** · `com.hainanqingxuan/china-eu-trade-mcp` | `A+` | 100 | 5 | 371 | [json](registry/servers/com-hainanqingxuan-china-eu-trade-mcp.json) |
-| 8 | **Injection Check** · `com.injectioncheck/injectioncheck` | `A+` | 100 | 1 | 197 | [json](registry/servers/com-injectioncheck-injectioncheck.json) |
-| 9 | **It's My Life Dog video info** · `com.itsmylifedog/video` | `A+` | 100 | 4 | 107 | [json](registry/servers/com-itsmylifedog-video.json) |
-| 10 | **GiftBack** · `com.joingiftback/giftback` | `A+` | 100 | 3 | 250 | [json](registry/servers/com-joingiftback-giftback.json) |
-| 11 | **Klarum** · `com.klarum/klarum` | `A+` | 100 | 3 | 110 | [json](registry/servers/com-klarum-klarum.json) |
-| 12 | [**PayCall hotline data**](https://github.com/paycallteam/hotline-data) · `com.pay-call/hotlines` | `A+` | 100 | 4 | 217 | [json](registry/servers/com-pay-call-hotlines.json) |
-| 13 | **ScanGoal** · `com.scangoal/mcp` | `A+` | 100 | 5 | 116 | [json](registry/servers/com-scangoal-mcp.json) |
-| 14 | **トゥーンエル** · `com.tooneru/manga` | `A+` | 100 | 6 | 128 | [json](registry/servers/com-tooneru-manga.json) |
-| 15 | **VIN Decoder by Underwriters Technologies** · `com.undtec/vin` | `A+` | 100 | 1 | 103 | [json](registry/servers/com-undtec-vin.json) |
+| 4 | **CentsPerPage** · `com.centsperpage/printer-cartridges` | `A+` | 100 | 4 | 133 | [json](registry/servers/com-centsperpage-printer-cartridges.json) |
+| 5 | **Firstline Restoration Tools** · `com.firstlinerestoration/tools` | `A+` | 100 | 12 | 219 | [json](registry/servers/com-firstlinerestoration-tools.json) |
+| 6 | **Game Chronica** · `com.gamechronica/gamechronica` | `A+` | 100 | 3 | 146 | [json](registry/servers/com-gamechronica-gamechronica.json) |
+| 7 | [**Wigoo**](https://github.com/youssbim/wigoo-mcp) · `com.getwigoo/wigoo` | `A+` | 100 | 4 | 222 | [json](registry/servers/com-getwigoo-wigoo.json) |
+| 8 | [**LifeVerse Product Discovery**](https://github.com/lifeversegu/lifeverse-mcp) · `com.gufreelancer.lifeverse/public-catalog` | `A+` | 100 | 4 | 110 | [json](registry/servers/com-gufreelancer-lifeverse-public-catalog.json) |
+| 9 | **QIXUA China-EU Trade, Supplier Risk &amp; China Proxy MCP** · `com.hainanqingxuan/china-eu-trade-mcp` | `A+` | 100 | 5 | 371 | [json](registry/servers/com-hainanqingxuan-china-eu-trade-mcp.json) |
+| 10 | **Injection Check** · `com.injectioncheck/injectioncheck` | `A+` | 100 | 1 | 197 | [json](registry/servers/com-injectioncheck-injectioncheck.json) |
+| 11 | **It's My Life Dog video info** · `com.itsmylifedog/video` | `A+` | 100 | 4 | 107 | [json](registry/servers/com-itsmylifedog-video.json) |
+| 12 | **GiftBack** · `com.joingiftback/giftback` | `A+` | 100 | 3 | 250 | [json](registry/servers/com-joingiftback-giftback.json) |
+| 13 | **Kidincare** · `com.kidincare/kidincare` | `A+` | 100 | 4 | 136 | [json](registry/servers/com-kidincare-kidincare.json) |
+| 14 | **Klarum** · `com.klarum/klarum` | `A+` | 100 | 3 | 110 | [json](registry/servers/com-klarum-klarum.json) |
+| 15 | **Oh My Product docs** · `com.ohmyproduct/docs` | `A+` | 100 | 3 | 119 | [json](registry/servers/com-ohmyproduct-docs.json) |
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**4080 servers · 58524 tools · last sync 2026-11-28.**
-Last run: 76542 registry entries scanned, 45866 auth-free remote candidates, 922 returned tools, 549 required authentication, 29 failed (probe cap reached).
+**4776 servers · 66650 tools · last sync 2026-11-29.**
+Last run: 77270 registry entries scanned, 46378 auth-free remote candidates, 926 returned tools, 539 required authentication, 35 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 

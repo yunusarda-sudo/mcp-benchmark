@@ -1,0 +1,107 @@
+{
+  "$schema": "../schema.json",
+  "name": "work.duebuddy/invoices",
+  "category": "Finance, Crypto & Web3",
+  "description": "Read supplier invoices (PDF, photo, XML) and return fields plus a DATEV/1C/CSV file.",
+  "repository": "https://github.com/ANTONDrakon/duebuddy-mcp",
+  "tools": [
+    {
+      "name": "parse_invoice",
+      "description": "Reads ONE incoming supplier invoice and returns a job id for polling.\n\nUse when: the user has a single invoice (PDF, photo, scan, XML e-invoice or QR bill) and wants supplier, invoice number, dates, amounts, VAT or line items extracted.\nDo not use when: the user asks to ISSUE an invoice, to send a payment, or to post entries into DATEV/1C — this tool only reads documents. For several documents call it once per document; the returned job ids can be polled independently.\n\nSide effects and cost: the document is downloaded and queued. XML and QR invoices are parsed by code and cost nothing; scans and photos cost 0.07 EUR per page, charged to the prepaid balance. Not idempotent: each call creates a new job and a new charge for scans.\n\nParameter interactions and edge cases: the same file parsed twice returns the existing job with charged=false instead of billing twice, so retrying after a client timeout is safe — and the second call's country is ignored, the first profile wins. Per API key there is a request rate limit and a cap of 3 parses in flight; exceeding either returns 429 with Retry-After, which is a throttle, not a billing error. country changes field names and tax checks, never the price.\n\nReturns: {ok, job_id, status}. Next step: call get_result with that job_id.",
+      "inputSchema": {
+        "properties": {
+          "file_url": {
+            "description": "Public https URL of exactly ONE invoice file hosted on duebuddy.work, for example https://duebuddy.work/files/invoice-218.pdf. Allowed endings: .pdf, .jpg, .jpeg, .png, .xml, .xlsx, .xls, .csv. http links and other hosts are rejected with an error; upload the file in the DueBuddy cabinet first to get a link.",
+            "title": "File Url",
+            "type": "string"
+          },
+          "country": {
+            "default": "de",
+            "description": "Two-letter parsing profile that selects field names and tax rules: de, fr, it, pl, ru, kz, by, us, ae, sa, ua, ge. Defaults to de. Does not change the price; a wrong profile returns plausible but mislabelled fields.",
+            "title": "Country",
+            "type": "string"
+          },
+          "api_key": {
+            "default": "",
+            "description": "DueBuddy API key (starts with dd_). Omit it when the server was added with an X-Api-Key header or DUEBUDDY_API_KEY is set; the call returns api_key_required when no key is available anywhere.",
+            "title": "Api Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_url"
+        ],
+        "type": "object",
+        "title": "parse_invoiceArguments"
+      }
+    },
+    {
+      "name": "get_result",
+      "description": "Returns the result of a parse job started by parse_invoice: structured fields (supplier, invoice number, dates, net/VAT/gross, currency, line items) plus export links for accounting systems.\n\nUse when: you already have a job_id and want its status or its extracted data.\nDo not use when: you have no job_id yet — start with parse_invoice. Do not poll in a tight loop: one call every few seconds is enough, text PDFs and XML usually finish in under a minute.\n\nSide effects and cost: none. Does not touch the prepaid balance, so repeated polling is free; a failed job stays failed.\n\nParameter interactions and edge cases: job_id belongs to the key that created it, so a job started with one key is invisible to another. A pasted URL or a document id from another system returns 404 rather than a guess. A job that failed stays failed — polling it again will not resurrect it; start a new parse_invoice call instead.\n\nReturns: {ok, result}, where result.status is queued, processing, done or failed; on done it also carries fields and export links.",
+      "inputSchema": {
+        "properties": {
+          "job_id": {
+            "description": "Job identifier from the parse_invoice response, for example \"2507\". Scoped to the API key that created it: another key gets 404. Accepts the numeric id, not a URL.",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "api_key": {
+            "default": "",
+            "description": "DueBuddy API key (starts with dd_). Omit it when the server was added with an X-Api-Key header or DUEBUDDY_API_KEY is set. Must be the same key that started the job.",
+            "title": "Api Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "type": "object",
+        "title": "get_resultArguments"
+      }
+    },
+    {
+      "name": "get_balance",
+      "description": "Shows how many scanned pages are left on the prepaid balance for this API key.\n\nUse when: before a batch of scans or photos, or when parse_invoice answered insufficient_balance and the remaining amount must be confirmed.\nDo not use when: the user asks about invoice content — that is get_result.\n\nSide effects and cost: none. The number comes from the same counter that blocks parsing, so it can change between two calls while a batch is running.\n\nParameter interactions and edge cases: this is the same counter that blocks parsing, so a balance of zero makes the next parse_invoice fail with insufficient_balance and a topup_link is the only way forward. Two keys of one account see the same number, because usage is counted per account. The number can drop between two calls while a batch runs, and pages parsed on the free cabinet allowance are not part of it.\n\nReturns: {ok, balance} with remaining pages and the current plan.",
+      "inputSchema": {
+        "properties": {
+          "api_key": {
+            "default": "",
+            "description": "DueBuddy API key (starts with dd_). Omit it when the server was added with an X-Api-Key header or DUEBUDDY_API_KEY is set; the call returns api_key_required instead of raising.",
+            "title": "Api Key",
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "title": "get_balanceArguments"
+      }
+    },
+    {
+      "name": "topup_link",
+      "description": "Returns the page where the prepaid balance can be topped up, plus the minimum amount.\n\nUse when: the balance is empty or too low for the documents the user wants to process.\nDo not use when: the balance is sufficient — check it with get_balance first.\n\nSide effects and cost: none. The call only builds a link; the payment happens in the browser and is handled by the payment provider, never by this server.\n\nParameter interactions and edge cases: amount_eur is echoed back only; a value outside 8..5000 is rejected by parameter validation before the call runs. The returned url is a pricing page, not a payment link tied to a sum — the user chooses the amount there. Calling it repeatedly returns the same page and creates no orders.\n\nReturns: {ok, url, minimum_eur}.",
+      "inputSchema": {
+        "properties": {
+          "amount_eur": {
+            "default": 8,
+            "description": "Planned top-up in euro, minimum 8, maximum 5000, default 8. Informational only: it does not create an order or reserve money, it is echoed back in requested_eur so the assistant can show the user what was intended.",
+            "maximum": 5000,
+            "minimum": 8,
+            "title": "Amount Eur",
+            "type": "number"
+          }
+        },
+        "type": "object",
+        "title": "topup_linkArguments"
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "work.duebuddy/invoices",
+    "version": "1.1.1",
+    "remoteUrl": "https://duebuddy.work/mcp",
+    "publishedAt": "2026-11-17T09:32:57.061549Z",
+    "fetchedAt": "2026-11-29T10:05:39.186Z",
+    "toolsSha256": "e6b7d38960929b79c55071eefbb067d61eb6fdda32f42048847bef587bce684f"
+  }
+}

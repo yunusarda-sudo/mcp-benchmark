@@ -1,0 +1,255 @@
+{
+  "$schema": "../schema.json",
+  "name": "dev.vetagent/vetagent",
+  "category": "AI, LLMs & Agents",
+  "description": "Check token risk across 8 chains. Sell simulations cover Ethereum, BSC and Base. No API key.",
+  "repository": "https://github.com/jakegu1/vetagent",
+  "tools": [
+    {
+      "name": "assess_token_risk",
+      "description": "Safety check to run BEFORE buying, holding, or recommending a token. Returns an actionable verdict (low / medium / high / unknown), a 0-100 risk score, and the individual signals behind it.\nCovers on every chain: liquidity depth, trading-pair age, cross-chain presence, same-ticker impersonation.\nCovers on Ethereum, BSC and Base only: sell simulation (honeypot detection, buy/sell/transfer taxes), whether the contract is open source, and the aggregate verdicts of upstream security scanners.\nCovers on Solana: the mint/freeze authority, the RugCheck score, and the SPL Token-2022 extension block -- non-transferable, frozen-by-default, transfer fee (with its cap), permanent delegate, transfer hook, pausable, close authority, scaled balances and interest-bearing balances. Every other extension the report carries is named in the answer with the reason it is not scored, so silence about one means it was considered, not that it went unread.\nA compatible chain_hint is a network preference. If the initial market listing contains only other networks, VetAgent checks the preferred network first. When a different market is used, network_selection and the recommendation identify the scope of the rating. That rating does not cover the requested network.\nNo sell simulation runs on Solana, nor on the four other EVM chains accepted as a chain_hint (polygon, arbitrum, optimism, avalanche): nothing there tests whether a holder can sell, so the answer comes back 'unknown' rather than 'low'. On Solana, holder concentration is reported only when RugCheck supplies a holder list; missing lists remain a coverage gap. Identified liquidity-pool accounts are excluded when matching identities are available; otherwise the reported share may include pools. This check is unavailable on EVM.\nIMPORTANT: risk_level 'unknown' means a critical check could not be completed. It is NOT a low-risk result and must not be used to justify a trade; evidence.data_gaps lists exactly what was missing, and unknown_kind says whose gap it is: 'infrastructure' and 'mixed' mean an upstream of ours failed and come with next_action 'retry' and retry_after_seconds (in a 'mixed' answer the rest was worked out without that upstream, so the retry can change any of it); 'coverage' comes with 'abstain'. 'confidence' measures how complete the input data was, not how safe the token is.\nevidence.pool_link compares the final displayed market with the source-reported pool of the adopted simulator response. same/different describe those identities; unknown means the comparison could not be established. This does not compare a discovered or alerted pool, and same does not establish a successful simulation.\nReports observable on-chain risk only. Not financial advice, does not size positions, and cannot see off-chain risk such as team behaviour, social engineering, or a rug executed through governance. Treat 'low' as 'no fatal signal found in the checks that ran', never as 'safe to buy'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Token contract address: ERC-20 (0x + 40 hex) or Solana (base58)"
+          },
+          "chain_hint": {
+            "type": "string",
+            "description": "Optional chain name (ethereum / bsc / base / polygon / arbitrum / solana). Strongly recommended: Ethereum forks such as PulseChain inherit contract addresses, so the same address exists on several chains at wildly different prices. Without it, an answer covers one chain -- the one holding the most depth -- and names it."
+          },
+          "verbose": {
+            "type": "boolean",
+            "default": false,
+            "description": "Return full upstream evidence. Off by default to save tokens."
+          }
+        },
+        "required": [
+          "address"
+        ]
+      }
+    },
+    {
+      "name": "get_token_liquidity",
+      "description": "Liquidity snapshot for a token's primary trading pair: price, 24h volume, pair count and the chains it trades on. Optional trade_activity reports buys plus sells in the last hour and the preceding five hours from that selected pool's raw integer counts. Missing counts are omitted; observed zeros remain zero.\nSet include_known_address_balances to true to read the selected pool and canonical zero/dead addresses at one verified block on Ethereum, BSC or Base. Percentages use the token's totalSupply at that block. Partial results identify missing reads. These are token balances, without attribution to an owner, lock or burn.\nchain_hint is a network preference. If only other networks appear in the initial listing, VetAgent checks the requested network before returning another market. When present, network_selection explains the requested lookup and returned scope. A market from another network is reported separately from any requested-network change.\nFor native change estimates, pass the previous comparison_context unchanged (or [] to start). The server selects the latest comparable client observation with the same token, chain, complete pool or market ID and provider, and separately discloses a change from the most recent selected pool. It never subtracts different pools or providers, and refuses stale fallback. Context is bounded client observation, not signed service history. No server history is stored. Legacy calls remain snapshots. The local examples/liquidity_compare.py CLI remains available for saved replies. Qualified Ethereum Curve and Balancer markets may use best_pair_market_id in place of best_pair_address. Carry the entire DexScreener ID for rechecks and never use its components to address a contract or run a simulation. Keep best_pair_dex in Balancer observations. They may identify a market with no USD estimate, without replacing an earlier numeric baseline. checked_at is reply time. market_retrieved_at is when VetAgent obtained the selected estimate and may precede the reply for cached data. If no newer market retrieval is confirmed, the comparison returns no_new_market_data and keeps the baseline.\nCheck 'status' before using the numbers. 'ok' means usable upstream data, not independently verified reserves or executable sell depth. The optional liquidity_reserve_check marker says 'not_checkable' when a positive selected estimate has no computable reserve cap. A missing marker never asserts that reserves, prices or an exit trade were independently verified. 'unavailable' means the upstream request failed, which does NOT mean the token has no liquidity. 'not_found' means no trading pair exists for this address at all. 'unpriced' means pairs exist but no source has costed them, so liquidity_usd is null and the depth is unknown -- this is NOT a report of zero liquidity. 'drained' means the USD liquidity estimates for the returned market scope are zero, including estimates capped by reserve evidence. A drained result with a complete pool ID, chain and provider can participate in a same-pool recheck. This identity is included only for a single pool whose provider reported zero.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Token contract address"
+          },
+          "chain_hint": {
+            "type": "string",
+            "description": "Optional network preference; inspect network_selection if returned."
+          },
+          "comparison_context": {
+            "type": "array",
+            "maxItems": 8,
+            "description": "Optional client-carried observations, at most 8 and 8192 UTF-8 JSON bytes. Pass a prior comparison_context unchanged, or [] to start. These are client observations, not signed service records. An identified drained observation has a numeric USD estimate of zero. An unpriced Balancer observation can identify a market and has a null USD estimate. No server history is stored.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "status",
+                "address",
+                "best_pair_chain",
+                "source",
+                "checked_at",
+                "liquidity_usd"
+              ],
+              "oneOf": [
+                {
+                  "required": [
+                    "best_pair_address"
+                  ]
+                },
+                {
+                  "required": [
+                    "best_pair_market_id"
+                  ]
+                }
+              ],
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "ok",
+                    "drained",
+                    "unpriced"
+                  ]
+                },
+                "address": {
+                  "type": "string",
+                  "maxLength": 66
+                },
+                "best_pair_chain": {
+                  "type": "string",
+                  "enum": [
+                    "ethereum",
+                    "bsc",
+                    "base",
+                    "polygon",
+                    "arbitrum",
+                    "optimism",
+                    "avalanche",
+                    "solana"
+                  ]
+                },
+                "best_pair_address": {
+                  "type": "string",
+                  "maxLength": 66
+                },
+                "best_pair_market_id": {
+                  "type": "string",
+                  "minLength": 128,
+                  "maxLength": 128,
+                  "pattern": "^0x[0-9a-fA-F]{40}(?:-0x[0-9a-fA-F]{40}){2}$",
+                  "description": "Full DexScreener Ethereum Curve or Balancer market ID. For market rechecks only."
+                },
+                "best_pair_dex": {
+                  "const": "balancer"
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "dexscreener",
+                    "geckoterminal",
+                    "coingecko"
+                  ]
+                },
+                "checked_at": {
+                  "type": "string",
+                  "maxLength": 32
+                },
+                "liquidity_usd": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "required": [
+                      "best_pair_market_id"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "best_pair_chain": {
+                        "const": "ethereum"
+                      },
+                      "source": {
+                        "const": "dexscreener"
+                      }
+                    }
+                  },
+                  "else": {
+                    "not": {
+                      "required": [
+                        "best_pair_dex"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "status": {
+                        "const": "unpriced"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "best_pair_dex"
+                    ],
+                    "properties": {
+                      "liquidity_usd": {
+                        "type": "null"
+                      }
+                    }
+                  },
+                  "else": {
+                    "properties": {
+                      "liquidity_usd": {
+                        "type": "number"
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "status": {
+                        "const": "drained"
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "liquidity_usd": {
+                        "const": 0
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "include_known_address_balances": {
+            "type": "boolean",
+            "default": false,
+            "description": "Opt in to a fixed-block public node read."
+          }
+        },
+        "required": [
+          "address"
+        ]
+      }
+    },
+    {
+      "name": "find_new_hot_pools",
+      "description": "Scan a chain for the newest and most active trading pools, returning name, token_address, price, liquidity, 24h volume and pool age.\nFor active-pool queries, use listing=trending to select only the original trending listing before the limit. The default mixed view puts new pools first. Inspect pool_age_days, current liquidity and volume; trending, age and one liquidity observation do not establish sustained funding, exit availability or safety.\nDiscovery only. New pools carry inherently high risk and appearing here is NOT a safety endorsement. Pass assessment_args unchanged to assess_token_risk when present; when absent, do not guess an address or chain. This preserves a chain preference, not a strict chain lock: the engine may report another observed chain. Before using the result for this target, require evidence.chain_searched to match assessment_args.chain_hint. Assessment may select a different primary pool. It does not certify the exact discovered pool or authorize a trade. evidence.pool_link compares the final displayed market with the source-reported pool of the adopted simulator response, not the discovered or alerted pool. same does not prove that the discovered pool was simulated or that any simulation succeeded.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chain": {
+            "type": "string",
+            "default": "solana",
+            "description": "Chain name, e.g. solana / ethereum / base / bsc"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 10,
+            "minimum": 1,
+            "maximum": 50
+          },
+          "listing": {
+            "type": "string",
+            "enum": [
+              "mixed",
+              "trending"
+            ],
+            "default": "mixed",
+            "description": "mixed scans new then trending; trending scans only that listing."
+          }
+        }
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "dev.vetagent/vetagent",
+    "version": "0.2.1",
+    "remoteUrl": "https://vetagent.dev/mcp",
+    "publishedAt": "2026-11-28T15:34:40.335471Z",
+    "fetchedAt": "2026-11-29T10:05:39.186Z",
+    "toolsSha256": "9111e8c84d182ec04ffba52c98577c77eb3e718c4ccd84b303768a82a89eee8f"
+  }
+}

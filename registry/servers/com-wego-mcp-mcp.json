@@ -1,0 +1,1005 @@
+{
+  "$schema": "../schema.json",
+  "name": "com.wego.mcp/mcp",
+  "title": "Wego",
+  "category": "E-Commerce & Retail",
+  "description": "Search live flight and hotel prices on Wego. Get schedules, public holidays and booking links.",
+  "tools": [
+    {
+      "name": "flights_one_way_price",
+      "description": "Shows cheapest one-way flight prices across a date range. Returns daily prices with price band thresholds for comparison. Use with origin/destination IATA codes from places_find_location. Defaults to next 6 months if no dates provided.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$",
+            "description": "Departure city IATA code (e.g., LON, NYC, SIN)"
+          },
+          "destination": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$",
+            "description": "Arrival city IATA code (e.g., BKK, PAR, TYO)"
+          },
+          "startDate": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Start date (YYYY-MM-DD). Defaults to today."
+          },
+          "endDate": {
+            "$ref": "#/properties/startDate",
+            "description": "End date (YYYY-MM-DD). Defaults to 6 months from start."
+          },
+          "directOnly": {
+            "type": "boolean",
+            "default": false,
+            "description": "Show direct flights only"
+          },
+          "locale": {
+            "type": "string",
+            "description": "Locale for results (e.g., 'en', 'ar', 'zh'). If not provided, uses the locale from the user's settings. Supports BCP 47 format (e.g., 'ar-SA' resolves to 'ar')."
+          },
+          "currencyCode": {
+            "type": "string",
+            "description": "The currency the user pays in, as an ISO 4217 code (e.g. 'SAR', 'INR', 'USD'): the one they ask for, else the currency of their own country (siteCode). Do NOT take it from the destination: a user in India booking Dubai pays in 'INR'. Send the same code on every flight and hotel call in this conversation, searchId reads included."
+          }
+        },
+        "required": [
+          "origin",
+          "destination",
+          "currencyCode"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "flights_schedule",
+      "description": "Gets the current published timetable of nonstop flights between two cities: airlines, flight numbers, departure and arrival airports and times, duration, and operating periods (dates, weekdays and aircraft). Connecting flights are not listed: use flights_search for those and for fares on a date. Accepts city or airport IATA codes from places_find_location; an airport code gives its city's timetable. Results are paged: when metadata.hasMore is true, call again with page + 1. Optionally filter by airline code.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$",
+            "description": "Departure city or airport code (IATA, e.g., 'SIN' or 'LHR'). An airport code gives its city's timetable."
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$",
+            "description": "Arrival city or airport code (IATA, e.g., 'BKK' or 'LHR'). An airport code gives its city's timetable."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "description": "Page of flights, 1-based (default 1). Rarely needed: most routes fit on one page."
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "Flights per page (default and max 200). Use it to narrow a long answer."
+          },
+          "airline": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]{2}$",
+            "description": "Optional: Filter by airline code (2-letter IATA code, e.g., 'EK', 'SQ')"
+          },
+          "locale": {
+            "type": "string",
+            "description": "Locale for results (e.g., 'en', 'ar', 'zh'). If not provided, uses the locale from the user's settings. Supports BCP 47 format (e.g., 'ar-SA' resolves to 'ar')."
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "flights_search",
+      "description": "Searches for flights between airports or cities. Not for flight status, price tracking, visa information, bookings, or reservation management.\n\nPolling flow:\n1. Call with newSearch. It returns a searchId at once (status \"created\", pollAgainInSeconds: 5).\n2. Wait pollAgainInSeconds, then call with searchId. Status is \"incomplete\" (cheaper fares still arriving) or \"complete\".\n3. While status is \"incomplete\", wait pollAgainInSeconds and call again. Stop at \"complete\". After 3 reads, use the results you have.\nA search is complete about 30 seconds after it is created. After that, every read returns \"complete\" at once.\n\nRefinement: call with the searchId and new filters or sorting. They replace the previous filters and sorting entirely, so send again the ones to keep.\n\nDefaults: one date means one-way, a return date means round-trip. Omit filters when the user states no preference. Use a time range for an exact time (\"after 10pm\"). Use time blocks for a broad one: midnight 0-6h, morning 6-12h, afternoon 12-18h, night 18-24h.\n\nPaging: every searchId read returns metadata {page, pageSize, resultCount, totalCandidates, hasMore}. totalCandidates counts matching trips on all pages, resultCount this page. While hasMore is true, call with the same searchId, filters and sorting and page + 1. Featured trips appear on page 1 only. Labels (best_value, cheapest, cheapest_direct) are judged over all matching trips, not the page.\n\nEach trip leg has dayOffset: calendar days between the leg's local departure date and local arrival date (0 same day, 1 next day, -1 across the date line).\n\nFilter options: a page 1 read with searchId returns filterOptions with the airlines, alliances, bookingSites and stopoverAirports of this search. Later pages do not. The lists are partial while status is \"incomplete\" and final at \"complete\". Each entry is { code, name, price }, where price is the cheapest per-person price before filters. Each code is a valid value for the filter of the same name. Use these codes in filters instead of guessing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "searchId": {
+            "type": "string",
+            "description": "Reuse the searchId from a previous search when refining, filtering, sorting, or selecting."
+          },
+          "newSearch": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Departure IATA code (required for a new search when searchId is omitted)."
+              },
+              "to": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Arrival IATA code (required for a new search when searchId is omitted)."
+              },
+              "fromDate": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Departure date in YYYY-MM-DD (required for a new search when searchId is omitted)."
+              },
+              "toDate": {
+                "type": "string",
+                "description": "Return date in YYYY-MM-DD for round-trip searches. Omit entirely for one-way trips (do not send null or empty string)."
+              },
+              "adultsCount": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 9,
+                "default": 1,
+                "description": "Number of adult passengers (18+). Default: 1. Example: 'my wife and I' = 2 adults"
+              },
+              "childrenCount": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 8,
+                "default": 0,
+                "description": "Number of child passengers (2-17). Default: 0. Example: 'with my 5-year-old' = 1 child"
+              },
+              "infantsCount": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 8,
+                "default": 0,
+                "description": "Number of infant passengers (under 2 years). Default: 0. Typically on parent's lap"
+              },
+              "cabinClass": {
+                "type": "string",
+                "enum": [
+                  "economy",
+                  "premium_economy",
+                  "business",
+                  "first"
+                ],
+                "description": "Requested cabin class for the search",
+                "default": "economy"
+              }
+            },
+            "required": [
+              "from",
+              "to",
+              "fromDate"
+            ],
+            "additionalProperties": false,
+            "description": "Parameters required to create a new flight search when searchId is not provided. Include route (from/to), travel dates (fromDate/toDate in YYYY-MM-DD), and passenger counts. Use this to start a new Wego metasearch; omit when refining/polling an existing search via searchId."
+          },
+          "filters": {
+            "type": "object",
+            "properties": {
+              "airlines": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 2,
+                  "description": "2-letter IATA airline code"
+                },
+                "description": "2-letter IATA airline codes. e.g. ['SQ', 'UA', 'LH']"
+              },
+              "alliances": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "star_alliance",
+                    "oneworld",
+                    "skyteam"
+                  ]
+                },
+                "description": "Airline alliances. e.g. ['star_alliance', 'oneworld', 'skyteam']"
+              },
+              "stops": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "description": "Number of stops"
+                },
+                "description": "Number of stops. e.g. Direct flight = 0, 1 stop = [1], direct or 1 stop = [0, 1]"
+              },
+              "flightExperiences": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "no_overnight_flight",
+                    "no_long_stopover"
+                  ]
+                },
+                "description": "Flight experience preferences. e.g. ['no_overnight_flight', 'no_long_stopover']"
+              },
+              "originAirports": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "description": "Departure IATA airport code"
+                },
+                "description": "Filter by specific departure airports. e.g. ['JFK']"
+              },
+              "destinationAirports": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "description": "Arrival IATA airport code"
+                },
+                "description": "Filter by specific arrival airports. e.g. ['CDG']"
+              },
+              "stopoverAirports": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "description": "Stopover/Transit IATA airport code"
+                },
+                "description": "Include flights with layovers at these airports. e.g. ['DXB']"
+              },
+              "priceRange": {
+                "type": "object",
+                "properties": {
+                  "min": {
+                    "type": "number",
+                    "description": "Minimum price per person"
+                  },
+                  "max": {
+                    "type": "number",
+                    "description": "Maximum price per person"
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Budget filter (e.g., 'under $500' = {max: 500}). Per-person price in user's currency."
+              },
+              "outboundDepartureTimeBlocks": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "midnight",
+                    "morning",
+                    "afternoon",
+                    "night"
+                  ]
+                },
+                "description": "Filter outbound departure times. Use this to specify when you want to depart on the outgoing flight. e.g. ['morning', 'afternoon'] for departures before 6pm"
+              },
+              "outboundArrivalTimeBlocks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/properties/filters/properties/outboundDepartureTimeBlocks/items"
+                },
+                "description": "Filter outbound arrival times. Use this to specify when you want to arrive at your destination. e.g. ['morning', 'afternoon'] for arrivals before 6pm"
+              },
+              "inboundDepartureTimeBlocks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/properties/filters/properties/outboundDepartureTimeBlocks/items"
+                },
+                "description": "Filter return flight departure times for ROUND-TRIP searches. Use this to specify when you want the return leg to depart. e.g. ['morning', 'afternoon'] for departures before 6pm"
+              },
+              "inboundArrivalTimeBlocks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/properties/filters/properties/outboundDepartureTimeBlocks/items"
+                },
+                "description": "Filter return flight arrival times for ROUND-TRIP searches. Use this to specify when you want the return leg to arrive back. e.g. ['morning', 'afternoon'] for arrivals before 6pm"
+              },
+              "outboundDepartureTimeRange": {
+                "type": "object",
+                "properties": {
+                  "min": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1439,
+                    "description": "Start time in minutes from midnight (0-1439). Example: 480 = 8:00 AM"
+                  },
+                  "max": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1440,
+                    "description": "End time in minutes from midnight (0-1440). Example: 780 = 1:00 PM. Supports max=1440 for end-of-day (midnight). For midnight wraparound (e.g., 11pm-1am), max can be less than min."
+                  }
+                },
+                "required": [
+                  "min",
+                  "max"
+                ],
+                "additionalProperties": false,
+                "description": "Granular outbound departure time range in minutes from midnight. Use this for precise time filtering (e.g., {min: 480, max: 780} for 8:00 AM - 1:00 PM). Cannot be used with outboundDepartureTimeBlocks."
+              },
+              "outboundArrivalTimeRange": {
+                "$ref": "#/properties/filters/properties/outboundDepartureTimeRange",
+                "description": "Granular outbound arrival time range in minutes from midnight. Use this for precise time filtering. Cannot be used with outboundArrivalTimeBlocks."
+              },
+              "inboundDepartureTimeRange": {
+                "$ref": "#/properties/filters/properties/outboundDepartureTimeRange",
+                "description": "Granular return departure time range in minutes from midnight for ROUND-TRIP searches. Cannot be used with inboundDepartureTimeBlocks."
+              },
+              "inboundArrivalTimeRange": {
+                "$ref": "#/properties/filters/properties/outboundDepartureTimeRange",
+                "description": "Granular return arrival time range in minutes from midnight for ROUND-TRIP searches. Cannot be used with inboundArrivalTimeBlocks."
+              },
+              "bookingTypes": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "wego",
+                    "airline"
+                  ]
+                },
+                "description": "Booking channel - Book on Wego or direct with airline. e.g. ['wego', 'airline']"
+              },
+              "bookingSites": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "description": "Travel booking site"
+                },
+                "description": "Filter by specific travel booking sites. e.g. ['booking.com']"
+              },
+              "outboundTotalDurationRange": {
+                "type": "object",
+                "properties": {
+                  "min": {
+                    "type": "number",
+                    "description": "Minimum duration in minutes"
+                  },
+                  "max": {
+                    "type": "number",
+                    "description": "Maximum duration in minutes"
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Outbound flight duration filter (e.g., 'under 3 hours' = {max: 180}). Minutes."
+              },
+              "inboundTotalDurationRange": {
+                "type": "object",
+                "properties": {
+                  "min": {
+                    "type": "number",
+                    "description": "Minimum duration in minutes"
+                  },
+                  "max": {
+                    "type": "number",
+                    "description": "Maximum duration in minutes"
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Return flight duration filter (e.g., 'under 5 hours' = {max: 300}). Minutes. Round-trip only."
+              }
+            },
+            "additionalProperties": false,
+            "description": "Flight filters to apply. When used with searchId (refinement), filters completely replace the previous filters. To preserve existing filters like airlines or departure times, include them again along with any new filters."
+          },
+          "sorting": {
+            "type": "string",
+            "enum": [
+              "score_desc",
+              "price_asc",
+              "duration_asc",
+              "leg1_departure_time_asc",
+              "leg1_departure_time_desc",
+              "leg2_departure_time_asc",
+              "leg2_departure_time_desc"
+            ],
+            "default": "score_desc",
+            "description": "Sort order for results. Pass a single string value. Options: score_desc (recommended, default), price_asc (cheapest), duration_asc (fastest), leg1_departure_time_asc/desc (outbound departure), leg2_departure_time_asc/desc (return departure, round-trip only)."
+          },
+          "locale": {
+            "type": "string",
+            "description": "Locale for results (e.g., 'en', 'ar', 'zh'). If not provided, uses the locale from the user's settings. Supports BCP 47 format (e.g., 'ar-SA' resolves to 'ar')."
+          },
+          "currencyCode": {
+            "type": "string",
+            "description": "The currency the user pays in, as an ISO 4217 code (e.g. 'SAR', 'INR', 'USD'): the one they ask for, else the currency of their own country (siteCode). Do NOT take it from the destination: a user in India booking Dubai pays in 'INR'. Send the same code on every flight and hotel call in this conversation, searchId reads included."
+          },
+          "siteCode": {
+            "type": "string",
+            "pattern": "^(?:[A-Z]{2})?$",
+            "description": "The user's OWN country as an ISO 3166-1 alpha-2 code (e.g. 'SG', 'SA', 'IN'), when the conversation shows where the user is. It picks the Wego site that booking links open and the market prices come from. Do NOT take it from the departure, arrival or hotel city: a user in India searching London is still 'IN'. Omit it when unknown (default 'US'). Set it when the search is created; a searchId read keeps the search's site."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 1,
+            "description": "Page of trips a searchId read returns, 1-based (default 1, max 100)."
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 20,
+            "description": "Trips per page on a searchId read (default 20, max 50). Out-of-range or non-integer values are rejected, never clamped."
+          }
+        },
+        "required": [
+          "currencyCode"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "flights_search_anywhere",
+      "description": "Discovers cheapest flight destinations from an origin city when the user has no specific destination in mind. Use for open-ended queries like 'where should I go?', 'cheapest flights from Dubai', 'surprise me', or 'best deals from Singapore'. Returns up to 15 cheapest destinations with prices, airlines, and travel dates. Do NOT use when user has a specific destination — use flights_search instead. Use IATA city codes from places_find_location.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$",
+            "description": "Departure city IATA code (e.g., DXB, SIN, LON)"
+          },
+          "tripType": {
+            "type": "string",
+            "enum": [
+              "roundtrip",
+              "oneway"
+            ],
+            "default": "roundtrip",
+            "description": "Trip type: 'roundtrip' (default) or 'oneway'"
+          },
+          "departureDate": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Departure date (YYYY-MM-DD). Optional; API picks best dates if omitted."
+          },
+          "returnDate": {
+            "$ref": "#/properties/departureDate",
+            "description": "Return date (YYYY-MM-DD). Optional; ignored for oneway trips."
+          },
+          "locale": {
+            "type": "string",
+            "description": "Locale for results (e.g., 'en', 'ar', 'zh'). If not provided, uses the locale from the user's settings. Supports BCP 47 format (e.g., 'ar-SA' resolves to 'ar')."
+          },
+          "currencyCode": {
+            "type": "string",
+            "description": "The currency the user pays in, as an ISO 4217 code (e.g. 'SAR', 'INR', 'USD'): the one they ask for, else the currency of their own country (siteCode). Do NOT take it from the destination: a user in India booking Dubai pays in 'INR'. Send the same code on every flight and hotel call in this conversation, searchId reads included."
+          }
+        },
+        "required": [
+          "origin",
+          "currencyCode"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "places_get_nearest_airport",
+      "description": "Finds the nearest airport to given coordinates. Returns airport IATA code, name, and distance. Useful for determining departure airport when only coordinates are known.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "latitude": {
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90,
+            "description": "Latitude coordinate"
+          },
+          "longitude": {
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180,
+            "description": "Longitude coordinate"
+          },
+          "locale": {
+            "type": "string",
+            "description": "Locale for localized names (defaults to 'en')"
+          }
+        },
+        "required": [
+          "latitude",
+          "longitude"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "holidays_lookup",
+      "description": "Looks up public holidays for a country within a date range. Used for travel planning to find local holidays at the destination.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country_code": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{2}$",
+            "description": "ISO 3166-1 alpha-2 country code (e.g., 'SG', 'JP', 'US', 'TH')"
+          },
+          "start_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Start date for the holiday search range in YYYY-MM-DD format"
+          },
+          "end_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "End date for the holiday search range in YYYY-MM-DD format. The range covers at most 366 days."
+          },
+          "locale": {
+            "type": "string",
+            "description": "Locale for localized holiday names (e.g., 'en', 'ar'). Defaults to 'en'."
+          }
+        },
+        "required": [
+          "country_code",
+          "start_date",
+          "end_date"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "hotels_get_photos",
+      "description": "Gets photos for one or more hotels (up to 8), up to 3 per category: rooms, bathrooms, dining, amenities such as the pool and gym, public spaces such as the lobby, exterior, views and nearby attractions. Hotels with no categories get up to 12 photos with no category. Use this tool for room photos too, because hotels_get_rooms gives only one image per room type. Use categoryFocus to show some categories first. missingHotelIds lists the hotels that could not be loaded.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hotelIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "exclusiveMinimum": 0
+            },
+            "minItems": 1,
+            "maxItems": 8,
+            "description": "Array of hotel IDs to fetch photos for (1-8 hotels)"
+          },
+          "categoryFocus": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "Rooms",
+                "Bathrooms",
+                "Dining",
+                "Amenities",
+                "Public Spaces",
+                "Exterior",
+                "Views",
+                "Nearby Attractions",
+                "Others"
+              ]
+            },
+            "description": "Photo categories to show first (does not filter). Pool and gym photos are in Amenities, lobby photos are in Public Spaces. Categories: Rooms, Bathrooms, Dining, Amenities, Public Spaces, Exterior, Views, Nearby Attractions, Others."
+          },
+          "locale": {
+            "type": "string",
+            "description": "Locale for the hotel name (e.g., 'en', 'ar'). Category names and photo descriptions are always English."
+          }
+        },
+        "required": [
+          "hotelIds"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "hotels_get_rooms",
+      "description": "Gets room rates for a specific hotel. Returns room types with pricing from multiple providers. Each rate's perNight price covers all rooms in the search together, for one night. Requires hotelId and searchId from a prior hotels_search call. If status is \"incomplete\", more rates are still loading: wait pollAgainInSeconds and call once more with the same arguments.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hotelId": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "description": "Hotel ID from a previous hotels_search result"
+          },
+          "searchId": {
+            "type": "string",
+            "description": "Search ID from a previous hotels_search result"
+          },
+          "currencyCode": {
+            "type": "string",
+            "description": "The currency the user pays in, as an ISO 4217 code (e.g. 'SAR', 'INR', 'USD'): the one they ask for, else the currency of their own country (siteCode). Do NOT take it from the destination: a user in India booking Dubai pays in 'INR'. Send the same code on every flight and hotel call in this conversation, searchId reads included."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Page number (default: 1)"
+          },
+          "perPage": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "Room types per page, 1-10 (default: 10)"
+          },
+          "locale": {
+            "type": "string",
+            "description": "Locale for results (default: 'en')"
+          }
+        },
+        "required": [
+          "hotelId",
+          "searchId",
+          "currencyCode"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "hotels_search",
+      "description": "Searches for hotels by city, location or hotel ID. Not for restaurants, activities, car rentals or non-travel queries. Call places_find_location first: types=[\"city\"] for a cityCode, types=[\"poi\"] for coordinates, types=[\"hotel\"] for a hotelId.\n\nEach price is per night for all rooms in the search together. With 2 rooms, one price covers both rooms.\n\nPolling flow:\n1. Call without searchId. It returns a searchId at once (status \"created\", pollAgainInSeconds: 5).\n2. Wait pollAgainInSeconds, then call with searchId. Status is \"incomplete\" (better rates still arriving) or \"complete\" (all providers answered).\n3. While status is \"incomplete\", wait pollAgainInSeconds and call again. Stop at \"complete\". After 3 reads, use the results you have.\nOnce complete, every read (new filters, sorting or page) returns \"complete\" at once.\n\nUse one search type per new search:\n- citySearch: a city. For \"near the airport\" sort by \"distance_from_nearest_airport_asc\". For \"downtown\" sort by \"distance_from_center_asc\".\n- geoSearch: a named airport, landmark or POI, sorted by \"distance_asc\". Radius 10km for a landmark, 20km for an airport, or the radius the user gives.\n- hotelSearch: one hotel by ID.\n\nRefinement: call with the searchId and new filters, sorting or pagination. Filters replace the previous filters entirely, so send again the ones to keep.\n\nFilter options: a page 1 read with searchId returns filterOptions with the amenities, roomAmenities, brands, chains and propertyTypes of this search. Later pages do not. The lists are partial while status is \"incomplete\" and final at \"complete\". Each entry is { name, count }, where count is the approximate number of hotels in the whole search with that value, before filters. Amenity counts can be low. Each name is a valid value for the filter of the same name. Use these names in filters instead of guessing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "searchId": {
+            "type": "string",
+            "description": "Reuse the searchId from a previous search when refining filters or sorting."
+          },
+          "citySearch": {
+            "type": "object",
+            "properties": {
+              "cityCode": {
+                "type": "string",
+                "description": "City code (IATA format, e.g., 'DXB', 'SIN')"
+              }
+            },
+            "required": [
+              "cityCode"
+            ],
+            "additionalProperties": false,
+            "description": "Hotels in a city (e.g., 'hotels in Dubai' = {cityCode: 'DXB'})."
+          },
+          "geoSearch": {
+            "type": "object",
+            "properties": {
+              "longitude": {
+                "type": "number",
+                "description": "Longitude coordinate (will be clamped to -180 to 180 range)"
+              },
+              "latitude": {
+                "type": "number",
+                "description": "Latitude coordinate (will be clamped to -90 to 90 range)"
+              },
+              "radius": {
+                "type": "number",
+                "description": "Search radius in kilometers (minimum 10km enforced). Recommended values: 10km for city landmarks, 20km for airports, 30km for rural areas"
+              },
+              "name": {
+                "type": "string",
+                "description": "Name of the reference point for display (e.g., 'Burj Khalifa', 'Mall of the Emirates')"
+              }
+            },
+            "required": [
+              "longitude",
+              "latitude"
+            ],
+            "additionalProperties": false,
+            "description": "Hotels near a location (e.g., 'near Eiffel Tower' = {latitude: 48.8584, longitude: 2.2945}). Use places_find_location for coordinates."
+          },
+          "hotelSearch": {
+            "type": "object",
+            "properties": {
+              "hotelId": {
+                "type": "integer",
+                "description": "Hotel ID for single hotel search"
+              }
+            },
+            "required": [
+              "hotelId"
+            ],
+            "additionalProperties": false,
+            "description": "Single hotel by ID (e.g., {hotelId: 12345})."
+          },
+          "checkIn": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Check-in date in YYYY-MM-DD."
+          },
+          "checkOut": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Check-out date in YYYY-MM-DD."
+          },
+          "rooms": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "adultsCount": {
+                  "type": "integer",
+                  "description": "Number of adults in the room (will be clamped to minimum 1)"
+                },
+                "childrenCount": {
+                  "type": "integer",
+                  "description": "Number of children in the room (will be clamped to minimum 0)"
+                },
+                "childrenAges": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "description": "Ages of each child (0-17). REQUIRED when childrenCount > 0 — if the user hasn't specified ages, ask them before searching. Do NOT guess or infer ages from other numbers like dates. Array format even for one child, e.g., [8] not 8."
+                }
+              },
+              "required": [
+                "adultsCount",
+                "childrenCount"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "description": "Room config (e.g., [{adultsCount: 2, childrenCount: 1, childrenAges: [8]}]). REQUIRED when childrenCount > 0: ask for ages before searching."
+          },
+          "siteCode": {
+            "type": "string",
+            "pattern": "^(?:[A-Z]{2})?$",
+            "description": "The user's OWN country as an ISO 3166-1 alpha-2 code (e.g. 'SG', 'SA', 'IN'), when the conversation shows where the user is. It picks the Wego site that booking links open and the market prices come from. Do NOT take it from the departure, arrival or hotel city: a user in India searching London is still 'IN'. Omit it when unknown (default 'US'). Set it when the search is created; a searchId read keeps the search's site."
+          },
+          "filters": {
+            "type": "object",
+            "properties": {
+              "amenities": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Hotel property amenities — all must match (AND logic). Covers wifi, pool, parking, gym, spa, beach, restaurant, pet-friendly, etc. Short terms match best (e.g., 'wifi' not 'Free WiFi', 'pool' not 'Swimming Pool'). Fuzzy matching finds the closest match."
+              },
+              "starRating": {
+                "type": "object",
+                "properties": {
+                  "min": {
+                    "type": "integer",
+                    "description": "Minimum star rating (will be clamped to 0-5 range)"
+                  },
+                  "max": {
+                    "type": "integer",
+                    "description": "Maximum star rating (will be clamped to 0-5 range)"
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Hotel class filter (e.g., '4-star or above' = {min: 4}, '3 to 4 stars' = {min: 3, max: 4})."
+              },
+              "reviewScore": {
+                "type": "object",
+                "properties": {
+                  "min": {
+                    "type": "number",
+                    "description": "Minimum guest review score (will be clamped to 0-10 range)"
+                  },
+                  "max": {
+                    "type": "number",
+                    "description": "Maximum guest review score (will be clamped to 0-10 range)"
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Guest satisfaction filter on 0-10 scale (e.g., 'highly rated' = {min: 8})."
+              },
+              "propertyTypes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Accommodation type filter (e.g., 'resorts only' = ['Resort'], 'hotel or apartment' = ['Hotel', 'Apartment']). Short terms match best."
+              },
+              "priceRange": {
+                "type": "object",
+                "properties": {
+                  "min": {
+                    "type": "number",
+                    "description": "Minimum price per night for all rooms together. A negative value becomes 0."
+                  },
+                  "max": {
+                    "type": "number",
+                    "description": "Maximum price per night for all rooms together. A negative value becomes 0."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Budget filter on the price per night for all rooms together, in currencyCode. To filter on a per-room budget, multiply it by the number of rooms. For a total-stay budget, divide it by the number of nights. Examples: '2 rooms, under USD 50 for each room per night' = {max: 100}. 'USD 600 for 3 nights, 2 rooms' = {max: 200}."
+              },
+              "roomAmenities": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Room-level amenities — all must match (AND logic). Covers room-specific features like 'bathtub', 'balcony', 'minibar', 'kitchen', 'free cancellation'. NOT for property-wide facilities (wifi, pool, gym) — those go in amenities."
+              },
+              "brands": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Hotel brand names (OR logic). Short names match best (e.g., 'Holiday Inn' not 'Holiday Inn Express by IHG'). Fuzzy matching finds the closest match."
+              },
+              "chains": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Parent hotel chains/groups (OR logic). Short names match best (e.g., 'Marriott' not 'Marriott - Marriott Rewards'). When user says 'Hilton hotels', use chains, not brands."
+              }
+            },
+            "additionalProperties": false,
+            "description": "Filters to apply to search results."
+          },
+          "sorting": {
+            "type": "string",
+            "enum": [
+              "relevance",
+              "price_asc",
+              "price_desc",
+              "star_rating_asc",
+              "star_rating_desc",
+              "review_score_asc",
+              "review_score_desc",
+              "distance_asc",
+              "distance_from_center_asc",
+              "distance_from_nearest_airport_asc"
+            ],
+            "default": "relevance",
+            "description": "Sort order (e.g., 'cheapest first' = 'price_asc', 'closest to center' = 'distance_from_center_asc'). Default: relevance."
+          },
+          "pagination": {
+            "type": "object",
+            "properties": {
+              "page": {
+                "type": "integer",
+                "default": 1,
+                "description": "Page number for pagination (will be clamped to minimum 1)"
+              },
+              "perPage": {
+                "type": "integer",
+                "default": 8,
+                "description": "Number of results per page (will be clamped to 1-100 range)"
+              }
+            },
+            "additionalProperties": false,
+            "default": {
+              "page": 1,
+              "perPage": 8
+            },
+            "description": "Pagination settings"
+          },
+          "locale": {
+            "type": "string",
+            "description": "Locale code (e.g., 'en', 'ar'). Default: 'en'."
+          },
+          "currencyCode": {
+            "type": "string",
+            "description": "The currency the user pays in, as an ISO 4217 code (e.g. 'SAR', 'INR', 'USD'): the one they ask for, else the currency of their own country (siteCode). Do NOT take it from the destination: a user in India booking Dubai pays in 'INR'. Send the same code on every flight and hotel call in this conversation, searchId reads included."
+          }
+        },
+        "required": [
+          "currencyCode"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "places_find_location",
+      "description": "Search for cities, airports, districts, states, hotels, or points of interest by name. Returns location codes, IDs, and coordinates. Supports pagination (default: 10 results per page).\n\nPLACE TYPES:\nFilter by specific types using the 'types' parameter:\n- city: Major cities (returns cityCode like \"DXB\", \"PAR\")\n- airport: Airports (returns IATA codes like \"JFK\", \"LHR\")\n- district: Neighborhoods within cities (returns districtId)\n- state: States, provinces, regions\n- hotel: Individual hotels (returns hotelId)\n- poi: Points of interest, landmarks (returns coordinates)\n\nIf 'types' is omitted, returns all matching place types.\n\nPOI SEARCH WITH LOCATION BIAS:\nPOI search uses Google Places API. You can optionally provide locationBias (approximate coordinates) to improve result relevance when geographic context is known.\n\nWhen to provide locationBias:\n- User mentions a city: \"Eiffel Tower in Paris\" (provide Paris coordinates)\n- Previous conversation context provides location\n- You recognize the landmark location\n\nWhen NOT to provide locationBias:\n- No geographic context available\n- Uncertain about location\n- Global/ambiguous landmarks\n\nEXAMPLES:\nFind city: { query: \"Dubai\" } returns cityCode: \"DXB\"\nFind district: { query: \"Downtown Dubai\", types: [\"district\"] } returns districtId\nFind airports: { query: \"New York\", types: [\"airport\"] } returns JFK, LGA, EWR\nFind hotel: { query: \"Burj Al Arab\", types: [\"hotel\"] } returns hotelId\nFind POI with bias: { query: \"Eiffel Tower\", types: [\"poi\"], locationBias: { latitude: 48.85, longitude: 2.35 } }\nFind POI without bias: { query: \"Marina Bay Sands\", types: [\"poi\"] }\nPagination: { query: \"hotel\", pageSize: 10, page: 2 } returns results 11-20\n\nAMBIGUITY HANDLING:\nWhen multiple locations match, response includes hasAmbiguity: true and disambiguationHint. Ask user to specify which location.\n\nNOTES:\n- locationBias is optional (text search works without it)\n- Approximate coordinates are fine (city-level accuracy)\n- Location bias improves relevance but doesn't exclude other regions",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Search query for the location"
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "city",
+                "airport",
+                "state",
+                "district",
+                "hotel",
+                "poi"
+              ]
+            },
+            "description": "Array of place types to filter results. If omitted, returns all types."
+          },
+          "locationBias": {
+            "type": "object",
+            "properties": {
+              "latitude": {
+                "type": "number",
+                "minimum": -90,
+                "maximum": 90,
+                "description": "Latitude for location bias (helps narrow POI search results)"
+              },
+              "longitude": {
+                "type": "number",
+                "minimum": -180,
+                "maximum": 180,
+                "description": "Longitude for location bias (helps narrow POI search results)"
+              }
+            },
+            "required": [
+              "latitude",
+              "longitude"
+            ],
+            "additionalProperties": false,
+            "description": "Optional coordinates to bias POI search results. Useful when searching for landmarks in a specific region. The LLM can provide approximate city/region coordinates based on context."
+          },
+          "locale": {
+            "type": "string",
+            "description": "Locale code for localized results (falls back to user's locale from platform metadata)"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 1,
+            "description": "Page number for pagination (default: 1)"
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10,
+            "description": "Number of results per page (default: 10, max: 50)"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "visa_free_destinations",
+      "description": "Lists the countries a passport can enter visa-free, with a visa on arrival, or with an eTA (electronic travel authorization). The list does not say which of the three applies to each country. It covers only countries Wego has flights to and leaves some passport and destination pairs out on purpose, so a missing country does not mean a visa is required. This is a guide, not official visa advice: tell the user to check the entry rules with the destination's official sources before travel. Rows are sorted by popularity (flight demand), not by name. Each row has a keyCityCode for a flight search. An unknown passport code returns an empty list.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "passportCountryCode": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{2}$",
+            "description": "ISO 3166-1 alpha-2 code of the country that issued the passport (e.g., 'PH', 'IN')."
+          },
+          "locale": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{2}([-_][A-Za-z]{2,4})?$",
+            "default": "en",
+            "description": "Language of the country names: a language code such as 'en', 'ar' or 'fr', or 'zh-tw' / 'zh-cn'. A regional code such as 'ar-SA' gives English names. Default 'en'."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 1,
+            "description": "1-based result page. Default 1."
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 200,
+            "description": "Results per page, 1 to 200. Default 200, the whole list."
+          }
+        },
+        "required": [
+          "passportCountryCode"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "com.wego.mcp/mcp",
+    "version": "1.0.0",
+    "remoteUrl": "https://mcp.wego.com/public-app/v1/mcp",
+    "publishedAt": "2026-11-17T07:18:23.203312Z",
+    "fetchedAt": "2026-11-29T10:05:39.186Z",
+    "toolsSha256": "7d467eeab8ceb673a061df39a43a1f1df255269f3934826699a05291e4b9d3ce"
+  }
+}
