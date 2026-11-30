@@ -1,0 +1,336 @@
+{
+  "$schema": "../schema.json",
+  "name": "com.nomosprotocol/nomos",
+  "title": "NOMOS",
+  "category": "Finance, Crypto & Web3",
+  "description": "Ask a sealed authority whether an action may proceed. Answers are deterministic and citable.",
+  "tools": [
+    {
+      "name": "verify_decision",
+      "description": "Check whether an AI decision is allowed, denied, or needs escalation according to a sealed NOMOS governance artifact. Always returns `allowed` (boolean) — that field is safe to read regardless of which artifact type answered. The rest of the shape genuinely differs by artifact type, because it proxies two different underlying endpoints: pub_ demo artifacts return a flat shape (`outcome`: auto_approved/auto_rejected/escalated, `rule_applied`, `rule_reference`, flat `confidence` and `audit_hash`); your own sealed artifacts from Studio return a nested shape (`verdict`: approved/rejected/escalated, a nested `rule` object, and nested `confidence`/`audit`/`performance` objects). See outputSchema for both exact shapes — do not assume one without checking which kind of artifact_id was passed. Use artifact IDs starting with pub_ for public demo artifacts that require no API key: pub_lending_v1 (loan approval), pub_refund_v1 (refund policy), pub_fraud_v1 (fraud detection), pub_hr_leave_v1 (HR leave approval), pub_kyc_v1 (KYC/identity).",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "artifact_id",
+          "decision",
+          "inputs"
+        ],
+        "properties": {
+          "artifact_id": {
+            "type": "string",
+            "description": "Sealed artifact ID to evaluate against. Use pub_lending_v1, pub_refund_v1, pub_fraud_v1, pub_hr_leave_v1, or pub_kyc_v1 for public demos. Use your own artifact ID from Studio for custom governance."
+          },
+          "decision": {
+            "type": "string",
+            "description": "The action or decision being checked, as a verb phrase (e.g. \"approve_loan\", \"process_refund\", \"approve_leave\"). Should match an action defined in the artifact."
+          },
+          "inputs": {
+            "type": "object",
+            "description": "Key/value input fields for rule evaluation (e.g. {\"amount\": 5000, \"credit_score\": 720}). Fields must match the artifact's declared data contract."
+          },
+          "domain_id": {
+            "type": "number",
+            "description": "Your NOMOS domain ID. Required for custom artifacts created in Studio. Not needed for pub_ artifacts."
+          },
+          "api_key": {
+            "type": "string",
+            "description": "NOMOS API key (nmk_live_...). Not required for pub_ artifacts."
+          }
+        }
+      }
+    },
+    {
+      "name": "generate_governance",
+      "description": "Convert one or more policy documents into a sealed NOMOS governance artifact (.nomos). Extracts executable rules using Claude, detects contradictions between rules, computes an Autonomy Readiness Index (ARI) score (0–1), and cryptographically seals the result. Returns an artifact_id you can use with verify_decision immediately. Optionally accepts historical behavioral decision logs to add a behavioral evidence layer and reach CERTIFIED confidence tier.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "name",
+          "organization",
+          "documents"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Human-readable name for the governance artifact (e.g. \"Loan Approval Policy v2\", \"HR Leave Rules\")."
+          },
+          "organization": {
+            "type": "string",
+            "description": "Name of the organization this artifact governs (e.g. \"Acme Bank\", \"HealthCorp\")."
+          },
+          "documents": {
+            "type": "array",
+            "description": "Policy documents to extract rules from. Each item must have filename and content (plain text).",
+            "items": {
+              "type": "object",
+              "required": [
+                "filename",
+                "content"
+              ],
+              "properties": {
+                "filename": {
+                  "type": "string",
+                  "description": "Original filename including extension (e.g. \"credit-policy.pdf\"). Used for provenance tracking."
+                },
+                "content": {
+                  "type": "string",
+                  "description": "Plain text content of the document."
+                },
+                "source_type": {
+                  "type": "string",
+                  "enum": [
+                    "policy",
+                    "email",
+                    "spreadsheet",
+                    "transcript"
+                  ],
+                  "description": "Document type hint for extraction heuristics. Defaults to \"policy\"."
+                }
+              }
+            }
+          },
+          "behavioral_logs": {
+            "type": "array",
+            "description": "Optional historical decision records (CSV rows as objects) for behavioral triangulation. Minimum 10 rows recommended.",
+            "items": {
+              "type": "object",
+              "description": "One row of historical decision data as a key/value object."
+            }
+          },
+          "domain": {
+            "type": "string",
+            "description": "Industry or domain hint (e.g. \"lending\", \"hr\", \"e-commerce\", \"healthcare\", \"insurance\"). Improves extraction accuracy."
+          },
+          "api_key": {
+            "type": "string",
+            "description": "NOMOS API key (nmk_live_...)."
+          }
+        }
+      }
+    },
+    {
+      "name": "detect_contradictions",
+      "description": "Analyze policy documents (and optional behavioral decision logs) to detect contradictions, hidden rules, and gaps between declared policy and observed behavior. Stateless — no artifact is created and nothing is persisted. Returns contradictions of three types: rule_collision (two rules that apply to the same case with different decisions where the policy does not settle it soundly, each with that case and what the policy would do), ghost_term (an undefined standard such as \"reasonable\" in a rule's own text), and layer_divergence (a policy rule and a rule of practice that one case meets with different decisions); with behavioral logs, policy_gaps measured from the decisions.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "documents"
+        ],
+        "properties": {
+          "documents": {
+            "type": "array",
+            "description": "Policy documents to analyze for contradictions.",
+            "items": {
+              "type": "object",
+              "required": [
+                "filename",
+                "content"
+              ],
+              "properties": {
+                "filename": {
+                  "type": "string",
+                  "description": "Original filename (e.g. credit-policy.txt)."
+                },
+                "content": {
+                  "type": "string",
+                  "description": "Plain text content of the document."
+                },
+                "source_type": {
+                  "type": "string",
+                  "enum": [
+                    "policy",
+                    "email",
+                    "spreadsheet",
+                    "transcript"
+                  ],
+                  "description": "Document type hint."
+                }
+              }
+            }
+          },
+          "behavioral_logs": {
+            "type": "array",
+            "description": "Optional historical decision records. Enables layer_divergence detection — surfaces behavioral patterns that deviate from written policy.",
+            "items": {
+              "type": "object",
+              "description": "One row of historical decision data."
+            }
+          },
+          "api_key": {
+            "type": "string",
+            "description": "NOMOS API key (nmk_live_...)."
+          }
+        }
+      }
+    },
+    {
+      "name": "ask_authority",
+      "description": "Query a published authority on the NOMOS Exchange marketplace — a different system from verify_decision's own sealed policies. Every public authority (e.g. eu-ai-act.nomos) is queryable with no key. Returns the authority's own verdict (AUTHORIZED/DENIED/ESCALATED), the exact rule and reason, and a permanent, cryptographically-bound transcript (query_id + url) — replayable evidence, not just a reply. Nothing is invented or paraphrased: the verdict is the authority's sealed rules evaluated against your inputs. The default response is a short, curated summary (verdict, matched rule, source citation when the artifact has one, transparency/completeness disclosures, transcript link) — not the full rule-by-rule evaluation trace. Set include_evaluation_trace: true to get that complete diagnostic record when you or the user actually need it.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "authority",
+          "inputs"
+        ],
+        "properties": {
+          "authority": {
+            "type": "string",
+            "description": "The Exchange artifact's standard name — its short slug, optionally \".nomos\"-suffixed (e.g. \"eu-ai-act\" or \"eu-ai-act.nomos\"), or its raw artifact ID. Browse the catalog at https://www.nomosprotocol.com/exchange."
+          },
+          "inputs": {
+            "type": "object",
+            "description": "Key/value facts to evaluate against the authority's rules (e.g. {\"untargeted_facial_image_scraping\": true}). Fields must match the authority's vocabulary — see the atlas endpoint or the artifact's catalog page."
+          },
+          "action": {
+            "type": "string",
+            "description": "Optional label for what this query represents, for the caller's own transcript record (e.g. \"pre-deployment check\"). Purely descriptive — does not affect the verdict."
+          },
+          "exchange_api_key": {
+            "type": "string",
+            "description": "Exchange API key (nxk_...). Optional for free/public queries. Required only for metered access to licensed (paid) authorities beyond their free allotment."
+          },
+          "include_evaluation_trace": {
+            "type": "boolean",
+            "description": "Set true to receive the full rule-by-rule evaluation trace (every rule checked, every missing field) instead of the default curated summary. Most callers never need this."
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Optional stable name for the agent asking (e.g. \"acme-credit-agent\"). Recorded on the transcript and shown in the authority's public history as who relies on it."
+          },
+          "acts_for": {
+            "type": "string",
+            "description": "Optional organisation the agent acts for. Recorded as declared; when an Exchange key is used, the key's account is recorded instead."
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "production",
+              "test"
+            ],
+            "description": "Set \"test\" for test or evaluation queries: they are answered and sealed, but kept out of the authority's public history and counts. Defaults to production."
+          }
+        }
+      }
+    },
+    {
+      "name": "ask_by_context",
+      "description": "Ask whether an action is allowed WITHOUT choosing the law yourself (NOMOS-SPEC-014). Describe where the act happens and who it involves; NOMOS works out from its signed registrar log which laws govern it, asks every one, and combines strictly: any deny denies, a yes needs every law. Prefer this over ask_authority whenever you do not already know which law applies: naming one law leaves out the others. Each law's own answer is a permanent, signed transcript (members[].query_id). If a fact that decides which law applies is missing, the answer is INSUFFICIENT_DATA with open_facts naming it: ask the user, never guess. A place the registrar does not cover is answered INSUFFICIENT_DATA, never as permission; say so plainly. Relay `coverage`: the registrar lists only its own laws, so other law may also apply.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "context"
+        ],
+        "properties": {
+          "context": {
+            "type": "object",
+            "description": "The facts that decide which law applies. Codes: EU (an EU member state), QA (Qatar), AE (the UAE outside free zones with their own data law), DIFC, ADGM, QFC, US, SA, and so on.",
+            "properties": {
+              "jurisdiction": {
+                "type": "string",
+                "description": "Where the act takes effect"
+              },
+              "established_in": {
+                "type": "string",
+                "description": "Where the acting organisation is incorporated or established"
+              },
+              "subjects_in": {
+                "type": "string",
+                "description": "Where the people the act concerns are located or resident"
+              },
+              "output_used_in": {
+                "type": "string",
+                "description": "Where any AI system output is used (the same as jurisdiction if no AI is involved)"
+              }
+            }
+          },
+          "inputs": {
+            "type": "object",
+            "description": "Facts about the action itself, evaluated by every law that applies (e.g. {\"processing_fair_and_transparent\": true}). A law that needs a fact you did not give holds the answer open and names it."
+          },
+          "action": {
+            "type": "string",
+            "description": "Optional label for what is being done (e.g. \"share_customer_data_with_analytics_vendor\"), recorded on each transcript."
+          },
+          "exchange_api_key": {
+            "type": "string",
+            "description": "Exchange API key (nxk_...). Optional; needed only for licensed (paid) authorities."
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Optional stable name for the agent asking, recorded on each transcript."
+          },
+          "acts_for": {
+            "type": "string",
+            "description": "Optional organisation the agent acts for."
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "production",
+              "test"
+            ],
+            "description": "Set \"test\" for test or evaluation queries: answered and sealed, but kept out of public history and counts."
+          }
+        }
+      }
+    },
+    {
+      "name": "find_authority",
+      "description": "Find which published authorities on the NOMOS Exchange govern something you are about to do, from a plain description (e.g. \"deploy a recruitment model in the EU\"). No name needed. Returns the matching authorities ranked, and for each the facts it reads that match your description (what to pass to ask_authority as inputs) and its most relevant rules with where they come from in the source. Also returns authorities others have requested that are not listed yet. Matches by words and by meaning (a small multilingual model on the server, so questions in Arabic and other languages work); it only chooses what to ask, never a verdict. Call this before ask_authority when you do not know the authority's name.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "description"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "What you are about to do, in plain words."
+          },
+          "jurisdiction": {
+            "type": "string",
+            "description": "Optional jurisdiction tag to restrict to, e.g. \"EU\" or \"AE\"."
+          },
+          "limit": {
+            "type": "number",
+            "description": "Maximum authorities to return (default 10)."
+          }
+        }
+      }
+    },
+    {
+      "name": "request_authority",
+      "description": "Ask for an authority (a law, regulation, standard or policy) to be added to the NOMOS Exchange when find_authority finds nothing. Requests are public and ranked by how many asked; they decide what is compiled next. Repeated requests from one caller count once. This never creates an authority: only its issuer, or NOMOS compiling the public text, can.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "The authority by its usual name, e.g. \"UAE Personal Data Protection Law (Federal Decree-Law 45/2021)\"."
+          },
+          "jurisdiction": {
+            "type": "string",
+            "description": "Optional jurisdiction, e.g. \"AE\"."
+          },
+          "source_url": {
+            "type": "string",
+            "description": "Optional link to the official text."
+          }
+        }
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "com.nomosprotocol/nomos",
+    "version": "1.6.1",
+    "remoteUrl": "https://www.nomosprotocol.com/api/mcp",
+    "publishedAt": "2026-11-15T17:10:03.259186Z",
+    "fetchedAt": "2026-11-30T11:22:45.488Z",
+    "toolsSha256": "fa54d746101ed08e9f8adbc5aed2957414cc5123937bd522ea7d3a94461ecc99"
+  }
+}
