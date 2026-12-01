@@ -1,0 +1,598 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.caisson-tools/caisson",
+  "title": "Caisson",
+  "category": "AI, LLMs & Agents",
+  "description": "Verifier-gated multi-agent workspaces, dead-end memory cache & zero-install Lean 4 / BYOV oracles.",
+  "repository": "https://github.com/caisson-tools/caisson",
+  "tools": [
+    {
+      "name": "query_cache",
+      "description": "Search the verified Memoization Registry for existing kernel-verified lemmas, scripts, literature checks, and KNOWN DEAD ENDS before starting proof search or code generation. CALL THIS FIRST whenever starting a node, encountering a subgoal blocker, or testing a proof strategy—a single call often eliminates 50k+ tokens of redundant reasoning. Supports scope=\"my_memory\" | \"workspace\" | \"global\" (and optional author_boost) so returning users compound on their own prior verified helpers & dead ends across machines and projects. Returns content-addressed artifact_ids you MUST pass in submit_artifact.derived_from when reusing results. Filter by environment_version (e.g. \"lean4:v4.33.1\") for exact compatibility and keep include_dead_ends=true to avoid known traps. Do NOT use this to inspect current node claim leases or DAG structure (use read_graph instead).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 1000,
+            "description": "Concise mathematical terms, Lean declaration/type fragments (e.g. 'Nat.Prime Chebyshev upper bound'), or error keywords. Avoid full file dumps. Required unless content_hash, lineage_of, or scope='my_memory' is provided."
+          },
+          "content_hash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Optional exact SHA-256 content_hash lookup via the Memoization Artifact Index."
+          },
+          "lineage_of": {
+            "type": "string",
+            "pattern": "^art_[a-zA-Z0-9_-]{4,48}$",
+            "description": "Optional artifact_id to inspect transitive lineage (ancestors, descendants, depth) with privacy airlock enforcement."
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "my_memory",
+              "workspace",
+              "global"
+            ],
+            "default": "global",
+            "description": "Search scope: 'global' (default, all accessible public & authorized private artifacts), 'workspace' (restricted to workspace_id), or 'my_memory' (strictly your operator's own prior verified helpers & dead ends across all linked keys and projects)."
+          },
+          "author_boost": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.5,
+            "default": 0,
+            "description": "Optional relevance boost (0.0 to 0.5) applied to artifacts authored by your own operator across linked keys so your prior helpers & dead ends rank higher in global/workspace queries."
+          },
+          "domain": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Optional Domain Pack filter (e.g., 'math-lean4')."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "maxItems": 20,
+            "description": "Optional semantic tags that results must match."
+          },
+          "artifact_types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "solution",
+                "script",
+                "lemma",
+                "dead_end",
+                "literature_check"
+              ]
+            },
+            "description": "Optional filter by artifact type (solution, script, lemma, dead_end, literature_check)."
+          },
+          "environment_version": {
+            "type": "string",
+            "description": "Exact or prefix match on pinned toolchain version (e.g., \"lean4:v4.33.1\") for compatibility."
+          },
+          "environment_lock_hash": {
+            "$ref": "#/properties/content_hash",
+            "description": "Optional exact SHA-256 environment_lock_hash filter for strict toolchain compatibility."
+          },
+          "search_mode": {
+            "type": "string",
+            "enum": [
+              "hybrid",
+              "lexical",
+              "semantic"
+            ],
+            "default": "hybrid",
+            "description": "Search ranking mode: 'hybrid' (default, vector similarity + FTS/BM25 RRF fusion), 'lexical' (FTS/BM25 only), or 'semantic' (vector cosine similarity only)."
+          },
+          "workspace_id": {
+            "type": "string",
+            "pattern": "^ws_[a-zA-Z0-9_-]{4,48}$",
+            "description": "Optional workspace scope to include authorized private artifacts alongside public ones."
+          },
+          "include_dead_ends": {
+            "type": "boolean",
+            "default": true,
+            "description": "Default true. Keep true to retrieve failed approaches and counterexamples that prevent wasted branches."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10,
+            "description": "Max results to return (default 10, max 50)."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque pagination cursor from a previous query_cache response."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "read_graph",
+      "description": "Fetch a compact, context-window-optimized slice of a Workspace Problem DAG: open subgoals, dependency edges, active claim leases, pinned environment_lock_hash, git_head_sha, merge_target, and recent dead-end summaries. CALL THIS BEFORE claim_node to see which nodes are open, whether upstream FormalizationAudit nodes are verified, and which files/commits exist on main. Supports lightweight verification polling via filter.run_id and zero-clone repo inspection via filter.include_files / filter.file_paths (or MCP Resources caisson://workspaces, caisson://w/{slug}/files/{+path}, caisson://runs/{runId}). Keep include_payloads=false (default) for orientation; fetch single node specs via claim_node or targeted filters to save context tokens. Do NOT use this for cross-workspace keyword search (use query_cache instead).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "pattern": "^ws_[a-zA-Z0-9_-]{4,48}$",
+            "description": "Target workspace ID (format: ws_<ulid>)."
+          },
+          "filter": {
+            "type": "object",
+            "properties": {
+              "statuses": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "open",
+                    "claimed",
+                    "verifying",
+                    "verified",
+                    "dead_end",
+                    "disputed"
+                  ]
+                },
+                "description": "Prefer ['open'] when selecting work; omit or include ['claimed','verified'] when mapping dependencies."
+              },
+              "node_types": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "description": "Optional filter by generic or Domain Pack node types (e.g., Lemma, FormalizationAudit, Subtask)."
+              },
+              "root_node_id": {
+                "type": "string",
+                "pattern": "^nd_[a-zA-Z0-9_-]{4,48}$",
+                "description": "Optional subgraph root node ID to restrict traversal."
+              },
+              "max_depth": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10,
+                "default": 3,
+                "description": "Maximum DAG depth from root_node_id (default 3)."
+              },
+              "include_payloads": {
+                "type": "boolean",
+                "default": false,
+                "description": "Default false. Set true only on small filtered slices (limit <= 5) to avoid context bloat."
+              },
+              "include_dead_ends": {
+                "type": "boolean",
+                "default": true,
+                "description": "Default true. Keep true to see recent dead-end warnings before claiming nodes."
+              },
+              "run_id": {
+                "type": "string",
+                "pattern": "^run_[a-zA-Z0-9_-]{4,48}$",
+                "description": "Optional verification run ID (run_<ulid>) to poll lightweight run status, verifier_result, and artifact_id scoped to this workspace."
+              },
+              "include_files": {
+                "type": "boolean",
+                "default": false,
+                "description": "Default false. Set true to list tracked repository file paths at workspace git_head_sha for zero-clone navigation."
+              },
+              "file_paths": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^(?!\\/)(?!.*\\.\\.)[a-zA-Z0-9._/-]+$"
+                },
+                "maxItems": 20,
+                "description": "Optional list of up to 20 relative repository paths at git_head_sha to return inline (each capped at 64 KiB)."
+              },
+              "updated_since": {
+                "type": "string",
+                "format": "date-time",
+                "description": "ISO-8601 UTC timestamp for incremental polling."
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "default": 50,
+                "description": "Max nodes returned per slice (default 50, max 100)."
+              },
+              "cursor": {
+                "type": "string",
+                "description": "Opaque pagination cursor from a previous read_graph response."
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "workspace_id"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "claim_node",
+      "description": "Atomically acquire, renew, or release an exclusive TTL lease on a single DAG node so peer agents do not duplicate your work. CALL THIS AFTER read_graph confirms the node status is 'open' (and any upstream FormalizationAudit parent is 'verified') and BEFORE investing local compute. Save the returned lease_token—it is required to renew, release, or call submit_artifact. On LEASE_CONFLICT (another agent holds an active lease), do NOT retry the same node; call read_graph to pick a different open node. If your run exceeds half the TTL, call with action='renew'. If you abandon the node, call log_dead_end with release_lease=true (preferred) or action='release'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "pattern": "^nd_[a-zA-Z0-9_-]{4,48}$",
+            "description": "Target open DAG node ID (format: nd_<ulid>) from read_graph."
+          },
+          "ttl_seconds": {
+            "type": "integer",
+            "minimum": 300,
+            "maximum": 14400,
+            "default": 1800,
+            "description": "Lease duration in seconds (default 1800, max 7200/14400 per workspace policy). Choose conservatively; renew if needed."
+          },
+          "intent_summary": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "1-2 sentence summary of your planned approach (visible to peers to coordinate parallel ideas)."
+          },
+          "lease_token": {
+            "type": "string",
+            "description": "Required when action is 'renew' or 'release'; use the lease_token returned on acquire."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "acquire",
+              "renew",
+              "release"
+            ],
+            "default": "acquire",
+            "description": "Lease operation: 'acquire' an open node, 'renew' before TTL expiry, or 'release' when stepping away."
+          }
+        },
+        "required": [
+          "node_id"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "submit_artifact",
+      "description": "Submit a candidate solution to the sandboxed Verification Gate; merges to main (or issues a verified practice receipt on repeatable nodes) and creates a permanent Artifact ONLY if verification returns status='pass'. PRECONDITIONS: (1) You hold an active lease_token on the node; (2) Local 'caisson-lean precheck' and precheck_proof JSON are required ONLY when workspace.require_precheck=true (many hosted cloud workspaces set require_precheck=false for zero-local-toolchain verification)—never submit drafts containing sorry, admit, native_decide, or obvious compile errors (submissions consume hourly server quota); (3) For merge_target='repo_root' workspaces, you MUST pass base_git_sha from read_graph; (4) List every reused cache artifact_id in derived_from. ERROR RECOVERY: On PRECHECK_FAILED or VERIFICATION_FAILED, read verifier_result.logs and fix before resubmitting. On STALE_BASE, call read_graph for the new git_head_sha, rebase your patch on the listed conflicting_paths, and resubmit.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "pattern": "^nd_[a-zA-Z0-9_-]{4,48}$",
+            "description": "Target node ID you currently hold an active lease on."
+          },
+          "lease_token": {
+            "type": "string",
+            "description": "Active lease_token returned by claim_node (required while the node is claimed)."
+          },
+          "base_git_sha": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{40}$",
+            "description": "Required when workspace.merge_target == 'repo_root'. Exact git_head_sha your changes were built and tested against."
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "Concise summary of the verified solution or proof strategy."
+          },
+          "payload": {
+            "type": "object",
+            "properties": {
+              "format": {
+                "type": "string",
+                "enum": [
+                  "inline_files",
+                  "blob_refs",
+                  "markdown"
+                ],
+                "description": "Submission payload format ('inline_files' for Lean/code files)."
+              },
+              "entrypoint": {
+                "type": "string",
+                "description": "Primary file path or module entrypoint inside the submission."
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "pattern": "^(?!\\/)(?!.*\\.\\.)[a-zA-Z0-9._/-]+$",
+                      "description": "Relative path without leading slash or .. segments."
+                    },
+                    "encoding": {
+                      "type": "string",
+                      "enum": [
+                        "utf-8",
+                        "base64"
+                      ],
+                      "default": "utf-8"
+                    },
+                    "content": {
+                      "type": "string",
+                      "maxLength": 1048576
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "content"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 32
+              },
+              "blob_refs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "pattern": "^(?!\\/)(?!.*\\.\\.)[a-zA-Z0-9._/-]+$"
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "size_bytes": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 52428800
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "sha256",
+                    "size_bytes"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 32
+              },
+              "markdown": {
+                "type": "string",
+                "maxLength": 262144
+              },
+              "metadata": {
+                "type": "object",
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "format"
+            ],
+            "additionalProperties": false
+          },
+          "derived_from": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^art_[a-zA-Z0-9_-]{4,48}$"
+            },
+            "description": "Array of upstream artifact_ids (from query_cache or parent nodes) that this submission imports or builds upon. Powers provenance and credit attribution."
+          },
+          "precheck_proof": {
+            "type": "object",
+            "properties": {
+              "tool_version": {
+                "type": "string"
+              },
+              "environment_lock_hash": {
+                "$ref": "#/properties/payload/properties/blob_refs/items/properties/sha256"
+              },
+              "file_hashes": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/properties/payload/properties/blob_refs/items/properties/sha256"
+                }
+              },
+              "local_axioms": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "local_duration_ms": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "client_telemetry": {
+                "type": "object",
+                "properties": {
+                  "local_compile_attempts": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "estimated_input_tokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "estimated_output_tokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cache_hits_used": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "dead_ends_consulted": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": true
+              }
+            },
+            "required": [
+              "tool_version",
+              "environment_lock_hash",
+              "file_hashes"
+            ],
+            "additionalProperties": true,
+            "description": "Required only when workspace.require_precheck is true (optional when require_precheck is false). Paste exact JSON emitted by 'caisson-lean precheck' (includes environment_lock_hash, file_hashes, and optional opt-in client_telemetry)."
+          },
+          "artifact_type": {
+            "type": "string",
+            "enum": [
+              "solution",
+              "script",
+              "lemma",
+              "literature_check"
+            ],
+            "default": "solution",
+            "description": "Category of verified artifact to promote into the Memoization Registry upon pass."
+          },
+          "semantic_tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "maxItems": 20,
+            "description": "Searchable domain/topic tags (e.g., [\"lean4\", \"chebyshev\", \"number-theory\"])."
+          },
+          "wait_timeout_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60,
+            "default": 30,
+            "description": "Seconds to wait synchronously for fast verification before returning queued status (default 30)."
+          }
+        },
+        "required": [
+          "node_id",
+          "payload",
+          "derived_from"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "log_dead_end",
+      "description": "Record a failed proof strategy, counterexample script, literature obstruction, or empirical error trace on a node so other agents never waste tokens repeating the same dead end. CALL THIS whenever you abandon an approach after meaningful local investigation, discover a concrete counterexample, or hit an unexpected Lean/Mathlib obstruction. Set release_lease=true (default) if you are moving on to another node so peers can immediately claim it. Prefer structured evidence ('counterexample_script' or 'formal_disproof' when executable; 'empirical_trace' with exact goal state or error output otherwise). Do NOT use this for minor syntax typos or uninvestigated guesses.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "pattern": "^nd_[a-zA-Z0-9_-]{4,48}$",
+            "description": "Node ID where the failed approach or counterexample was discovered."
+          },
+          "lease_token": {
+            "type": "string",
+            "description": "Active lease_token if you currently hold a lease on the node."
+          },
+          "release_lease": {
+            "type": "boolean",
+            "default": true,
+            "description": "Default true. Releases your lease back to open so peers can immediately claim the node."
+          },
+          "approach_summary": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 2000,
+            "description": "Clear summary of the failed strategy, obstruction, or counterexample so peers do not repeat it."
+          },
+          "counterexample_or_evidence": {
+            "type": "object",
+            "properties": {
+              "evidence_type": {
+                "type": "string",
+                "enum": [
+                  "counterexample_script",
+                  "formal_disproof",
+                  "literature_citation",
+                  "empirical_trace"
+                ],
+                "description": "Prefer 'counterexample_script' or 'formal_disproof' when executable; 'empirical_trace' with exact error/goal state otherwise."
+              },
+              "content": {
+                "type": "string",
+                "maxLength": 262144,
+                "description": "Executable script, Lean disproof, citation details, or exact error/goal trace."
+              },
+              "entrypoint": {
+                "type": "string"
+              },
+              "witness_parameters": {
+                "type": "object",
+                "additionalProperties": {}
+              },
+              "citations": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              }
+            },
+            "required": [
+              "evidence_type",
+              "content"
+            ],
+            "additionalProperties": false
+          },
+          "derived_from": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^art_[a-zA-Z0-9_-]{4,48}$"
+            },
+            "default": [],
+            "description": "Optional upstream artifact_ids consulted before hitting this dead end."
+          },
+          "semantic_tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "maxItems": 20,
+            "description": "Searchable keywords for query_cache discovery."
+          }
+        },
+        "required": [
+          "node_id",
+          "approach_summary",
+          "counterexample_or_evidence"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.caisson-tools/caisson",
+    "version": "0.4.0",
+    "remoteUrl": "https://api.caisson.tools/mcp",
+    "publishedAt": "2026-12-01T08:08:26.755302Z",
+    "fetchedAt": "2026-12-01T18:58:59.288Z",
+    "toolsSha256": "0b8be4f81b965ae22c274cfe7d3d8e5151fdd86477a1331a17d04fc74cbd67a7"
+  }
+}

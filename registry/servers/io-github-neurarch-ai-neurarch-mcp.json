@@ -1,0 +1,872 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.neurarch-ai/neurarch-mcp",
+  "title": "Neurarch",
+  "category": "AI, LLMs & Agents",
+  "description": "Pre-checks a model change before GPU time or traffic: memory, layout, serving config, pins.",
+  "repository": "https://github.com/neurarch-ai/neurarch-mcp",
+  "tools": [
+    {
+      "name": "size_training_job",
+      "description": "Call BEFORE any training launch: peak memory at your batch, fits/borderline/no per card, smallest safe card, max batch, two-card split, cost, data fit. Not a convergence check. Offline.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_size": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Global batch."
+          },
+          "gpu": {
+            "type": "string",
+            "description": "\"A100-40\", \"8xH100\"."
+          },
+          "seq_len": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Default 2048."
+          },
+          "attention": {
+            "type": "string",
+            "enum": [
+              "sdpa",
+              "flash",
+              "eager"
+            ],
+            "description": "Default sdpa."
+          },
+          "hf_id": {
+            "type": "string",
+            "description": "org/name. Needs --hf."
+          },
+          "epochs": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Default 10."
+          },
+          "samples": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Per epoch (default 50,000)."
+          },
+          "data": {
+            "type": "object",
+            "description": "seq_len, tokenizer_size, num_classes, image_size, channels"
+          },
+          "model_path": {
+            "type": "string",
+            "description": "File, zoo:<id>, hf:<org/name>"
+          },
+          "model_source": {
+            "type": "string",
+            "description": "Optional: answer about model text passed inline (a .neurarch.json document or PyTorch source)."
+          }
+        },
+        "required": [
+          "batch_size"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "trace_model",
+      "description": "Run the model once in Python (neurarch-trace) for a graph with real shapes; needs input dims. The way in for a real repository (static parsing reads 41%).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "\"path/to/model.py:ClassName\", \"pkg.module:factory\", or \"hf:org/name\"."
+          },
+          "input": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "description": "Input dims, batch first, one per input: [\"1,3,224,224\"]. \":long\" for token ids."
+          },
+          "dtype": {
+            "type": "string",
+            "description": "Input dtype (float32; long for hf:)."
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Default: leaves."
+          },
+          "name": {
+            "type": "string"
+          },
+          "save_to": {
+            "type": "string",
+            "description": "Write the graph here (--write)."
+          },
+          "timeout_s": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 600,
+            "description": "Seconds (default 120)."
+          },
+          "model_path": {
+            "type": "string",
+            "description": "File, zoo:<id>, hf:<org/name>"
+          },
+          "model_source": {
+            "type": "string",
+            "description": "Optional: answer about model text passed inline (a .neurarch.json document or PyTorch source)."
+          }
+        },
+        "required": [
+          "target",
+          "input"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "plan",
+      "description": "The card the CI bot posts: memory, GPU fit, cost, whether it runs, your .neurarch.yml rules, last run here. Sends the graph to /api/v1/plan.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy": {
+            "type": "object",
+            "description": "House rules (max_params, max_memory_gb, must_fit, forbid_types, max_cost_usd, ...). Replaces .neurarch.yml.",
+            "additionalProperties": true
+          },
+          "base_path": {
+            "type": "string",
+            "description": "A second model to diff against."
+          },
+          "spec": {
+            "type": "object",
+            "description": "{ base?, adapter?: { peft, rank, targets[] }, quant?, serving?, constraints? }: a change section gated on memory, fit and policy.",
+            "additionalProperties": true
+          },
+          "seq_len": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Default 2048."
+          },
+          "model_path": {
+            "type": "string",
+            "description": "File, zoo:<id>, hf:<org/name>"
+          },
+          "model_source": {
+            "type": "string",
+            "description": "Optional: answer about model text passed inline (a .neurarch.json document or PyTorch source)."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "history",
+      "description": "What this exact structure measured last time it trained in your organisation. Sends the fingerprint, never the graph. Needs NEURARCH_API_KEY.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fingerprint": {
+            "type": "string",
+            "description": "8 hex characters, from a plan result (plan.model.fingerprint). Skips loading a graph."
+          },
+          "model_path": {
+            "type": "string",
+            "description": "File, zoo:<id>, hf:<org/name>"
+          },
+          "model_source": {
+            "type": "string",
+            "description": "Optional: answer about model text passed inline (a .neurarch.json document or PyTorch source)."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "diagnose_oom",
+      "description": "Call after a CUDA OOM, before changing batch size: the one cause (too big, fragmented, another process, undeclared memory) and fixes, least invasive first.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "The OOM text as printed."
+          },
+          "hf_id": {
+            "type": "string"
+          },
+          "batch": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "seq_len": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The prompt, if inference."
+          },
+          "step": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "attention": {
+            "type": "string",
+            "enum": [
+              "sdpa",
+              "flash",
+              "eager"
+            ]
+          },
+          "inference": {
+            "type": "boolean",
+            "description": "Generation, not training."
+          },
+          "gen_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Default 256."
+          },
+          "model_path": {
+            "type": "string",
+            "description": "File, zoo:<id>, hf:<org/name>"
+          },
+          "model_source": {
+            "type": "string",
+            "description": "Optional: answer about model text passed inline (a .neurarch.json document or PyTorch source)."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "check_edit",
+      "description": "Call after editing a model's config or architecture, before training: silent edit bugs (vocab resize, tying, heads, RoPE, LoRA targets) and the memory delta. Offline.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "base_model_path": {
+            "type": "string",
+            "description": "The model before the edit."
+          },
+          "base_config": {
+            "description": "config.json before: object, JSON or path."
+          },
+          "config": {
+            "description": "config.json after."
+          },
+          "lora_target_modules": {
+            "type": [
+              "array",
+              "string"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "batch": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "seq_len": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "gpu": {
+            "type": "string"
+          },
+          "attention": {
+            "type": "string",
+            "enum": [
+              "sdpa",
+              "flash",
+              "eager"
+            ]
+          },
+          "model_path": {
+            "type": "string",
+            "description": "File, zoo:<id>, hf:<org/name>"
+          },
+          "model_source": {
+            "type": "string",
+            "description": "Optional: answer about model text passed inline (a .neurarch.json document or PyTorch source)."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "check_parallel_layout",
+      "description": "Call BEFORE a TP/PP/DP training launch: legality, per-stage table, predicted step slowdown, and a split predicted to be faster (predicted, not measured).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tp": {
+            "type": "integer"
+          },
+          "pp": {
+            "type": "integer"
+          },
+          "dp": {
+            "type": "integer"
+          },
+          "cp": {
+            "type": "integer"
+          },
+          "ep": {
+            "type": "integer"
+          },
+          "micro_batch": {
+            "type": "integer"
+          },
+          "global_batch": {
+            "type": "integer"
+          },
+          "grad_accum": {
+            "type": "integer"
+          },
+          "seq_len": {
+            "type": "integer"
+          },
+          "gpu": {
+            "type": "string"
+          },
+          "schedule": {
+            "type": "string",
+            "enum": [
+              "1f1b",
+              "interleaved"
+            ]
+          },
+          "virtual_stages": {
+            "type": "integer"
+          },
+          "layers_per_stage": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "zero_stage": {
+            "type": "integer",
+            "enum": [
+              0,
+              1,
+              2,
+              3
+            ]
+          },
+          "activation_checkpointing": {
+            "type": "boolean"
+          },
+          "seq_len_histogram": {
+            "type": [
+              "array",
+              "string"
+            ]
+          },
+          "model_path": {
+            "type": "string",
+            "description": "File, zoo:<id>, hf:<org/name>"
+          },
+          "model_source": {
+            "type": "string",
+            "description": "Optional: answer about model text passed inline (a .neurarch.json document or PyTorch source)."
+          }
+        },
+        "required": [
+          "micro_batch",
+          "seq_len"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "check_serving_config",
+      "description": "Call BEFORE a vLLM/SGLang/llama.cpp launch: TP vs heads, context, KV concurrency, quant vs card, template, sampler. Static: starts no server.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "The launch line."
+          },
+          "args": {
+            "type": "object",
+            "description": "Parsed flags (camelCase)."
+          },
+          "engine": {
+            "type": "string",
+            "enum": [
+              "vllm",
+              "sglang",
+              "llamacpp"
+            ]
+          },
+          "gpu": {
+            "type": "string"
+          },
+          "gpus": {
+            "type": "integer"
+          },
+          "against": {
+            "type": "string",
+            "description": "Model it replaces."
+          },
+          "model_path": {
+            "type": "string",
+            "description": "File, zoo:<id>, hf:<org/name>"
+          },
+          "model_source": {
+            "type": "string",
+            "description": "Optional: answer about model text passed inline (a .neurarch.json document or PyTorch source)."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "check_pins",
+      "description": "Hugging Face downloads not pinned to a commit (from_pretrained, vllm serve, hf download, YAML), with the fix per file. Bandit B615 rules. Offline.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Files or dirs. Default \".\"."
+          },
+          "source": {
+            "type": "string",
+            "description": "File text, instead of paths."
+          },
+          "filename": {
+            "type": "string",
+            "description": "For source, e.g. train.py."
+          },
+          "include_dynamic": {
+            "type": "boolean",
+            "description": "List ids held in variables."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Page size."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Previous nextCursor."
+          },
+          "model_path": {
+            "type": "string",
+            "description": "File, zoo:<id>, hf:<org/name>"
+          },
+          "model_source": {
+            "type": "string",
+            "description": "Optional: answer about model text passed inline (a .neurarch.json document or PyTorch source)."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "model_changes",
+      "description": "What changed upstream in a tracked HF model per revision (config, tokenizer, template, weights), breaking or not, optionally since your pin. GETs public files from neurarch.com.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hf_id": {
+            "type": "string",
+            "description": "e.g. \"Qwen/Qwen3-8B\"."
+          },
+          "since_revision": {
+            "type": "string",
+            "description": "Your pinned commit."
+          },
+          "breaking_only": {
+            "type": "boolean"
+          },
+          "detail": {
+            "type": "string",
+            "enum": [
+              "concise",
+              "full"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Page size."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Previous nextCursor."
+          },
+          "model_path": {
+            "type": "string",
+            "description": "File, zoo:<id>, hf:<org/name>"
+          },
+          "model_source": {
+            "type": "string",
+            "description": "Optional: answer about model text passed inline (a .neurarch.json document or PyTorch source)."
+          }
+        },
+        "required": [
+          "hf_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "check_design",
+      "description": "The full verdict: will it train, cost, where it can run, decisions still the human's, data fit. Third rung. Offline.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "verbose": {
+            "type": "boolean",
+            "description": "Same as response_format detailed."
+          },
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "concise",
+              "detailed"
+            ],
+            "description": "Default concise."
+          },
+          "ask_user": {
+            "type": "boolean",
+            "description": "Ask the human (elicitation)."
+          },
+          "data": {
+            "type": "object",
+            "description": "seq_len, tokenizer_size, num_classes, image_size, channels"
+          },
+          "config": {
+            "type": "object",
+            "description": "HF config.json (label count)."
+          },
+          "model_path": {
+            "type": "string",
+            "description": "File, zoo:<id>, hf:<org/name>"
+          },
+          "model_source": {
+            "type": "string",
+            "description": "Optional: answer about model text passed inline (a .neurarch.json document or PyTorch source)."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "lint_model",
+      "description": "Structural design rules (head-dim and GQA divisibility, norm/activation order, dropout ranges, missing residuals), with provenance. Second rung. Offline.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "enum": [
+              "block",
+              "warn",
+              "info"
+            ],
+            "description": "Minimum. Default: all."
+          },
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "concise",
+              "detailed"
+            ],
+            "description": "Default concise."
+          },
+          "model_path": {
+            "type": "string",
+            "description": "File, zoo:<id>, hf:<org/name>"
+          },
+          "model_source": {
+            "type": "string",
+            "description": "Optional: answer about model text passed inline (a .neurarch.json document or PyTorch source)."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "describe_architecture",
+      "description": "One-call orientation: pipeline order, depth, IO shapes, params and MACs, top hotspots, validation. Start here.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "concise",
+              "detailed"
+            ],
+            "description": "Default concise."
+          },
+          "model_path": {
+            "type": "string",
+            "description": "File, zoo:<id>, hf:<org/name>"
+          },
+          "model_source": {
+            "type": "string",
+            "description": "Optional: answer about model text passed inline (a .neurarch.json document or PyTorch source)."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "suggest_fix",
+      "description": "Lint findings as diffs against the .py: exact where a number or order is pinned, a proposal where a layer is missing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule": {
+            "type": "string",
+            "description": "Only this rule id."
+          },
+          "layer": {
+            "type": "string",
+            "description": "Only this layer."
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "block",
+              "warn",
+              "info"
+            ],
+            "description": "Minimum. Default warn."
+          },
+          "save_to": {
+            "type": "string",
+            "description": "Write the patched file (exact fixes, --write)."
+          },
+          "model_path": {
+            "type": "string",
+            "description": "File, zoo:<id>, hf:<org/name>"
+          },
+          "model_source": {
+            "type": "string",
+            "description": "Optional: answer about model text passed inline (a .neurarch.json document or PyTorch source)."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "layer_impact",
+      "description": "Blast radius of changing a layer or set: downstream layers that are shape-sensitive or carry weights. Call before an edit.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names or ids."
+          },
+          "namePattern": {
+            "type": "string",
+            "description": "Regex on names, instead of names."
+          },
+          "maxDistance": {
+            "type": "number",
+            "description": "BFS depth limit."
+          },
+          "includeUpstream": {
+            "type": "boolean",
+            "description": "Default true."
+          },
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "concise",
+              "detailed"
+            ],
+            "description": "Default concise."
+          },
+          "model_path": {
+            "type": "string",
+            "description": "File, zoo:<id>, hf:<org/name>"
+          },
+          "model_source": {
+            "type": "string",
+            "description": "Optional: answer about model text passed inline (a .neurarch.json document or PyTorch source)."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_layer",
+      "description": "Everything about one layer by name: type, params, shapes, upstream and downstream.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Layer name or id. Substring match if no exact hit."
+          },
+          "model_path": {
+            "type": "string",
+            "description": "File, zoo:<id>, hf:<org/name>"
+          },
+          "model_source": {
+            "type": "string",
+            "description": "Optional: answer about model text passed inline (a .neurarch.json document or PyTorch source)."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "find_layers",
+      "description": "Search layers by type, name regex, scope prefix or augmentation; optionally rank by params.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "e.g. \"conv2d\"."
+          },
+          "namePattern": {
+            "type": "string",
+            "description": "Regex on name."
+          },
+          "scope": {
+            "type": "string",
+            "description": "Prefix, e.g. \"encoder.layer.3\"."
+          },
+          "augmentation": {
+            "type": "string",
+            "description": "e.g. \"freeze\"."
+          },
+          "sortByParams": {
+            "type": "boolean",
+            "description": "Largest first."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Page size."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Previous nextCursor."
+          },
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "concise",
+              "detailed"
+            ],
+            "description": "Default concise."
+          },
+          "model_path": {
+            "type": "string",
+            "description": "File, zoo:<id>, hf:<org/name>"
+          },
+          "model_source": {
+            "type": "string",
+            "description": "Optional: answer about model text passed inline (a .neurarch.json document or PyTorch source)."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_architectures",
+      "description": "Search 81 bundled reference architectures (DeepSeek-V3, Qwen2.5, Llama, Whisper, ViT, ResNet...); then model_path \"zoo:<id>\".",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Substring of id, title, type or domain."
+          },
+          "domain": {
+            "type": "string",
+            "description": "e.g. \"Language models\"."
+          },
+          "attention": {
+            "type": "string",
+            "description": "e.g. \"groupedQueryAttention\"."
+          },
+          "detail": {
+            "type": "string",
+            "enum": [
+              "concise",
+              "full"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Page size."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Previous nextCursor."
+          },
+          "model_path": {
+            "type": "string",
+            "description": "File, zoo:<id>, hf:<org/name>"
+          },
+          "model_source": {
+            "type": "string",
+            "description": "Optional: answer about model text passed inline (a .neurarch.json document or PyTorch source)."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "find_models",
+      "description": "Walk a directory for nn.Module definitions and saved graphs; says which parse fully, partially, or need a runtime trace.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dir": {
+            "type": "string",
+            "description": "Default: the server model's directory."
+          },
+          "max_files": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5000,
+            "description": "Cap on files opened (default 400)."
+          },
+          "model_path": {
+            "type": "string",
+            "description": "File, zoo:<id>, hf:<org/name>"
+          },
+          "model_source": {
+            "type": "string",
+            "description": "Optional: answer about model text passed inline (a .neurarch.json document or PyTorch source)."
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.neurarch-ai/neurarch-mcp",
+    "version": "0.22.2",
+    "remoteUrl": "https://neurarch-mcp.fly.dev/mcp",
+    "publishedAt": "2026-12-01T04:03:36.426612Z",
+    "fetchedAt": "2026-12-01T18:58:59.288Z",
+    "toolsSha256": "b2e359d85501d7a6445105348eaa2fd3e1cb1cb69599ab683d5b45cdbecef700"
+  }
+}
