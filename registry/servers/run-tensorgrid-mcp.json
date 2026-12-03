@@ -1,0 +1,830 @@
+{
+  "$schema": "../schema.json",
+  "name": "run.tensorgrid/mcp",
+  "title": "TensorGrid",
+  "category": "Finance, Crypto & Web3",
+  "description": "GPU prices and pay-per-output AI in USDG over x402 on Robinhood Chain, plus a token holder check.",
+  "repository": "https://github.com/runtensorgrid/tensorgrid",
+  "tools": [
+    {
+      "name": "get_service_status",
+      "description": "TensorGrid health and the state of each part right now (payments, payment guard, AI outputs, GPU launch). Call this first and tell the user honestly which parts are operational and which are disabled, scheduled or restricted. Status values: operational, degraded, outage, disabled, scheduled, restricted.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "list_gpu_prices",
+      "description": "Multi-cloud GPU hourly price ranges (min, median, max USD per GPU-hour, provider count) from weekly market price data (CC BY 4.0). Read-only. summary.gpu_types_tracked is the number of GPU types in this data set (not the GPU types you can rent; see list_gpu_offers summary).",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "q": {
+            "description": "search, e.g. 'h100'",
+            "type": "string"
+          },
+          "tier": {
+            "description": "exact GPU label, e.g. H100",
+            "type": "string"
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "min",
+              "median",
+              "max",
+              "providers"
+            ]
+          },
+          "limit": {
+            "description": "page size",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "cursor": {
+            "description": "next_cursor from the previous page",
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "list_gpu_offers",
+      "description": "Live on-demand GPU instance offers (cloud, region, GPU, provider $/hour and our_usdc_per_hour, the credit rate). Rent one with rent_gpu_with_credits when GPU rental is operational (see get_service_status). Offers are paged; for counts use summary (gpu_types, gpu_types_rentable under the price cap, clouds, offers), counted over all offers, not this page.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "gpu": {
+            "description": "filter by GPU type, e.g. A4000",
+            "type": "string"
+          },
+          "max_usd_per_hour": {
+            "type": "number"
+          },
+          "limit": {
+            "description": "page size, default 50",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "cursor": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "list_models",
+      "description": "Pay-per-output AI models (image generation, image editing, upscale and cutout, video, speech, music, sound, speech to text, 3D) with their inputs, USDG price per output unit and an example request. Filter with category.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "image",
+              "image-edit",
+              "image-tools",
+              "video",
+              "audio",
+              "speech-to-text",
+              "3d"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "get_quote",
+      "description": "Price and policy check for one output. Does NOT count against the payer's spend cap and asks for no payment. Returns quote_id and quote_token.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "model": {
+            "default": "flux-schnell",
+            "description": "model id from list_models",
+            "type": "string"
+          },
+          "payer": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "description": "wallet that will pay in USDG"
+          },
+          "prompt": {
+            "description": "image, video, music and sound models",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "text": {
+            "description": "text to speech",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 5000
+          },
+          "image_url": {
+            "description": "https URL: image edit, upscale, background removal, image to video, image to 3D",
+            "type": "string",
+            "format": "uri"
+          },
+          "audio_url": {
+            "description": "https URL: speech to text",
+            "type": "string",
+            "format": "uri"
+          },
+          "audio_seconds": {
+            "description": "speech to text: optional estimate; the server measures the real file length (billed per started minute)",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 7200
+          },
+          "size": {
+            "description": "megapixel image models, e.g. square_hd",
+            "type": "string"
+          },
+          "num_images": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4
+          },
+          "aspect_ratio": {
+            "type": "string"
+          },
+          "duration": {
+            "description": "video '5' or '10'; sound 1-22; music 5-240 seconds",
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "voice": {
+            "type": "string"
+          },
+          "scale": {
+            "type": "string",
+            "enum": [
+              "2",
+              "4"
+            ]
+          },
+          "instrumental": {
+            "type": "string",
+            "enum": [
+              "with vocals",
+              "instrumental"
+            ]
+          }
+        },
+        "required": [
+          "payer"
+        ]
+      }
+    },
+    {
+      "name": "check_spend_policy",
+      "description": "Payment guard (spend cap) policy for a payer: the opaque agent id we use, the cap rules, and whether a given amount fits (where it can be known). Read-only: does not count against the cap.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "payer": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$"
+          },
+          "amount_usdc": {
+            "description": "e.g. '0.003'",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payer"
+        ]
+      }
+    },
+    {
+      "name": "pay_and_run",
+      "description": "Two steps. 1) Call WITHOUT payment: the spend and policy checks run (the amount must fit the payer's daily cap, but nothing is counted until it is paid) and you get HTTP 402 payment requirements plus EIP-712 typed_data to sign. 2) Have the user's own wallet sign typed_data (EIP-3009 TransferWithAuthorization, scheme 'exact'), then call AGAIN with quote_token and payment. TensorGrid's relayer sends it and pays the gas. Do not send a plain USDG transfer: the hosted service does not accept a transfer tx_hash as payment for a run (transfer_proof_not_accepted). Without a signing wallet, use prepaid credits (run_with_credits). If the run fails after payment, the amount goes back to the payer's TensorGrid credits automatically. Returns the finished job. This tool never holds or asks for private keys.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "model": {
+            "default": "flux-schnell",
+            "description": "model id from list_models",
+            "type": "string"
+          },
+          "payer": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$"
+          },
+          "prompt": {
+            "description": "image, video, music and sound models",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "text": {
+            "description": "text to speech",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 5000
+          },
+          "image_url": {
+            "description": "https URL: image edit, upscale, background removal, image to video, image to 3D",
+            "type": "string",
+            "format": "uri"
+          },
+          "audio_url": {
+            "description": "https URL: speech to text",
+            "type": "string",
+            "format": "uri"
+          },
+          "audio_seconds": {
+            "description": "speech to text: optional estimate; the server measures the real file length (billed per started minute)",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 7200
+          },
+          "size": {
+            "description": "megapixel image models, e.g. square_hd",
+            "type": "string"
+          },
+          "num_images": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4
+          },
+          "aspect_ratio": {
+            "type": "string"
+          },
+          "duration": {
+            "description": "video '5' or '10'; sound 1-22; music 5-240 seconds",
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "voice": {
+            "type": "string"
+          },
+          "scale": {
+            "type": "string",
+            "enum": [
+              "2",
+              "4"
+            ]
+          },
+          "instrumental": {
+            "type": "string",
+            "enum": [
+              "with vocals",
+              "instrumental"
+            ]
+          },
+          "quote_id": {
+            "type": "string"
+          },
+          "quote_token": {
+            "description": "from step 1 (accepts[].extra.quote_token)",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "description": "step 2: any unique string; a retry with the same key never makes a second job",
+            "type": "string",
+            "maxLength": 255
+          },
+          "payment": {
+            "type": "object",
+            "properties": {
+              "scheme": {
+                "type": "string",
+                "enum": [
+                  "exact",
+                  "usdg-transfer"
+                ]
+              },
+              "tx_hash": {
+                "description": "usdg-transfer: only on self-hosted test servers that list it in accepts; the hosted service refuses it",
+                "type": "string"
+              },
+              "signature": {
+                "description": "exact: 65-byte EIP-712 signature 0x...",
+                "type": "string"
+              },
+              "authorization": {
+                "description": "exact: the typed_data.message you signed",
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              },
+              "permit2612": {
+                "description": "Permit2 networks only: the EIP-2612 permit message you signed",
+                "type": "object",
+                "properties": {
+                  "owner": {
+                    "type": "string",
+                    "pattern": "^0x[0-9a-fA-F]{40}$"
+                  },
+                  "spender": {
+                    "type": "string",
+                    "pattern": "^0x[0-9a-fA-F]{40}$"
+                  },
+                  "value": {
+                    "type": "string"
+                  },
+                  "nonce": {
+                    "type": "string"
+                  },
+                  "deadline": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "owner",
+                  "spender",
+                  "value",
+                  "nonce",
+                  "deadline"
+                ]
+              },
+              "permit2612_signature": {
+                "description": "exact: signature of permit2612",
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "get_quote_status",
+      "description": "Status of one quote (quoted, refused, open = committed and waiting for payment, paid, completed), its checks, price and expiry. The prompt is not returned.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string"
+          },
+          "quote_token": {
+            "description": "from get_quote; lets any server instance find the quote",
+            "type": "string"
+          }
+        },
+        "required": [
+          "quote_id"
+        ]
+      }
+    },
+    {
+      "name": "commit_quote",
+      "description": "Step between get_quote and payment. Checks that the amount fits the payer's daily spend cap and returns payment requirements (pay_to, amount and EIP-712 typed_data to sign). The amount counts toward the cap only once the payment is verified. A refusal means nothing is asked and nothing is charged.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string"
+          },
+          "quote_token": {
+            "description": "from get_quote; lets any server instance accept the quote",
+            "type": "string"
+          }
+        },
+        "required": [
+          "quote_id"
+        ]
+      }
+    },
+    {
+      "name": "submit_payment",
+      "description": "After commit_quote: send the signed payment (authorization + signature: EIP-3009 TransferWithAuthorization from typed_data) and run the job. The hosted service does not accept a plain transfer tx_hash for runs (transfer_proof_not_accepted); tx_hash works only on self-hosted test servers. The server settles the payment, runs the output and writes a receipt. One payment pays one job; a failed run goes back to the payer's credits. Use idempotency_key so a retry never makes a second job.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string"
+          },
+          "quote_token": {
+            "type": "string"
+          },
+          "tx_hash": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{64}$"
+          },
+          "signature": {
+            "type": "string"
+          },
+          "authorization": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "permit2612": {
+            "type": "object",
+            "properties": {
+              "owner": {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{40}$"
+              },
+              "spender": {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{40}$"
+              },
+              "value": {
+                "type": "string"
+              },
+              "nonce": {
+                "type": "string"
+              },
+              "deadline": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "owner",
+              "spender",
+              "value",
+              "nonce",
+              "deadline"
+            ]
+          },
+          "permit2612_signature": {
+            "type": "string"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 255
+          }
+        }
+      }
+    },
+    {
+      "name": "list_receipts",
+      "description": "Your own receipts, newest first: amount, payment tx, receipt leaf and anchor status. Receipts are private: needs a TensorGrid API key on the MCP connection (Authorization: Bearer tgk_...). Returns an empty list (with a note) when there are none.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "payer": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "check_token_holder",
+      "description": "Read-only token balance of any wallet on Robinhood Chain. Returns balance, holder (true from the first cashback tier), tier (0 to 3) and tier_name, cashback_bps for that wallet (200, 500 or 1000: 2%, 5% or 10% of the net fee, credits only, never USDG), min_balance (the Tier 1 minimum), next_tier with tokens_needed, tiers (the full list) and balance_units. No key, no payment, no gas.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "description": "wallet address to check"
+          }
+        },
+        "required": [
+          "address"
+        ]
+      }
+    },
+    {
+      "name": "get_credit_balance",
+      "description": "Prepaid USDG credit balance of the API key's account: available, held by running jobs, totals, open holds and the token holder status and cashback tier of the wallet (compute cashback in credits). Needs a TensorGrid API key (Authorization: Bearer tgk_... on the MCP connection, or TENSORGRID_API_KEY for the stdio server). Create one on the account page.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "run_with_credits",
+      "description": "Run one model and pay from prepaid credits in one call (quote, checks, hold, run, charge). Spends real credits: show the user the price from list_models first and get their OK. A failed run is not charged. Refused with key_daily_cap, key_disabled or keys_paused when the key's limits say no. Needs a TensorGrid API key (Authorization: Bearer tgk_... on the MCP connection, or TENSORGRID_API_KEY for the stdio server). Create one on the account page.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "model id from list_models"
+          },
+          "prompt": {
+            "description": "image, video, music and sound models",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "text": {
+            "description": "text to speech",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 5000
+          },
+          "image_url": {
+            "description": "https URL: image edit, upscale, background removal, image to video, image to 3D",
+            "type": "string",
+            "format": "uri"
+          },
+          "audio_url": {
+            "description": "https URL: speech to text",
+            "type": "string",
+            "format": "uri"
+          },
+          "audio_seconds": {
+            "description": "speech to text: optional estimate; the server measures the real file length (billed per started minute)",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 7200
+          },
+          "size": {
+            "description": "megapixel image models, e.g. square_hd",
+            "type": "string"
+          },
+          "num_images": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4
+          },
+          "aspect_ratio": {
+            "type": "string"
+          },
+          "duration": {
+            "description": "video '5' or '10'; sound 1-22; music 5-240 seconds",
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "voice": {
+            "type": "string"
+          },
+          "scale": {
+            "type": "string",
+            "enum": [
+              "2",
+              "4"
+            ]
+          },
+          "instrumental": {
+            "type": "string",
+            "enum": [
+              "with vocals",
+              "instrumental"
+            ]
+          },
+          "idempotency_key": {
+            "description": "same key = same job, never charged twice",
+            "type": "string",
+            "maxLength": 255
+          }
+        },
+        "required": [
+          "model"
+        ]
+      }
+    },
+    {
+      "name": "list_my_jobs",
+      "description": "Jobs and receipts paid by the API key's account (credits or x402), newest first. Needs a TensorGrid API key (Authorization: Bearer tgk_... on the MCP connection, or TENSORGRID_API_KEY for the stdio server). Create one on the account page.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "rent_gpu_with_credits",
+      "description": "Start a GPU from list_gpu_offers, paid per second from credits. Needs credit for the minimum rental time (accounts.gpu_min_minutes in GET /api/v1/config); holds up to max_minutes and stops when the hold is used up, on stop_gpu_rental, or after idle_stop_minutes without a keep-alive. A GPU that fails to start is refunded in full. Spends real credits: confirm with the user first. Needs a TensorGrid API key (Authorization: Bearer tgk_... on the MCP connection, or TENSORGRID_API_KEY for the stdio server). Create one on the account page.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "instance_type": {
+            "type": "string"
+          },
+          "cloud": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          },
+          "ssh_public_key": {
+            "type": "string",
+            "description": "the user's SSH public key"
+          },
+          "max_minutes": {
+            "description": "the server checks it against accounts.gpu_min_minutes and gpu_max_minutes in GET /api/v1/config",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1440
+          },
+          "idle_stop_minutes": {
+            "description": "stop after this many minutes without keepalive_gpu_rental",
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 240
+          }
+        },
+        "required": [
+          "instance_type",
+          "cloud",
+          "region",
+          "ssh_public_key"
+        ]
+      }
+    },
+    {
+      "name": "get_gpu_rental",
+      "description": "State, SSH and Jupyter connection details and the live per-second meter of one credit rental. Needs a TensorGrid API key (Authorization: Bearer tgk_... on the MCP connection, or TENSORGRID_API_KEY for the stdio server). Create one on the account page.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ]
+      }
+    },
+    {
+      "name": "keepalive_gpu_rental",
+      "description": "Reset the inactivity timer of a credit rental started with idle_stop_minutes, so it is not stopped for inactivity. Call it while the user is still working. Spends nothing by itself; the rental keeps billing per second. Needs a TensorGrid API key (Authorization: Bearer tgk_... on the MCP connection, or TENSORGRID_API_KEY for the stdio server). Create one on the account page.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ]
+      }
+    },
+    {
+      "name": "stop_gpu_rental",
+      "description": "Stop a credit rental now. The used seconds are charged and the rest of the hold goes back to the balance. Needs a TensorGrid API key (Authorization: Bearer tgk_... on the MCP connection, or TENSORGRID_API_KEY for the stdio server). Create one on the account page.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ]
+      }
+    },
+    {
+      "name": "verify_payment",
+      "description": "Check a signed USDG payment (EIP-3009 authorization) against a quote: fields, EIP-712 signatures, balance and a dry run. Moves no money.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "quote_token": {
+            "type": "string"
+          },
+          "quote_id": {
+            "type": "string"
+          },
+          "signature": {
+            "type": "string"
+          },
+          "authorization": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "permit2612": {
+            "type": "object",
+            "properties": {
+              "owner": {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{40}$"
+              },
+              "spender": {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{40}$"
+              },
+              "value": {
+                "type": "string"
+              },
+              "nonce": {
+                "type": "string"
+              },
+              "deadline": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "owner",
+              "spender",
+              "value",
+              "nonce",
+              "deadline"
+            ]
+          },
+          "permit2612_signature": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "signature",
+          "authorization"
+        ]
+      }
+    },
+    {
+      "name": "get_job",
+      "description": "Status, steps (checks, payment, output) and output of one of your jobs. Runs are private: send your API key, or exp and sig from the run's signed links.job_url.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "exp": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "sig": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ]
+      }
+    },
+    {
+      "name": "get_receipt",
+      "description": "Receipt for one of your finished jobs: canonical fields, keccak256 leaf (recomputed and compared), and the on-chain anchor if written. Send your API key, or exp and sig from the run's signed links.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "exp": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "sig": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ]
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "run.tensorgrid/mcp",
+    "version": "0.12.8",
+    "remoteUrl": "https://mcp.tensorgrid.run/mcp",
+    "publishedAt": "2026-12-02T11:10:11.904567Z",
+    "fetchedAt": "2026-12-03T00:12:04.473Z",
+    "toolsSha256": "2054dc3bed9f0762f84df98482a5a490560e40f8e5958ebb5b26a024fc68a271"
+  }
+}

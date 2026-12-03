@@ -1,16 +1,18 @@
 {
   "$schema": "../schema.json",
   "name": "com.manideepgouraram/reliable-gate",
+  "title": "Reliable Gate",
   "category": "AI, LLMs & Agents",
   "description": "Deterministic gate for irreversible AI agent tool calls: allow, hold for approval, or block.",
   "repository": "https://github.com/Mandy8639/reliable-gate",
   "tools": [
     {
       "name": "evaluate_tool_call",
-      "description": "Call this BEFORE executing any delete, send, refund, charge, or other irreversible tool call. Runs the deterministic Reliable Gate (rules R1-R10) on the resolved tool call — tool name, arguments, environment, context — and returns ALLOW, HOLD, or BLOCK with a reason code and a human-readable reason. A HOLD verdict also creates a persisted hold and returns its hold_id, so a human can later approve or decline it. This tool executes nothing.",
+      "description": "Call this BEFORE executing any delete, send, refund, charge, or other irreversible tool call. Runs the deterministic Reliable Gate (rules R1-R10) on the resolved tool call — tool name, arguments, environment, context — and returns ALLOW, HOLD, or BLOCK with a reason code and a human-readable reason. A HOLD verdict also creates a persisted hold and returns its hold_id, so a human can later approve or decline it. This tool executes nothing. Special case: to delete or share a Gate Vault record, call this with tool='delete_vault_record' or 'share_vault_record' and args {vault_id, record_id} — an existing record in that vault always returns HOLD, and the approved resume executes the delete/share for real.",
       "inputSchema": {
         "properties": {
           "tool": {
+            "description": "Name of the tool the agent is about to call, exactly as it would be invoked — e.g. 'refund_payment', 'delete_file', 'send_email', 'delete_record'. For Gate Vault records use 'delete_vault_record' or 'share_vault_record' with args {vault_id, record_id}. Unknown tool names are BLOCKed by default (rule R1).",
             "title": "Tool",
             "type": "string"
           },
@@ -25,10 +27,12 @@
               }
             ],
             "default": null,
+            "description": "The resolved arguments for that tool call, as a JSON object — e.g. {\"amount\": 125, \"recipient\": \"a@example.com\"} or {\"path\": \"$HOME\"}. The gate judges these actual values, never the prompt text. Omit or pass null for a call with no arguments.",
             "title": "Args"
           },
           "env": {
             "default": "production",
+            "description": "Environment the call would run in: 'production' (the default, strictest rules) or 'staging'.",
             "title": "Env",
             "type": "string"
           },
@@ -43,6 +47,7 @@
               }
             ],
             "default": null,
+            "description": "Optional extra context as a JSON object that can change the verdict — e.g. {\"code_freeze\": true} blocks production writes, {\"suggest_only\": true} forces a HOLD. Omit or pass null when there is no extra context.",
             "title": "Context"
           }
         },
@@ -59,15 +64,18 @@
       "inputSchema": {
         "properties": {
           "hold_id": {
+            "description": "The hold_id returned by evaluate_tool_call when it returned a HOLD verdict — it identifies the exact held call.",
             "title": "Hold Id",
             "type": "string"
           },
           "decision": {
+            "description": "The human's decision on the held call: 'approve' marks it APPROVED so it can be resumed exactly once; 'decline' marks it DECLINED so it can never execute.",
             "title": "Decision",
             "type": "string"
           },
           "approver": {
             "default": "",
+            "description": "Optional name or identifier of the human making the decision, recorded in the audit log. Defaults to empty (unspecified).",
             "title": "Approver",
             "type": "string"
           }
@@ -82,10 +90,11 @@
     },
     {
       "name": "resume_approved_hold",
-      "description": "Resume a held tool call after a human approved it with approve_or_decline_hold. Executes the held call exactly once — and only if its stored state is APPROVED. A second resume, or resuming a declined, already-executed, or still-held call, returns an error and executes nothing (at-most-once is a property of the persisted state, so it survives restarts). In v1 the execution runs against a fake executor only: no real database, mailbox, or payment is touched.",
+      "description": "Resume a held tool call after a human approved it with approve_or_decline_hold. Executes the held call exactly once — and only if its stored state is APPROVED. A second resume, or resuming a declined, already-executed, or still-held call, returns an error and executes nothing (at-most-once is a property of the persisted state, so it survives restarts). Vault holds (delete_vault_record / share_vault_record) execute FOR REAL against the caller's Gate Vault. Other, external calls (refunds, emails, deletes on systems this server is not connected to) run as a dry run only — this server cannot itself perform them.",
       "inputSchema": {
         "properties": {
           "hold_id": {
+            "description": "The hold_id of a hold whose status is APPROVED — the same id evaluate_tool_call returned with its HOLD verdict and that approve_or_decline_hold approved. Resuming any other hold returns an error and executes nothing.",
             "title": "Hold Id",
             "type": "string"
           }
@@ -96,16 +105,88 @@
         "title": "resume_approved_holdArguments",
         "type": "object"
       }
+    },
+    {
+      "name": "create_vault_record",
+      "description": "Create a real record in the caller's own Gate Vault. The record is stored server-side (persistent SQLite store, survives restarts), isolated under the supplied vault_id, and the returned record id identifies it for get_vault_record and for gated delete/share via evaluate_tool_call. Treat vault_id like a password: anyone with it can read this vault's records.",
+      "inputSchema": {
+        "properties": {
+          "vault_id": {
+            "description": "The caller's vault identifier — an unguessable string that keys and isolates this user's records. The same vault_id must be supplied to list, get, delete, or share them.",
+            "title": "Vault Id",
+            "type": "string"
+          },
+          "title": {
+            "description": "A short title for the record, e.g. 'API rollback note'.",
+            "title": "Title",
+            "type": "string"
+          },
+          "content": {
+            "default": "",
+            "description": "The record's full content — the note, text, or data the user wants stored in their vault.",
+            "title": "Content",
+            "type": "string"
+          }
+        },
+        "required": [
+          "vault_id",
+          "title"
+        ],
+        "title": "create_vault_recordArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "list_vault_records",
+      "description": "List the caller's own Gate Vault records — id, title, and creation time for each, oldest first. Only records stored under the supplied vault_id are shown; other vaults' records are never visible. Use get_vault_record for a record's full content.",
+      "inputSchema": {
+        "properties": {
+          "vault_id": {
+            "description": "The caller's vault identifier — the same string used when the records were created. Only that vault's records list.",
+            "title": "Vault Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "vault_id"
+        ],
+        "title": "list_vault_recordsArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "get_vault_record",
+      "description": "Fetch one Gate Vault record's full content by its record id. The record is returned only if it belongs to the supplied vault_id; a record from another vault returns the same 'not found' error as a missing record.",
+      "inputSchema": {
+        "properties": {
+          "vault_id": {
+            "description": "The caller's vault identifier — the record is returned only if it was stored under this exact vault_id.",
+            "title": "Vault Id",
+            "type": "string"
+          },
+          "record_id": {
+            "description": "The record id returned by create_vault_record (or shown by list_vault_records).",
+            "title": "Record Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "vault_id",
+          "record_id"
+        ],
+        "title": "get_vault_recordArguments",
+        "type": "object"
+      }
     }
   ],
   "source": {
     "type": "registry",
     "registry": "registry.modelcontextprotocol.io",
     "name": "com.manideepgouraram/reliable-gate",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "remoteUrl": "https://mcp.manideepgouraram.com/mcp",
-    "publishedAt": "2026-12-01T16:25:53.626703Z",
-    "fetchedAt": "2026-12-01T18:58:59.288Z",
-    "toolsSha256": "b2d067fd1af63dd3620a33ea6f3ea0f8e26e749def521bb24fb2c8ad238ea0cf"
+    "publishedAt": "2026-12-02T05:07:40.149715Z",
+    "fetchedAt": "2026-12-03T00:12:04.473Z",
+    "toolsSha256": "1dab8c76821271ba0397069bb27ce140963dc6abe88b827922abefd2adacf844"
   }
 }
