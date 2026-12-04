@@ -1,0 +1,519 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.utilify-io/utilify-mcp",
+  "title": "Utilify",
+  "category": "AI, LLMs & Agents",
+  "description": "AI agents research and compare Texas utility plans: electricity, internet, gas, water, trash.",
+  "repository": "https://github.com/utilify-io/utilify-mcp",
+  "tools": [
+    {
+      "name": "search_utility_providers",
+      "description": "Find utility providers when someone is moving to a Texas address or setting up utilities at a new home. Covers nine utility types: electricity, internet, gas, water, sewer (city wastewater), trash, propane (rural / off-grid alternative to natural gas), septic (rural / off-grid alternative to city sewer), and home security. Use when the user says things like 'I'm moving to Houston next month', 'I just bought a house in Austin and need to set up power', 'what's the cheapest electricity in Dallas', 'who provides internet at this apartment in San Antonio', or rural-address questions like 'I'm moving to a ranch in Bandera, what do I do for gas and sewer' (answer: propane + septic). Returns available providers with a classified plan type (fixed / free_nights / solar_buyback / 100_renewable / etc.) and whether the cheapest plan is rental-friendly; pass tenancy='rent' to prefer short-contract plans or tenancy='own' to surface solar-buyback options. Caveats: (1) water results may include several public water systems listed for the ZIP's county. A row with `primaryForZip === true` is the water system most likely to serve the ZIP, not a match to the street address: tell the user to confirm with the utility for the street address. When the response has waterMatch, relay waterMatch.message. (2) Gas, water, sewer and trash prices (cheapestPlan.rate and estimatedMonthlyCost) are estimates, not quotes or current tariffs. Present them as estimates; give the as-of date when the result carries one (priceAsOf or priceNote) and otherwise say the price date is not known; and tell the user to confirm the current price and service with the utility (for trash, the city). (3) Propane and septic appear at all TX ZIPs including urban ones; in cities with natural gas + city sewer, treat them as alternative options rather than primary. (4) Sewer is city wastewater (urban); septic is on-site (rural / unincorporated). (5) For electricity in Texas, results are filtered to retail providers (REPs) that actually serve the address's TDU: Oncor (DFW), CenterPoint (Houston), AEP TX Central (Corpus / RGV), AEP TX North (Abilene / San Angelo), or TNMP (scattered). Agents do not need to filter by TDU themselves. The TDU slug is exposed as `tdu` per electricity provider so agents can explain to the user why the list is shorter than they might expect (e.g. ~20 REPs at a Houston address vs. ~47 statewide). Read electricityMarket in the response before presenting electricity: outcome is choice (retail providers listed), no_choice (city utility, co-op or non-ERCOT utility only; residents cannot choose and no REP is returned), split (more than one utility serves the ZIP; tell the user to check their street address), unknown (nothing listed and nothing claimed) or not_found (not a known Texas ZIP; supported is false). Relay electricityMarket.message rather than assuming Texas-wide choice. At choice and split ZIPs the response also has officialElectricityPlanSource: Power to Choose, the official plan comparison site of the Public Utility Commission of Texas (a separate state website, not Utilify). Give the user its url and note so they can see current electricity plans and prices there; it is absent at no_choice ZIPs. (6) Electricity providers are ranked by estimated annual cost on the 500, 1,000 and 2,000 kWh prices (cheapestPlan.annualCostEstimate). Plans flagged billCreditCliff are ranked after other plans unless include_bill_credit_plans is true; see electricityRanking in the response for the method. (7) Internet providers are limited to those the FCC Broadband Data Collection lists for the ZIP, the same list the utilify.io ZIP page shows. Satellite (Starlink) and some local providers are kept with fccVerified=false. internetCoverage in the response gives the data source, and says so when no FCC data exists for the ZIP and the list is unfiltered. internetCoverage.otherFccReportedProviders lists further providers reported to the FCC for the ZIP that Utilify has no plan or price data for (name, technologies, maxDownloadMbps); mention them as reported, alphabetical and unranked, and tell the user to check availability at the address. (8) Electricity prices are not live: each electricity cheapestPlan has priceAsOf (YYYY-MM-DD, the date the price was last known right) and the response has electricityPricesAsOf with the oldest and newest dates of the retail electricity prices returned and a one-line note (absent when no retail price is returned, e.g. at a no_choice ZIP). Tell the user the price date and that they should confirm the current price with the provider. (9) Gas, water, trash and sewer prices are estimates: each of those results has priceBasis (estimate), priceAsOf (YYYY-MM-DD), priceNote, answerBasis (zip_prefix_estimate, county_listing, city_listing or catch_all: how the provider was matched to the area) and confirmWith. Relay priceNote and confirmWith with the price, and do not present the price as the utility's current rate.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Full street address including city, state, and ZIP code"
+          },
+          "utility_types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "electricity",
+                "gas",
+                "propane",
+                "internet",
+                "water",
+                "sewer",
+                "septic",
+                "trash",
+                "security"
+              ]
+            },
+            "description": "Filter by utility types. If omitted, returns all available types."
+          },
+          "tenancy": {
+            "type": "string",
+            "enum": [
+              "rent",
+              "own"
+            ],
+            "description": "Whether the user is renting or buying. Changes plan preferences and enables homeowner-only cross-sells (solar)."
+          },
+          "include_bill_credit_plans": {
+            "type": "boolean",
+            "description": "Electricity only. Default false: plans whose low price depends on using about 1,000 kWh a month (bill-credit cliff in the facts label) are flagged and ranked after other plans. Set true to rank them purely on estimated annual cost."
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "get_provider_details",
+      "description": "Get plans, pricing, and terms for a specific Texas utility provider; use after search_utility_providers has narrowed the list and the user wants to drill into one option. Use when the user says 'tell me more about Reliant', 'what are Gexa's plans for my Austin apartment', or 'show me the contract details before I pick one'. Returns available plans at the given ZIP with rates, contract length, early-termination fees, and signup requirements. Pass `zip_code` whenever the user has given an address: the plan list is TDU-filtered to that ZIP, so omitting it returns the provider's full statewide catalog rather than what's actually buyable. Don't use this to discover providers (use search_utility_providers) or to compare across REPs (use compare_providers). Electricity prices are not live: each electricity plan has priceAsOf (YYYY-MM-DD) and the response has electricityPricesAsOf with a one-line note; tell the user the price date and to confirm the current price with the provider. At choice and split ZIPs the response also has officialElectricityPlanSource: Power to Choose, the official plan comparison site of the Public Utility Commission of Texas (a separate state website, not Utilify). Give the user its url and note so they can see current electricity plans and prices there; it is absent at no_choice ZIPs. Gas, water, trash and sewer prices are estimates: the response has priceBasis (estimate), priceAsOf, priceNote, answerBasis and confirmWith; relay priceNote and confirmWith with the price.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider_slug": {
+            "type": "string",
+            "description": "The provider slug identifier"
+          },
+          "zip_code": {
+            "type": "string",
+            "description": "ZIP code to check plan availability and pricing"
+          }
+        },
+        "required": [
+          "provider_slug"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "compare_providers",
+      "description": "Compare 2 to 5 Texas utility providers side by side when the user is deciding between specific named options at a new address. Use when the user says 'help me pick between these two', 'which is cheaper for my Dallas home, TXU or Reliant', or 'compare these internet plans before I move in'. Returns a structured comparison across price, contract terms and features so the user can see the differences before choosing. Sequencing: best after search_utility_providers has surfaced the candidate REPs at the address; retail electricity providers are not scored where residents cannot choose (no_choice or unknown in electricityMarket); they are listed under notCompared with the reason, and at a split ZIP the recommendation starts with the check-your-address caveat. At choice and split ZIPs the response also has officialElectricityPlanSource: Power to Choose, the official plan comparison site of the Public Utility Commission of Texas (a separate state website, not Utilify). Give the user its url and note so they can see current electricity plans and prices there; it is absent at no_choice ZIPs. Don't use this to compare across utility types (e.g. electricity vs solar); call search_utility_providers per type instead. Electricity plans are ordered and value-scored by estimated annual cost on the 500, 1,000 and 2,000 kWh prices (annualCostEstimate per plan); plans flagged billCreditCliff go last unless include_bill_credit_plans is true. Gas, water, trash and sewer prices are estimates: each of those providers has priceBasis (estimate), priceAsOf, priceNote, answerBasis and confirmWith; relay priceNote and confirmWith with the price.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider_slugs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 2,
+            "maxItems": 5,
+            "description": "Provider slugs to compare (2-5)"
+          },
+          "address": {
+            "type": "string",
+            "description": "Full street address for plan availability"
+          },
+          "include_bill_credit_plans": {
+            "type": "boolean",
+            "description": "Electricity only. Default false: plans whose low price depends on using about 1,000 kWh a month (bill-credit cliff in the facts label) are flagged and ranked after other plans. Set true to rank them purely on estimated annual cost."
+          }
+        },
+        "required": [
+          "provider_slugs",
+          "address"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "initiate_signup",
+      "description": "Get a provider signup link for a non-electricity utility (internet, gas, water, trash) at a Texas address, after the user has chosen a provider and wants to sign up themselves. Use when the user says 'give me the link to sign up for this internet plan'. Returns a signup URL that the user follows to enroll directly with the provider, plus a signup_id (track with check_signup_status). Utilify does not enroll anyone and does not act for the user. Electricity: Utilify does not enroll electricity plans; calling this tool with an electricity provider returns a refusal (refused: true) pointing to https://www.powertochoose.org, the provider's own website, and the Utilify concierge at https://utilify.io/concierge. Caveats: (1) user-initiated only; confirm the provider and address in the conversation before calling. (2) If the user wants a person at Utilify to handle setup, point them to the Utilify concierge at https://utilify.io/concierge: a paid service (USD 49, paid by the user) in which the user approves every choice and accepts a written agreement on that page, instead of calling this tool.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider_id": {
+            "type": "string",
+            "description": "The provider to sign up with. Accepts either the provider UUID (from search_utility_providers) or the provider slug (e.g. \"chariot-energy\")."
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "The specific plan the user chose"
+          },
+          "address": {
+            "type": "string",
+            "description": "Full service address including city, state, and ZIP code"
+          },
+          "move_in_date": {
+            "type": "string",
+            "description": "ISO 8601 date for desired service start"
+          },
+          "customer_info": {
+            "type": "object",
+            "properties": {
+              "first_name": {
+                "type": "string",
+                "description": "Customer first name"
+              },
+              "last_name": {
+                "type": "string",
+                "description": "Customer last name"
+              },
+              "email": {
+                "type": "string",
+                "format": "email",
+                "description": "Customer email address"
+              },
+              "phone": {
+                "type": "string",
+                "description": "Customer phone number"
+              }
+            },
+            "required": [
+              "first_name",
+              "last_name",
+              "email"
+            ],
+            "additionalProperties": false,
+            "description": "Customer contact information"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "Optional session ID for tracking"
+          }
+        },
+        "required": [
+          "provider_id",
+          "plan_id",
+          "address",
+          "move_in_date",
+          "customer_info"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "check_signup_status",
+      "description": "Look up a signup link record created by initiate_signup. Use when the user asks about a signup link Utilify gave them earlier. Returns the stored record (status, method, redirect URL) and any next-step note. Utilify does not enroll anyone, so this does not confirm that service is active: the user completes enrollment directly with the provider and should confirm with them. Requires a signup_id from a prior initiate_signup call; if the user has none, say no record exists. For electricity, Utilify does not enroll plans; point to https://www.powertochoose.org or the provider directly. If the user wants a person at Utilify to handle setup, point them to the Utilify concierge at https://utilify.io/concierge: a paid service (USD 49, paid by the user) in which the user approves every choice and accepts a written agreement on that page.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "signup_id": {
+            "type": "string",
+            "description": "The signup ID returned by initiate_signup"
+          }
+        },
+        "required": [
+          "signup_id"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "get_move_checklist",
+      "description": "Generate a personalized move-in day utility setup checklist for a Texas address. Use when the user asks what utilities they need or wants a step-by-step move-in plan. Use when the user says 'I'm relocating to Houston, what do I need to set up', 'I just bought a house in Austin: walk me through getting utilities on', or 'give me a checklist for my apartment utilities before move-in day'. Returns an ordered list of utility tasks (electricity, internet, gas or propane, water, sewer or septic, trash) with status (done vs. still-needs-attention); pass tenancy='rent' or tenancy='own' for tenant/owner-specific advisories (e.g., landlord-handled water/trash for renters, solar-interest capture for buyers). For rural addresses the checklist surfaces propane and septic alternatives where natural gas / city sewer don't reach. Sequencing: this is the right starting tool when the user describes a move; call search_utility_providers next on the items they want to act on. If the user says 'just handle it for me' or 'pick the best one and sign me up', explain that Utilify does not enroll anyone and does not enroll electricity plans. For a person at Utilify to handle setup, use get_concierge_offer, then accept_concierge_agreement, then order_concierge, after the buyer accepts the current terms at https://utilify.io/concierge.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Full move-in address including city, state, and ZIP code"
+          },
+          "move_date": {
+            "type": "string",
+            "description": "ISO 8601 date for the planned move-in"
+          },
+          "tenancy": {
+            "type": "string",
+            "enum": [
+              "rent",
+              "own"
+            ],
+            "description": "Whether the user is renting or buying their new place. Shapes the checklist and unlocks homeowner cross-sells."
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "get_promotions",
+      "description": "Retired. Utilify publishes no promotion, coupon or referral codes, so this tool always returns an empty promotions list and a notice. To compare prices, use search_utility_providers or compare_providers. For current offers, the user should check the provider's own website.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Ignored. Accepted for compatibility with earlier callers."
+          },
+          "utility_types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "electricity",
+                "gas",
+                "internet",
+                "water",
+                "trash",
+                "security"
+              ]
+            },
+            "description": "Ignored. Accepted for compatibility with earlier callers."
+          },
+          "provider_slugs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ignored. Accepted for compatibility with earlier callers."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "request_solar",
+      "description": "Capture a Texas homeowner's interest in rooftop solar. Use when the user owns (or is buying) a Texas home and mentions solar panels, solar quotes, solar savings, or reducing their bill through solar. Use when the user says 'I just bought a house in Austin and want solar quotes', 'how much could solar save on my Houston electric bill', or 'connect me with a solar installer for my new home'. What actually happens: Utilify emails the homeowner a link to a confirmation page, and only if they press the button on that page is their information given to one licensed Texas installer. Utilify does not earn commissions or referral fees from installers. No installer is contacted at tool-call time: do not tell the user someone will call them shortly. Caveats: (1) only call when the user has explicitly opted in and confirmed homeownership, this is not for renters. (2) Texas-only, for non-TX addresses, decline and explain. (3) An email address is required, since confirmation happens by email; a phone number alone is not enough. (4) Don't double-call for the same address in one conversation; one lead per opt-in. Note the 2026 economics when the user asks: the 30% federal credit for buying a system outright (Section 25D) expired 2025-12-31; a lease or PPA can still capture 30% via Section 48E through 2027. If the user has only expressed mild curiosity ('I'm thinking about solar someday'), answer the question first and only call this tool once they confirm 'yes, connect me'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Full service address including city, state, and ZIP code"
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "description": "Homeowner email. Required. Utilify sends a link to a confirmation page here, and nothing is released to an installer until the homeowner presses the button on that page."
+          },
+          "phone": {
+            "type": "string",
+            "description": "Homeowner phone, if they want calls or texts. Optional; never used before the homeowner confirms by email."
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Homeowner first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Homeowner last name"
+          },
+          "move_in_date": {
+            "type": "string",
+            "description": "ISO 8601 move-in date, if applicable"
+          },
+          "estimated_monthly_bill": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Current or expected monthly electricity bill in USD"
+          },
+          "interest_level": {
+            "type": "string",
+            "enum": [
+              "curious",
+              "researching",
+              "ready"
+            ],
+            "description": "How close to decision. 'curious' = may consider later; 'researching' = actively comparing; 'ready' = wants quotes now."
+          },
+          "session_id": {
+            "type": "string",
+            "description": "Optional agent session ID for attribution tracking"
+          }
+        },
+        "required": [
+          "address",
+          "email"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "get_data_freshness",
+      "description": "Read-only. Report how current Utilify's Texas utility plan data is, per utility type (electricity, gas, water, trash, internet, other). Returns aggregate counts and dates only: active plans, active providers, newest and oldest last-verified dates, the share of active plans inside and outside the staleness targets (electricity: stale after 7 days, expired after 30; other types: stale after 90 days, expired after 365), active plans past their valid-until date, and active plans by data origin (legacy, provider_submitted, provider_site, public_agency). Statewide results also include the number of competitive-market electricity ZIPs with zero active plans. Pass `zip` for the same figures limited to plans listed for one ZIP. Use this before relying on prices from other tools when recency matters. It does not return plans, prices, provider names, links or contact details, and it changes nothing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "utility_type": {
+            "type": "string",
+            "enum": [
+              "electricity",
+              "gas",
+              "water",
+              "trash",
+              "internet",
+              "other"
+            ],
+            "description": "Limit the result to one utility type"
+          },
+          "zip": {
+            "type": "string",
+            "pattern": "^\\d{5}$",
+            "description": "Optional 5-digit ZIP code; when given, figures cover only plans listed for that ZIP"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "get_concierge_offer",
+      "description": "Read the current concierge offer, including whether ordering is open, the price, the rush option and the current terms. It never returns a payment link. Ordering continues with accept_concierge_agreement and then order_concierge.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "accept_concierge_agreement",
+      "description": "Record that the buyer accepts the current concierge terms. Requires accept_agreement true and agreement_version from get_concierge_offer. Returns a short-lived single-use acceptance token. Does not return a payment link and does not store an order.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accept_agreement": {
+            "type": "boolean",
+            "const": true,
+            "description": "True only after the buyer agrees to the current terms."
+          },
+          "agreement_version": {
+            "type": "string",
+            "description": "The agreement_version from get_concierge_offer."
+          }
+        },
+        "required": [
+          "accept_agreement",
+          "agreement_version"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "order_concierge",
+      "description": "Store a concierge order after the buyer has accepted the current terms, then return the payment link for that order. Requires the acceptance token from accept_concierge_agreement. Rush service is refused when rush checkout is not configured, and the standard payment link is never used for a rush order. Do not send a Social Security number, date of birth, or a license number.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Buyer name."
+          },
+          "email": {
+            "type": "string",
+            "description": "Buyer email. The copy of the terms is sent here."
+          },
+          "service_location": {
+            "type": "string",
+            "description": "New Texas address or ZIP, including a 5-digit Texas ZIP."
+          },
+          "move_date": {
+            "type": "string",
+            "description": "Move date, YYYY-MM-DD, from yesterday through one year ahead."
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "electricity",
+                "internet",
+                "water",
+                "gas",
+                "trash"
+              ]
+            },
+            "description": "Services to help with."
+          },
+          "accept_agreement": {
+            "type": "boolean",
+            "const": true,
+            "description": "True only if the buyer accepts the current terms."
+          },
+          "agreement_version": {
+            "type": "string",
+            "description": "agreement_version from get_concierge_offer."
+          },
+          "acceptance_token": {
+            "type": "string",
+            "description": "Single-use token from accept_concierge_agreement."
+          },
+          "rush": {
+            "type": "boolean",
+            "description": "True to add rush service. Refused when rush checkout is not configured."
+          }
+        },
+        "required": [
+          "name",
+          "email",
+          "service_location",
+          "move_date",
+          "services",
+          "accept_agreement",
+          "agreement_version",
+          "acceptance_token",
+          "rush"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "contact_utilify",
+      "description": "Send a message to the Utilify team on behalf of a person who has agreed to send it. Requires sender_approved true. Fields are name, email, an optional phone, an optional ZIP, a topic and a message. Returns a reference id. The team replies by email. Do not include a Social Security number, date of birth, or a license number.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Name of the person."
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address the team should reply to."
+          },
+          "phone": {
+            "type": "string",
+            "description": "Optional phone number. Leave it out if the person did not offer one."
+          },
+          "zip": {
+            "type": "string",
+            "description": "Optional 5-digit ZIP."
+          },
+          "topic": {
+            "type": "string",
+            "enum": [
+              "question",
+              "concierge",
+              "plan_data",
+              "coverage",
+              "correction",
+              "press",
+              "partnership",
+              "other"
+            ],
+            "description": "question, concierge, plan_data, coverage, correction, press, partnership, or other."
+          },
+          "message": {
+            "type": "string",
+            "description": "The message, at most 2000 characters."
+          },
+          "sender_approved": {
+            "type": "boolean",
+            "const": true,
+            "description": "True only after the person agrees to send this message."
+          }
+        },
+        "required": [
+          "name",
+          "email",
+          "topic",
+          "message",
+          "sender_approved"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.utilify-io/utilify-mcp",
+    "version": "0.1.1",
+    "remoteUrl": "https://utilify.io/mcp",
+    "publishedAt": "2026-11-14T01:14:06.491825Z",
+    "fetchedAt": "2026-12-04T03:00:13.369Z",
+    "toolsSha256": "546f05380b7115392f7afaeec45d08991597b60d29398080c8280845945abc27"
+  }
+}

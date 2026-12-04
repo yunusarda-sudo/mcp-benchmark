@@ -1,10 +1,156 @@
 {
   "$schema": "../schema.json",
   "name": "io.github.cainky/mailer",
-  "title": "mailer",
-  "category": "Developer Tools & DevOps",
-  "description": "Print and mail real paper letters in Canada from a PDF. Free sandbox key; humans pay.",
+  "title": "mailer paper letters via Canada Post",
+  "category": "AI, LLMs & Agents",
+  "description": "Mail physical paper letters in Canada. Agents prepare; humans approve and pay. No API key needed.",
   "tools": [
+    {
+      "name": "prepare_letter_checkout",
+      "description": "The simplest real-mail flow: provide the PDF and Canadian address; return a one-time human payment link. Stores an unpaid draft, never prints or mails until the human approves and pays on Stripe. No API key, account or credit purchase. Show the actual PDF and the destination to the human before handing off the link. Unpaid drafts expire after 24 hours. Reuse the same idempotency_key for an identical retry; changed letters need a new key.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pdf_base64": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4194304,
+            "description": "Base64 of the final PDF bytes, without a data-URL prefix. Up to 5 pages; use a PDF at most 3 MiB for JSON transport. Show this actual document to the human."
+          },
+          "document_name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "to": {
+            "type": "object",
+            "description": "Canadian destination. Include recipient name and street in address_line1; do not invent missing address details.",
+            "properties": {
+              "address_line1": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "description": "Recipient name and street line as printed on the envelope."
+              },
+              "address_line2": {
+                "type": "string",
+                "maxLength": 100,
+                "description": "Unit or additional delivery information, if applicable."
+              },
+              "city": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              "province": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 2,
+                "description": "Canadian province/territory code, e.g. ON, BC, QC."
+              },
+              "postal_code": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 7,
+                "description": "Canadian postal code, e.g. M5H 4E7. Must match the province."
+              }
+            },
+            "required": [
+              "address_line1",
+              "city",
+              "province",
+              "postal_code"
+            ],
+            "additionalProperties": false
+          },
+          "return_address": {
+            "type": "object",
+            "description": "Optional Canadian return address you are entitled to use. Omit to use the operator's return address, disclosed in the workflow resource.",
+            "properties": {
+              "address_line1": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "description": "Recipient name and street line as printed on the envelope."
+              },
+              "address_line2": {
+                "type": "string",
+                "maxLength": 100,
+                "description": "Unit or additional delivery information, if applicable."
+              },
+              "city": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              "province": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 2,
+                "description": "Canadian province/territory code, e.g. ON, BC, QC."
+              },
+              "postal_code": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 7,
+                "description": "Canadian postal code, e.g. M5H 4E7. Must match the province."
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 80
+              }
+            },
+            "required": [
+              "address_line1",
+              "city",
+              "province",
+              "postal_code"
+            ],
+            "additionalProperties": false
+          },
+          "service_level": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "registered",
+              "tracked"
+            ],
+            "default": "standard"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 120,
+            "pattern": "^[A-Za-z0-9_-]{16,120}$",
+            "description": "An unguessable UUID or random token unique to this exact letter. Preserve it on retries."
+          }
+        },
+        "required": [
+          "pdf_base64",
+          "to",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_letter_checkout",
+      "description": "Check a letter prepared with prepare_letter_checkout. Confirms a completed human payment and approval if the webhook has not yet done so, then returns mailing status, document fingerprint and tracking. Follow next_poll_after_seconds instead of polling rapidly. checkout_expired requires a fresh preparation with a NEW idempotency_key; paid or mailed orders never need another payment. No API key needed. Keep checkout_session_id private.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "checkout_session_id": {
+            "type": "string",
+            "maxLength": 255,
+            "pattern": "^(cs_(live|test)_|mock_)[A-Za-z0-9_-]+$",
+            "description": "Private reference returned by prepare_letter_checkout. Never invent a reference or share it publicly."
+          }
+        },
+        "required": [
+          "checkout_session_id"
+        ],
+        "additionalProperties": false
+      }
+    },
     {
       "name": "get_pricing",
       "description": "Prices (CAD), envelope limits and bulk credit packs. No key needed.",
@@ -27,13 +173,22 @@
     },
     {
       "name": "buy_credits_link",
-      "description": "Start buying credit for a NEW live key. Returns a Stripe Checkout URL that a HUMAN must open and pay. After they pay, the live key is emailed to them. Never try to pay on the human's behalf.",
+      "description": "Get a human payment link for one letter, with no subscription or bulk commitment. Pass email and the service_level from preview_letter; pack_id and amount_cents are optional overrides. Defaults to the single standard-letter pack. Payment buys credit and a new live key, emailed to the human; it does not mail the letter. Never pay on the human's behalf.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "email": {
             "type": "string",
             "description": "The human's email; the live key is sent here."
+          },
+          "service_level": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "tracked",
+              "registered"
+            ],
+            "description": "Copy service_level from preview_letter. With no pack or amount, funds one letter of this type. Default standard."
           },
           "pack_id": {
             "type": "string",
@@ -44,11 +199,11 @@
               "pack_500",
               "pack_2500"
             ],
-            "description": "Credit pack. Omit and send amount_cents for a 1:1 top-up."
+            "description": "Optional credit pack. Omit both pack_id and amount_cents to fund one letter of service_level; or send amount_cents for a 1:1 top-up."
           },
           "amount_cents": {
             "type": "integer",
-            "minimum": 1000
+            "minimum": 795
           }
         },
         "required": [
@@ -72,6 +227,7 @@
               "pricing",
               "blocked",
               "praise",
+              "wish",
               "other"
             ],
             "description": "What kind of feedback this is."
@@ -119,6 +275,15 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "service_level": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "tracked",
+              "registered"
+            ],
+            "description": "Copy service_level from preview_letter. With no pack or amount, funds one letter of this type. Default standard."
+          },
           "pack_id": {
             "type": "string",
             "enum": [
@@ -128,11 +293,11 @@
               "pack_500",
               "pack_2500"
             ],
-            "description": "Credit pack. Omit and send amount_cents for a 1:1 top-up."
+            "description": "Optional credit pack. Omit both pack_id and amount_cents to fund one letter of service_level; or send amount_cents for a 1:1 top-up."
           },
           "amount_cents": {
             "type": "integer",
-            "minimum": 1000
+            "minimum": 795
           },
           "api_key": {
             "type": "string",
@@ -151,28 +316,41 @@
         "properties": {
           "pdf_base64": {
             "type": "string",
-            "description": "The letter as an A4 PDF, base64. Max 5 pages, about 3 MB."
+            "minLength": 1,
+            "maxLength": 4194304,
+            "description": "Base64 of the final PDF bytes, without a data-URL prefix. Up to 5 pages; use a PDF at most 3 MiB for JSON transport. Show this actual document to the human."
           },
           "to": {
             "type": "object",
-            "description": "Canadian destination. address_line1 is the recipient name and street line as it should appear on the envelope.",
+            "description": "Canadian destination. Include recipient name and street in address_line1; do not invent missing address details.",
             "properties": {
               "address_line1": {
-                "type": "string"
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "description": "Recipient name and street line as printed on the envelope."
               },
               "address_line2": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 100,
+                "description": "Unit or additional delivery information, if applicable."
               },
               "city": {
-                "type": "string"
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
               },
               "province": {
                 "type": "string",
-                "description": "2-letter code, e.g. ON"
+                "minLength": 2,
+                "maxLength": 2,
+                "description": "Canadian province/territory code, e.g. ON, BC, QC."
               },
               "postal_code": {
                 "type": "string",
-                "description": "e.g. M5H 4E7"
+                "minLength": 6,
+                "maxLength": 7,
+                "description": "Canadian postal code, e.g. M5H 4E7. Must match the province."
               }
             },
             "required": [
@@ -180,7 +358,8 @@
               "city",
               "province",
               "postal_code"
-            ]
+            ],
+            "additionalProperties": false
           },
           "service_level": {
             "type": "string",
@@ -193,7 +372,48 @@
           },
           "return_address": {
             "type": "object",
-            "description": "Optional. Printed top-left. Default: 157 Adelaide Street West, Suite 242"
+            "description": "Optional Canadian return address you are entitled to use. Omit to use the operator's return address, disclosed in the workflow resource.",
+            "properties": {
+              "address_line1": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "description": "Recipient name and street line as printed on the envelope."
+              },
+              "address_line2": {
+                "type": "string",
+                "maxLength": 100,
+                "description": "Unit or additional delivery information, if applicable."
+              },
+              "city": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              "province": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 2,
+                "description": "Canadian province/territory code, e.g. ON, BC, QC."
+              },
+              "postal_code": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 7,
+                "description": "Canadian postal code, e.g. M5H 4E7. Must match the province."
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 80
+              }
+            },
+            "required": [
+              "address_line1",
+              "city",
+              "province",
+              "postal_code"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -211,31 +431,44 @@
         "properties": {
           "pdf_base64": {
             "type": "string",
-            "description": "The letter as an A4 PDF, base64. Max 5 pages, about 3 MB."
+            "minLength": 1,
+            "maxLength": 4194304,
+            "description": "Base64 of the final PDF bytes, without a data-URL prefix. Up to 5 pages; use a PDF at most 3 MiB for JSON transport. Show this actual document to the human."
           },
           "document_name": {
             "type": "string"
           },
           "to": {
             "type": "object",
-            "description": "Canadian destination. address_line1 is the recipient name and street line as it should appear on the envelope.",
+            "description": "Canadian destination. Include recipient name and street in address_line1; do not invent missing address details.",
             "properties": {
               "address_line1": {
-                "type": "string"
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "description": "Recipient name and street line as printed on the envelope."
               },
               "address_line2": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 100,
+                "description": "Unit or additional delivery information, if applicable."
               },
               "city": {
-                "type": "string"
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
               },
               "province": {
                 "type": "string",
-                "description": "2-letter code, e.g. ON"
+                "minLength": 2,
+                "maxLength": 2,
+                "description": "Canadian province/territory code, e.g. ON, BC, QC."
               },
               "postal_code": {
                 "type": "string",
-                "description": "e.g. M5H 4E7"
+                "minLength": 6,
+                "maxLength": 7,
+                "description": "Canadian postal code, e.g. M5H 4E7. Must match the province."
               }
             },
             "required": [
@@ -243,7 +476,8 @@
               "city",
               "province",
               "postal_code"
-            ]
+            ],
+            "additionalProperties": false
           },
           "service_level": {
             "type": "string",
@@ -256,7 +490,48 @@
           },
           "return_address": {
             "type": "object",
-            "description": "Optional. Printed top-left. Default: 157 Adelaide Street West, Suite 242"
+            "description": "Optional Canadian return address you are entitled to use. Omit to use the operator's return address, disclosed in the workflow resource.",
+            "properties": {
+              "address_line1": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "description": "Recipient name and street line as printed on the envelope."
+              },
+              "address_line2": {
+                "type": "string",
+                "maxLength": 100,
+                "description": "Unit or additional delivery information, if applicable."
+              },
+              "city": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              "province": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 2,
+                "description": "Canadian province/territory code, e.g. ON, BC, QC."
+              },
+              "postal_code": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 7,
+                "description": "Canadian postal code, e.g. M5H 4E7. Must match the province."
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 80
+              }
+            },
+            "required": [
+              "address_line1",
+              "city",
+              "province",
+              "postal_code"
+            ],
+            "additionalProperties": false
           },
           "idempotency_key": {
             "type": "string",
@@ -317,10 +592,10 @@
     "type": "registry",
     "registry": "registry.modelcontextprotocol.io",
     "name": "io.github.cainky/mailer",
-    "version": "1.0.1",
+    "version": "1.3.0",
     "remoteUrl": "https://mailer.websystems.co/mcp",
-    "publishedAt": "2026-11-27T19:14:22.186671Z",
-    "fetchedAt": "2026-11-28T10:03:29.931Z",
-    "toolsSha256": "8085ac7f84280ffca7b088f18f00cc808daeb54e03ab36f0966dbe81f1d51a4d"
+    "publishedAt": "2026-12-03T19:37:59.259082Z",
+    "fetchedAt": "2026-12-04T03:00:13.369Z",
+    "toolsSha256": "c63a592040df551274860cf7aca5cb53eab7eec9e61fd6edb3a799246d19080a"
   }
 }

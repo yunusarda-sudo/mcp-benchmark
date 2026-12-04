@@ -1,0 +1,1294 @@
+{
+  "$schema": "../schema.json",
+  "name": "xyz.marketwizardry/otc-rates-xva",
+  "title": "Market Wizardry OTC Rates & XVA",
+  "category": "Other",
+  "description": "Deterministic OIS bootstrapping (SOFR/ESTR/SONIA/SORA/TONA), IRS/CCS pricing, PFE & CSA XVA.",
+  "repository": "https://github.com/ichiro89/marketwizardry-otc-rates-xva-mcp",
+  "tools": [
+    {
+      "name": "compute_daycount_and_conventions",
+      "description": "Use whenever calculating accrual year fractions (ACT/360, ACT/365F, 30/360, ACT/ACT) or looking up overnight RFR OIS market conventions (SOFR, ESTR, SONIA, SORA, TONA payment lags, lookbacks, day counts).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "startDate": {
+            "type": "string",
+            "description": "ISO start date YYYY-MM-DD (e.g. \"2026-03-31\")."
+          },
+          "endDate": {
+            "type": "string",
+            "description": "ISO end date YYYY-MM-DD (e.g. \"2026-09-30\")."
+          },
+          "convention": {
+            "type": "string",
+            "enum": [
+              "ACT/360",
+              "ACT/365F",
+              "30/360",
+              "ACT/ACT"
+            ],
+            "description": "Institutional day-count convention: \"ACT/360\" (SOFR/ESTR), \"ACT/365F\" (SONIA/SORA/TONA), \"30/360\" (corporate bonds), or \"ACT/ACT\"."
+          }
+        },
+        "required": [
+          "startDate",
+          "endDate",
+          "convention"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "bootstrap_curves",
+      "description": "Use whenever bootstrapping yield curves, stripping OIS discount factors, zero rates, or implied forward rates for USD SOFR, EUR ESTR, GBP SONIA, SGD SORA, or JPY TONA—or stripping USD-CSA cross-currency basis discount curves across 2020/2022/2023/2026 market regimes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "EUR",
+              "GBP",
+              "SGD",
+              "JPY",
+              "AUD",
+              "CAD"
+            ],
+            "description": "Target curve currency to bootstrap (e.g. \"USD\", \"EUR\", \"JPY\")."
+          },
+          "index": {
+            "type": "string",
+            "enum": [
+              "SOFR",
+              "ESTR",
+              "SONIA",
+              "SORA",
+              "TONA"
+            ],
+            "description": "Overnight RFR benchmark index matching currency (e.g. \"SOFR\", \"ESTR\", \"TONA\")."
+          },
+          "collateralCurrency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "EUR",
+              "GBP",
+              "SGD",
+              "JPY",
+              "AUD",
+              "CAD"
+            ],
+            "description": "CSA collateral currency anchoring discounting (default \"USD\"). Set equal to currency for domestic OIS stripping (Tier 0+1), or foreign CSA currency (e.g. \"USD\" for EUR/JPY/SGD) for cross-currency basis discounting (Tier 1 Pro).",
+            "default": "USD"
+          },
+          "regimeId": {
+            "type": "string",
+            "default": "2026-normalized-multi-speed",
+            "description": "Historical market regime ID (\"2020-dash-for-cash\", \"2022-global-liftoff-divergence\", \"2023-global-hiking-peak\", or default \"2026-normalized-multi-speed\")."
+          },
+          "quotes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "tenor": {
+                  "type": "string",
+                  "description": "Pillar tenor label, e.g. \"1M\", \"3M\", \"6M\", \"1Y\", \"2Y\", \"5Y\", \"10Y\", \"30Y\"."
+                },
+                "maturityYears": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 50,
+                  "description": "Pillar maturity in years (0 < T <= 50, e.g. 0.25 for 3M, 5 for 5Y)."
+                },
+                "instrumentType": {
+                  "type": "string",
+                  "enum": [
+                    "DEPOSIT",
+                    "OIS_SWAP",
+                    "FX_FORWARD",
+                    "CCS_BASIS_SWAP"
+                  ],
+                  "description": "Market instrument type used to strip the pillar."
+                },
+                "parRate": {
+                  "type": "number",
+                  "description": "Par quote in decimal (e.g. 0.0362 for 3.62% OIS, -0.0018 for -18 bps CCS basis, or outright FX forward rate)."
+                }
+              },
+              "required": [
+                "tenor",
+                "maturityYears",
+                "instrumentType",
+                "parRate"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 25,
+            "description": "Optional custom domestic DEPOSIT / OIS_SWAP par quotes in decimal; omit to use pre-cached regimeId quotes."
+          },
+          "basisQuotes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/properties/quotes/items"
+            },
+            "minItems": 1,
+            "maxItems": 25,
+            "description": "Optional custom CCS_BASIS_SWAP (parRate in decimal, e.g. -0.0024 for -24 bps) or FX_FORWARD quotes for cross-currency CSA stripping (Tier 1 Pro)."
+          },
+          "fxSpot": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Optional FX spot rate in units of collateralCurrency per 1 unit of currency (e.g. 1.112 for EUR under USD CSA, 0.007067 for JPY under USD CSA)."
+          }
+        },
+        "required": [
+          "currency",
+          "index"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "price_swap",
+      "description": "Use whenever valuing an Interest Rate Swap (IRS), Constant-Notional Cross-Currency Swap (CCS), or MTM-Resetting CCS; solving for par swap rate or par cross-currency basis spread; or computing Net PV, key-rate PV01/DV01 ladders, and FX basis sensitivity.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "structureType": {
+            "type": "string",
+            "enum": [
+              "VANILLA_IRS",
+              "CONSTANT_NOTIONAL_CCS",
+              "MTM_RESETTING_CCS"
+            ],
+            "description": "OTC swap structure: \"VANILLA_IRS\" (Tier 0+1 single-currency), \"CONSTANT_NOTIONAL_CCS\" (Tier 1 Pro corporate CCS), or \"MTM_RESETTING_CCS\" (Tier 1 Pro interbank resetting CCS)."
+          },
+          "tenorYears": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 50,
+            "description": "Swap maturity in years (0 < T <= 50, e.g. 5, 10, 30)."
+          },
+          "effectiveDate": {
+            "type": "string",
+            "description": "Optional ISO effective date YYYY-MM-DD for exact calendar-month schedule rolling."
+          },
+          "fxSpot": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Optional spot FX rate override in units of collateralCurrency per 1 unit of foreign currency (e.g. 1.112 for EUR/USD); omit to use active regimeId FX spot."
+          },
+          "collateralCurrency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "EUR",
+              "GBP",
+              "SGD",
+              "JPY",
+              "AUD",
+              "CAD"
+            ],
+            "description": "ISDA CSA collateral currency anchoring discounting (defaults to leg1.currency for VANILLA_IRS, and \"USD\" for CCS)."
+          },
+          "exchangeInitialNotional": {
+            "type": "boolean",
+            "description": "Override initial t=0 principal exchange (defaults to false for VANILLA_IRS, true for CCS)."
+          },
+          "exchangeFinalNotional": {
+            "type": "boolean",
+            "description": "Override final t=T principal re-exchange (defaults to false for VANILLA_IRS, true for CCS)."
+          },
+          "reportingCurrency": {
+            "$ref": "#/properties/collateralCurrency",
+            "description": "Optional reporting currency for netPv and PV01 ladder (defaults to leg1.currency for IRS, collateralCurrency for CCS)."
+          },
+          "regimeId": {
+            "type": "string",
+            "default": "2026-normalized-multi-speed",
+            "description": "Historical market regime ID from mw://snapshots/historical-regimes (default \"2026-normalized-multi-speed\")."
+          },
+          "leg1": {
+            "type": "object",
+            "properties": {
+              "payReceive": {
+                "type": "string",
+                "enum": [
+                  "PAY",
+                  "RECEIVE"
+                ],
+                "description": "Cash-flow direction from the bank/dealer perspective (\"PAY\" or \"RECEIVE\")."
+              },
+              "currency": {
+                "type": "string",
+                "enum": [
+                  "USD",
+                  "EUR",
+                  "GBP",
+                  "SGD",
+                  "JPY",
+                  "AUD",
+                  "CAD"
+                ],
+                "description": "Leg denomination currency."
+              },
+              "notional": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Leg notional in local currency units (e.g. 100000000 for 100M)."
+              },
+              "notionalSchedule": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "minItems": 1,
+                "maxItems": 240,
+                "description": "Optional custom per-period notional schedule in local currency units for amortizing/accreting swaps."
+              },
+              "legType": {
+                "type": "string",
+                "enum": [
+                  "FIXED",
+                  "FLOAT"
+                ],
+                "description": "Coupon calculation type (\"FIXED\" or overnight compounded RFR \"FLOAT\")."
+              },
+              "fixedRate": {
+                "type": "number",
+                "description": "Fixed coupon rate in decimal (e.g. 0.0385 for 3.85%) when legType is \"FIXED\"."
+              },
+              "rfrIndex": {
+                "type": "string",
+                "enum": [
+                  "SOFR",
+                  "ESTR",
+                  "SONIA",
+                  "SORA",
+                  "TONA"
+                ],
+                "description": "Floating overnight RFR index when legType is \"FLOAT\"."
+              },
+              "spreadBps": {
+                "type": "number",
+                "default": 0,
+                "description": "Floating spread or cross-currency basis spread in basis points (e.g. -14.0 for -14 bps; default 0)."
+              },
+              "frequency": {
+                "type": "string",
+                "enum": [
+                  "ANNUAL",
+                  "SEMI_ANNUAL",
+                  "QUARTERLY",
+                  "MONTHLY"
+                ],
+                "description": "Coupon payment frequency (default \"ANNUAL\").",
+                "default": "ANNUAL"
+              },
+              "dayCount": {
+                "type": "string",
+                "enum": [
+                  "ACT/360",
+                  "ACT/365F",
+                  "30/360",
+                  "ACT/ACT"
+                ],
+                "description": "Leg accrual day-count convention (e.g. \"ACT/360\", \"ACT/365F\", \"30/360\")."
+              }
+            },
+            "required": [
+              "payReceive",
+              "currency",
+              "notional",
+              "legType",
+              "dayCount"
+            ],
+            "additionalProperties": false,
+            "description": "First swap leg specification."
+          },
+          "leg2": {
+            "type": "object",
+            "properties": {
+              "payReceive": {
+                "$ref": "#/properties/leg1/properties/payReceive"
+              },
+              "currency": {
+                "$ref": "#/properties/leg1/properties/currency"
+              },
+              "notional": {
+                "$ref": "#/properties/leg1/properties/notional"
+              },
+              "notionalSchedule": {
+                "$ref": "#/properties/leg1/properties/notionalSchedule"
+              },
+              "legType": {
+                "$ref": "#/properties/leg1/properties/legType"
+              },
+              "fixedRate": {
+                "$ref": "#/properties/leg1/properties/fixedRate"
+              },
+              "rfrIndex": {
+                "$ref": "#/properties/leg1/properties/rfrIndex"
+              },
+              "spreadBps": {
+                "$ref": "#/properties/leg1/properties/spreadBps"
+              },
+              "frequency": {
+                "$ref": "#/properties/leg1/properties/frequency"
+              },
+              "dayCount": {
+                "$ref": "#/properties/leg1/properties/dayCount"
+              }
+            },
+            "required": [
+              "payReceive",
+              "currency",
+              "notional",
+              "legType",
+              "dayCount"
+            ],
+            "additionalProperties": false,
+            "description": "Second swap leg specification."
+          }
+        },
+        "required": [
+          "structureType",
+          "tenorYears",
+          "leg1",
+          "leg2"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "simulate_exposure_profile",
+      "description": "Use whenever computing OTC counterparty credit risk profiles (EE, EPE, Effective EPE, ENE, PFE 95%/99%, peak exposure timing) for an IRS or CCS, or comparing mid-life humped IRS exposure vs maturity-peaking CCS notional re-exchange exposure.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "swap": {
+            "type": "object",
+            "properties": {
+              "structureType": {
+                "type": "string",
+                "enum": [
+                  "VANILLA_IRS",
+                  "CONSTANT_NOTIONAL_CCS",
+                  "MTM_RESETTING_CCS"
+                ],
+                "description": "OTC swap structure: \"VANILLA_IRS\" (Tier 0+1 single-currency), \"CONSTANT_NOTIONAL_CCS\" (Tier 1 Pro corporate CCS), or \"MTM_RESETTING_CCS\" (Tier 1 Pro interbank resetting CCS)."
+              },
+              "tenorYears": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 50,
+                "description": "Swap maturity in years (0 < T <= 50, e.g. 5, 10, 30)."
+              },
+              "effectiveDate": {
+                "type": "string",
+                "description": "Optional ISO effective date YYYY-MM-DD for exact calendar-month schedule rolling."
+              },
+              "fxSpot": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Optional spot FX rate override in units of collateralCurrency per 1 unit of foreign currency (e.g. 1.112 for EUR/USD); omit to use active regimeId FX spot."
+              },
+              "collateralCurrency": {
+                "type": "string",
+                "enum": [
+                  "USD",
+                  "EUR",
+                  "GBP",
+                  "SGD",
+                  "JPY",
+                  "AUD",
+                  "CAD"
+                ],
+                "description": "ISDA CSA collateral currency anchoring discounting (defaults to leg1.currency for VANILLA_IRS, and \"USD\" for CCS)."
+              },
+              "exchangeInitialNotional": {
+                "type": "boolean",
+                "description": "Override initial t=0 principal exchange (defaults to false for VANILLA_IRS, true for CCS)."
+              },
+              "exchangeFinalNotional": {
+                "type": "boolean",
+                "description": "Override final t=T principal re-exchange (defaults to false for VANILLA_IRS, true for CCS)."
+              },
+              "reportingCurrency": {
+                "$ref": "#/properties/swap/properties/collateralCurrency",
+                "description": "Optional reporting currency for netPv and PV01 ladder (defaults to leg1.currency for IRS, collateralCurrency for CCS)."
+              },
+              "regimeId": {
+                "type": "string",
+                "default": "2026-normalized-multi-speed",
+                "description": "Historical market regime ID from mw://snapshots/historical-regimes (default \"2026-normalized-multi-speed\")."
+              },
+              "leg1": {
+                "type": "object",
+                "properties": {
+                  "payReceive": {
+                    "type": "string",
+                    "enum": [
+                      "PAY",
+                      "RECEIVE"
+                    ],
+                    "description": "Cash-flow direction from the bank/dealer perspective (\"PAY\" or \"RECEIVE\")."
+                  },
+                  "currency": {
+                    "type": "string",
+                    "enum": [
+                      "USD",
+                      "EUR",
+                      "GBP",
+                      "SGD",
+                      "JPY",
+                      "AUD",
+                      "CAD"
+                    ],
+                    "description": "Leg denomination currency."
+                  },
+                  "notional": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "Leg notional in local currency units (e.g. 100000000 for 100M)."
+                  },
+                  "notionalSchedule": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "minItems": 1,
+                    "maxItems": 240,
+                    "description": "Optional custom per-period notional schedule in local currency units for amortizing/accreting swaps."
+                  },
+                  "legType": {
+                    "type": "string",
+                    "enum": [
+                      "FIXED",
+                      "FLOAT"
+                    ],
+                    "description": "Coupon calculation type (\"FIXED\" or overnight compounded RFR \"FLOAT\")."
+                  },
+                  "fixedRate": {
+                    "type": "number",
+                    "description": "Fixed coupon rate in decimal (e.g. 0.0385 for 3.85%) when legType is \"FIXED\"."
+                  },
+                  "rfrIndex": {
+                    "type": "string",
+                    "enum": [
+                      "SOFR",
+                      "ESTR",
+                      "SONIA",
+                      "SORA",
+                      "TONA"
+                    ],
+                    "description": "Floating overnight RFR index when legType is \"FLOAT\"."
+                  },
+                  "spreadBps": {
+                    "type": "number",
+                    "default": 0,
+                    "description": "Floating spread or cross-currency basis spread in basis points (e.g. -14.0 for -14 bps; default 0)."
+                  },
+                  "frequency": {
+                    "type": "string",
+                    "enum": [
+                      "ANNUAL",
+                      "SEMI_ANNUAL",
+                      "QUARTERLY",
+                      "MONTHLY"
+                    ],
+                    "description": "Coupon payment frequency (default \"ANNUAL\").",
+                    "default": "ANNUAL"
+                  },
+                  "dayCount": {
+                    "type": "string",
+                    "enum": [
+                      "ACT/360",
+                      "ACT/365F",
+                      "30/360",
+                      "ACT/ACT"
+                    ],
+                    "description": "Leg accrual day-count convention (e.g. \"ACT/360\", \"ACT/365F\", \"30/360\")."
+                  }
+                },
+                "required": [
+                  "payReceive",
+                  "currency",
+                  "notional",
+                  "legType",
+                  "dayCount"
+                ],
+                "additionalProperties": false,
+                "description": "First swap leg specification."
+              },
+              "leg2": {
+                "type": "object",
+                "properties": {
+                  "payReceive": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/payReceive"
+                  },
+                  "currency": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/currency"
+                  },
+                  "notional": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/notional"
+                  },
+                  "notionalSchedule": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/notionalSchedule"
+                  },
+                  "legType": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/legType"
+                  },
+                  "fixedRate": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/fixedRate"
+                  },
+                  "rfrIndex": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/rfrIndex"
+                  },
+                  "spreadBps": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/spreadBps"
+                  },
+                  "frequency": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/frequency"
+                  },
+                  "dayCount": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/dayCount"
+                  }
+                },
+                "required": [
+                  "payReceive",
+                  "currency",
+                  "notional",
+                  "legType",
+                  "dayCount"
+                ],
+                "additionalProperties": false,
+                "description": "Second swap leg specification."
+              }
+            },
+            "required": [
+              "structureType",
+              "tenorYears",
+              "leg1",
+              "leg2"
+            ],
+            "additionalProperties": false,
+            "description": "Underlying IRS or CCS trade specification."
+          },
+          "confidenceLevel": {
+            "type": "number",
+            "enum": [
+              0.95,
+              0.99
+            ],
+            "default": 0.99,
+            "description": "Potential Future Exposure (PFE) quantile confidence level (0.95 or default 0.99)."
+          },
+          "rateVolBps": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 500,
+            "description": "Optional annualized Hull-White 1F normal short-rate volatility in bps (e.g. 85); defaults to active regimeId currency vol."
+          },
+          "foreignRateVolBps": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 500,
+            "description": "Optional foreign currency Hull-White 1F normal short-rate volatility in bps; defaults to active regimeId."
+          },
+          "meanReversion": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "description": "Optional Hull-White 1F mean reversion speed a in decimal (e.g. 0.03); defaults to active regimeId."
+          },
+          "fxVolPct": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Optional annualized lognormal FX spot volatility in percent (e.g. 10.5 for 10.5%); defaults to active regimeId ATM FX vol for CCS and 0 for IRS."
+          },
+          "fxRateCorrelation": {
+            "type": "number",
+            "minimum": -0.95,
+            "maximum": 0.95,
+            "default": 0,
+            "description": "Correlation between domestic short-rate and FX spot shocks in [-0.95, 0.95] (default 0)."
+          },
+          "paths": {
+            "type": "integer",
+            "minimum": 250,
+            "maximum": 5000,
+            "default": 2000,
+            "description": "Number of antithetic Monte Carlo simulation paths (250 to 5000, default 2000)."
+          },
+          "seed": {
+            "type": "integer",
+            "default": 42,
+            "description": "Deterministic integer PRNG seed for reproducible Monte Carlo exposure profiles (default 42)."
+          }
+        },
+        "required": [
+          "swap"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "compute_xva_waterfall",
+      "description": "Use whenever calculating CVA, DVA, FVA, COLVA, or MVA (in dollars and running bps), quoting an all-in XVA-adjusted client swap rate, or quantifying XVA savings across ISDA CSA terms (Uncollateralized, 1-Way/2-Way VM, Thresholds, MTA, MPOR, Initial Margin/SIMM).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "swap": {
+            "type": "object",
+            "properties": {
+              "structureType": {
+                "type": "string",
+                "enum": [
+                  "VANILLA_IRS",
+                  "CONSTANT_NOTIONAL_CCS",
+                  "MTM_RESETTING_CCS"
+                ],
+                "description": "OTC swap structure: \"VANILLA_IRS\" (Tier 0+1 single-currency), \"CONSTANT_NOTIONAL_CCS\" (Tier 1 Pro corporate CCS), or \"MTM_RESETTING_CCS\" (Tier 1 Pro interbank resetting CCS)."
+              },
+              "tenorYears": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 50,
+                "description": "Swap maturity in years (0 < T <= 50, e.g. 5, 10, 30)."
+              },
+              "effectiveDate": {
+                "type": "string",
+                "description": "Optional ISO effective date YYYY-MM-DD for exact calendar-month schedule rolling."
+              },
+              "fxSpot": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Optional spot FX rate override in units of collateralCurrency per 1 unit of foreign currency (e.g. 1.112 for EUR/USD); omit to use active regimeId FX spot."
+              },
+              "collateralCurrency": {
+                "type": "string",
+                "enum": [
+                  "USD",
+                  "EUR",
+                  "GBP",
+                  "SGD",
+                  "JPY",
+                  "AUD",
+                  "CAD"
+                ],
+                "description": "ISDA CSA collateral currency anchoring discounting (defaults to leg1.currency for VANILLA_IRS, and \"USD\" for CCS)."
+              },
+              "exchangeInitialNotional": {
+                "type": "boolean",
+                "description": "Override initial t=0 principal exchange (defaults to false for VANILLA_IRS, true for CCS)."
+              },
+              "exchangeFinalNotional": {
+                "type": "boolean",
+                "description": "Override final t=T principal re-exchange (defaults to false for VANILLA_IRS, true for CCS)."
+              },
+              "reportingCurrency": {
+                "$ref": "#/properties/swap/properties/collateralCurrency",
+                "description": "Optional reporting currency for netPv and PV01 ladder (defaults to leg1.currency for IRS, collateralCurrency for CCS)."
+              },
+              "regimeId": {
+                "type": "string",
+                "default": "2026-normalized-multi-speed",
+                "description": "Historical market regime ID from mw://snapshots/historical-regimes (default \"2026-normalized-multi-speed\")."
+              },
+              "leg1": {
+                "type": "object",
+                "properties": {
+                  "payReceive": {
+                    "type": "string",
+                    "enum": [
+                      "PAY",
+                      "RECEIVE"
+                    ],
+                    "description": "Cash-flow direction from the bank/dealer perspective (\"PAY\" or \"RECEIVE\")."
+                  },
+                  "currency": {
+                    "type": "string",
+                    "enum": [
+                      "USD",
+                      "EUR",
+                      "GBP",
+                      "SGD",
+                      "JPY",
+                      "AUD",
+                      "CAD"
+                    ],
+                    "description": "Leg denomination currency."
+                  },
+                  "notional": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "Leg notional in local currency units (e.g. 100000000 for 100M)."
+                  },
+                  "notionalSchedule": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "minItems": 1,
+                    "maxItems": 240,
+                    "description": "Optional custom per-period notional schedule in local currency units for amortizing/accreting swaps."
+                  },
+                  "legType": {
+                    "type": "string",
+                    "enum": [
+                      "FIXED",
+                      "FLOAT"
+                    ],
+                    "description": "Coupon calculation type (\"FIXED\" or overnight compounded RFR \"FLOAT\")."
+                  },
+                  "fixedRate": {
+                    "type": "number",
+                    "description": "Fixed coupon rate in decimal (e.g. 0.0385 for 3.85%) when legType is \"FIXED\"."
+                  },
+                  "rfrIndex": {
+                    "type": "string",
+                    "enum": [
+                      "SOFR",
+                      "ESTR",
+                      "SONIA",
+                      "SORA",
+                      "TONA"
+                    ],
+                    "description": "Floating overnight RFR index when legType is \"FLOAT\"."
+                  },
+                  "spreadBps": {
+                    "type": "number",
+                    "default": 0,
+                    "description": "Floating spread or cross-currency basis spread in basis points (e.g. -14.0 for -14 bps; default 0)."
+                  },
+                  "frequency": {
+                    "type": "string",
+                    "enum": [
+                      "ANNUAL",
+                      "SEMI_ANNUAL",
+                      "QUARTERLY",
+                      "MONTHLY"
+                    ],
+                    "description": "Coupon payment frequency (default \"ANNUAL\").",
+                    "default": "ANNUAL"
+                  },
+                  "dayCount": {
+                    "type": "string",
+                    "enum": [
+                      "ACT/360",
+                      "ACT/365F",
+                      "30/360",
+                      "ACT/ACT"
+                    ],
+                    "description": "Leg accrual day-count convention (e.g. \"ACT/360\", \"ACT/365F\", \"30/360\")."
+                  }
+                },
+                "required": [
+                  "payReceive",
+                  "currency",
+                  "notional",
+                  "legType",
+                  "dayCount"
+                ],
+                "additionalProperties": false,
+                "description": "First swap leg specification."
+              },
+              "leg2": {
+                "type": "object",
+                "properties": {
+                  "payReceive": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/payReceive"
+                  },
+                  "currency": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/currency"
+                  },
+                  "notional": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/notional"
+                  },
+                  "notionalSchedule": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/notionalSchedule"
+                  },
+                  "legType": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/legType"
+                  },
+                  "fixedRate": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/fixedRate"
+                  },
+                  "rfrIndex": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/rfrIndex"
+                  },
+                  "spreadBps": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/spreadBps"
+                  },
+                  "frequency": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/frequency"
+                  },
+                  "dayCount": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/dayCount"
+                  }
+                },
+                "required": [
+                  "payReceive",
+                  "currency",
+                  "notional",
+                  "legType",
+                  "dayCount"
+                ],
+                "additionalProperties": false,
+                "description": "Second swap leg specification."
+              }
+            },
+            "required": [
+              "structureType",
+              "tenorYears",
+              "leg1",
+              "leg2"
+            ],
+            "additionalProperties": false,
+            "description": "Underlying IRS or CCS trade specification."
+          },
+          "counterpartyCreditProfile": {
+            "type": "string",
+            "enum": [
+              "IG_CORPORATE",
+              "CROSSOVER_CORPORATE"
+            ],
+            "default": "IG_CORPORATE",
+            "description": "Default counterparty credit tier used when counterpartyHazardSpreadBps is omitted (\"IG_CORPORATE\" or \"CROSSOVER_CORPORATE\")."
+          },
+          "counterpartyHazardSpreadBps": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 5000,
+            "description": "Optional counterparty flat 5Y CDS par spread in bps (e.g. 58 or 275); omit to use active regimeId creditAndFunding spread."
+          },
+          "counterpartyRecovery": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.95,
+            "description": "Counterparty default recovery rate R in decimal [0, 0.95] (defaults to regime 0.40)."
+          },
+          "bankHazardSpreadBps": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2000,
+            "description": "Bank/dealer senior 5Y CDS spread in bps; omit to use active regimeId dealerSeniorCdsBps5Y."
+          },
+          "bankRecovery": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.95,
+            "description": "Bank/dealer default recovery rate in decimal [0, 0.95] (defaults to regime 0.40)."
+          },
+          "bankFundingSpreadBps": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000,
+            "description": "Bank unsecured funding spread over OIS in bps for FVA; omit to use active regimeId dealerFundingSpreadBps."
+          },
+          "colvaSlippageBps": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 500,
+            "description": "Optional CSA collateral remuneration / CTD optionality spread in bps for COLVA; omit to use regime default."
+          },
+          "mvaInitialMarginSpreadBps": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000,
+            "description": "Optional funding spread in bps on segregated Initial Margin for MVA; omit to use regime default."
+          },
+          "csa": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "UNCOLLATERALIZED",
+                  "ONE_WAY_BANK_POSTS",
+                  "ONE_WAY_CLIENT_POSTS",
+                  "TWO_WAY_VM",
+                  "TWO_WAY_VM_AND_IM"
+                ],
+                "description": "ISDA Credit Support Annex (CSA) margining archetype: UNCOLLATERALIZED, ONE_WAY_BANK_POSTS, ONE_WAY_CLIENT_POSTS, TWO_WAY_VM, or TWO_WAY_VM_AND_IM."
+              },
+              "collateralCurrency": {
+                "$ref": "#/properties/swap/properties/collateralCurrency",
+                "default": "USD",
+                "description": "Eligible CSA Variation Margin cash currency (default \"USD\")."
+              },
+              "thresholdClient": {
+                "type": "number",
+                "minimum": 0,
+                "default": 0,
+                "description": "Counterparty unsecured VM posting threshold H_client in reporting currency units (0 for zero-threshold)."
+              },
+              "thresholdBank": {
+                "type": "number",
+                "minimum": 0,
+                "default": 0,
+                "description": "Bank/dealer unsecured VM posting threshold H_bank in reporting currency units (default 0)."
+              },
+              "minimumTransferAmount": {
+                "type": "number",
+                "minimum": 0,
+                "default": 250000,
+                "description": "Minimum Transfer Amount (MTA) nuisance filter in reporting currency units (default 250000)."
+              },
+              "marginPeriodOfRiskDays": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 30,
+                "default": 10,
+                "description": "Margin Period of Risk (MPOR) close-out lag in business days (default 10 bilateral OTC, 5 cleared)."
+              },
+              "initialMarginAmount": {
+                "type": "number",
+                "minimum": 0,
+                "default": 0,
+                "description": "Explicit segregated Initial Margin / Independent Amount in reporting currency (0 uses dynamic 99% SIMM proxy when mode is TWO_WAY_VM_AND_IM)."
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "additionalProperties": false,
+            "description": "Requested ISDA Credit Support Annex (CSA) configuration."
+          },
+          "paths": {
+            "type": "integer",
+            "minimum": 250,
+            "maximum": 5000,
+            "default": 2000,
+            "description": "Number of Monte Carlo exposure paths for XVA integration (default 2000)."
+          },
+          "seed": {
+            "type": "integer",
+            "default": 42,
+            "description": "Deterministic integer PRNG seed (default 42)."
+          }
+        },
+        "required": [
+          "swap",
+          "csa"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "audit_swap_mechanics",
+      "description": "Use whenever reviewing or structuring an OTC IRS/CCS trade or ISDA CSA term sheet to catch institutional structuring traps: RFR day-count mismatches, missing CCS principal exchanges, CSA collateral currency discounting switches, 1-way CSA FVA bleed, and Wrong-Way Risk.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "swap": {
+            "type": "object",
+            "properties": {
+              "structureType": {
+                "type": "string",
+                "enum": [
+                  "VANILLA_IRS",
+                  "CONSTANT_NOTIONAL_CCS",
+                  "MTM_RESETTING_CCS"
+                ],
+                "description": "OTC swap structure: \"VANILLA_IRS\" (Tier 0+1 single-currency), \"CONSTANT_NOTIONAL_CCS\" (Tier 1 Pro corporate CCS), or \"MTM_RESETTING_CCS\" (Tier 1 Pro interbank resetting CCS)."
+              },
+              "tenorYears": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 50,
+                "description": "Swap maturity in years (0 < T <= 50, e.g. 5, 10, 30)."
+              },
+              "effectiveDate": {
+                "type": "string",
+                "description": "Optional ISO effective date YYYY-MM-DD for exact calendar-month schedule rolling."
+              },
+              "fxSpot": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Optional spot FX rate override in units of collateralCurrency per 1 unit of foreign currency (e.g. 1.112 for EUR/USD); omit to use active regimeId FX spot."
+              },
+              "collateralCurrency": {
+                "type": "string",
+                "enum": [
+                  "USD",
+                  "EUR",
+                  "GBP",
+                  "SGD",
+                  "JPY",
+                  "AUD",
+                  "CAD"
+                ],
+                "description": "ISDA CSA collateral currency anchoring discounting (defaults to leg1.currency for VANILLA_IRS, and \"USD\" for CCS)."
+              },
+              "exchangeInitialNotional": {
+                "type": "boolean",
+                "description": "Override initial t=0 principal exchange (defaults to false for VANILLA_IRS, true for CCS)."
+              },
+              "exchangeFinalNotional": {
+                "type": "boolean",
+                "description": "Override final t=T principal re-exchange (defaults to false for VANILLA_IRS, true for CCS)."
+              },
+              "reportingCurrency": {
+                "$ref": "#/properties/swap/properties/collateralCurrency",
+                "description": "Optional reporting currency for netPv and PV01 ladder (defaults to leg1.currency for IRS, collateralCurrency for CCS)."
+              },
+              "regimeId": {
+                "type": "string",
+                "default": "2026-normalized-multi-speed",
+                "description": "Historical market regime ID from mw://snapshots/historical-regimes (default \"2026-normalized-multi-speed\")."
+              },
+              "leg1": {
+                "type": "object",
+                "properties": {
+                  "payReceive": {
+                    "type": "string",
+                    "enum": [
+                      "PAY",
+                      "RECEIVE"
+                    ],
+                    "description": "Cash-flow direction from the bank/dealer perspective (\"PAY\" or \"RECEIVE\")."
+                  },
+                  "currency": {
+                    "type": "string",
+                    "enum": [
+                      "USD",
+                      "EUR",
+                      "GBP",
+                      "SGD",
+                      "JPY",
+                      "AUD",
+                      "CAD"
+                    ],
+                    "description": "Leg denomination currency."
+                  },
+                  "notional": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "Leg notional in local currency units (e.g. 100000000 for 100M)."
+                  },
+                  "notionalSchedule": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "minItems": 1,
+                    "maxItems": 240,
+                    "description": "Optional custom per-period notional schedule in local currency units for amortizing/accreting swaps."
+                  },
+                  "legType": {
+                    "type": "string",
+                    "enum": [
+                      "FIXED",
+                      "FLOAT"
+                    ],
+                    "description": "Coupon calculation type (\"FIXED\" or overnight compounded RFR \"FLOAT\")."
+                  },
+                  "fixedRate": {
+                    "type": "number",
+                    "description": "Fixed coupon rate in decimal (e.g. 0.0385 for 3.85%) when legType is \"FIXED\"."
+                  },
+                  "rfrIndex": {
+                    "type": "string",
+                    "enum": [
+                      "SOFR",
+                      "ESTR",
+                      "SONIA",
+                      "SORA",
+                      "TONA"
+                    ],
+                    "description": "Floating overnight RFR index when legType is \"FLOAT\"."
+                  },
+                  "spreadBps": {
+                    "type": "number",
+                    "default": 0,
+                    "description": "Floating spread or cross-currency basis spread in basis points (e.g. -14.0 for -14 bps; default 0)."
+                  },
+                  "frequency": {
+                    "type": "string",
+                    "enum": [
+                      "ANNUAL",
+                      "SEMI_ANNUAL",
+                      "QUARTERLY",
+                      "MONTHLY"
+                    ],
+                    "description": "Coupon payment frequency (default \"ANNUAL\").",
+                    "default": "ANNUAL"
+                  },
+                  "dayCount": {
+                    "type": "string",
+                    "enum": [
+                      "ACT/360",
+                      "ACT/365F",
+                      "30/360",
+                      "ACT/ACT"
+                    ],
+                    "description": "Leg accrual day-count convention (e.g. \"ACT/360\", \"ACT/365F\", \"30/360\")."
+                  }
+                },
+                "required": [
+                  "payReceive",
+                  "currency",
+                  "notional",
+                  "legType",
+                  "dayCount"
+                ],
+                "additionalProperties": false,
+                "description": "First swap leg specification."
+              },
+              "leg2": {
+                "type": "object",
+                "properties": {
+                  "payReceive": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/payReceive"
+                  },
+                  "currency": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/currency"
+                  },
+                  "notional": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/notional"
+                  },
+                  "notionalSchedule": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/notionalSchedule"
+                  },
+                  "legType": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/legType"
+                  },
+                  "fixedRate": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/fixedRate"
+                  },
+                  "rfrIndex": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/rfrIndex"
+                  },
+                  "spreadBps": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/spreadBps"
+                  },
+                  "frequency": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/frequency"
+                  },
+                  "dayCount": {
+                    "$ref": "#/properties/swap/properties/leg1/properties/dayCount"
+                  }
+                },
+                "required": [
+                  "payReceive",
+                  "currency",
+                  "notional",
+                  "legType",
+                  "dayCount"
+                ],
+                "additionalProperties": false,
+                "description": "Second swap leg specification."
+              }
+            },
+            "required": [
+              "structureType",
+              "tenorYears",
+              "leg1",
+              "leg2"
+            ],
+            "additionalProperties": false,
+            "description": "Proposed IRS or CCS trade structure to audit for convention and CSA traps."
+          },
+          "csaMode": {
+            "type": "string",
+            "enum": [
+              "UNCOLLATERALIZED",
+              "ONE_WAY_BANK_POSTS",
+              "ONE_WAY_CLIENT_POSTS",
+              "TWO_WAY_VM",
+              "TWO_WAY_VM_AND_IM"
+            ],
+            "description": "ISDA CSA margining mode when full csa config is omitted (default \"TWO_WAY_VM\").",
+            "default": "TWO_WAY_VM"
+          },
+          "csa": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "$ref": "#/properties/csaMode"
+              },
+              "collateralCurrency": {
+                "$ref": "#/properties/swap/properties/collateralCurrency",
+                "default": "USD",
+                "description": "Eligible CSA Variation Margin cash currency (default \"USD\")."
+              },
+              "thresholdClient": {
+                "type": "number",
+                "minimum": 0,
+                "default": 0,
+                "description": "Counterparty unsecured VM posting threshold H_client in reporting currency units (0 for zero-threshold)."
+              },
+              "thresholdBank": {
+                "type": "number",
+                "minimum": 0,
+                "default": 0,
+                "description": "Bank/dealer unsecured VM posting threshold H_bank in reporting currency units (default 0)."
+              },
+              "minimumTransferAmount": {
+                "type": "number",
+                "minimum": 0,
+                "default": 250000,
+                "description": "Minimum Transfer Amount (MTA) nuisance filter in reporting currency units (default 250000)."
+              },
+              "marginPeriodOfRiskDays": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 30,
+                "default": 10,
+                "description": "Margin Period of Risk (MPOR) close-out lag in business days (default 10 bilateral OTC, 5 cleared)."
+              },
+              "initialMarginAmount": {
+                "type": "number",
+                "minimum": 0,
+                "default": 0,
+                "description": "Explicit segregated Initial Margin / Independent Amount in reporting currency (0 uses dynamic 99% SIMM proxy when mode is TWO_WAY_VM_AND_IM)."
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "additionalProperties": false,
+            "description": "Optional granular ISDA CSA configuration (thresholds, MTA, MPOR, collateralCurrency) overriding csaMode."
+          },
+          "fxRateCorrelation": {
+            "type": "number",
+            "minimum": -1,
+            "maximum": 1,
+            "description": "Optional FX/rate-credit correlation in [-1, 1] to flag Wrong-Way Risk (|rho| >= 0.4 on CCS)."
+          }
+        },
+        "required": [
+          "swap"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "xyz.marketwizardry/otc-rates-xva",
+    "version": "0.2.0",
+    "remoteUrl": "https://mcp.marketwizardry.xyz/mcp",
+    "publishedAt": "2026-12-03T14:23:54.072125Z",
+    "fetchedAt": "2026-12-04T03:00:13.369Z",
+    "toolsSha256": "1058894a4a644f49c69f6e362015b4f7c6629fc3874767ea63f53a45c81e33b3"
+  }
+}

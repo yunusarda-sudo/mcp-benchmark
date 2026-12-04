@@ -1,0 +1,306 @@
+{
+  "$schema": "../schema.json",
+  "name": "com.earnstile/earnstile",
+  "title": "Earnstile",
+  "category": "Other",
+  "description": "Metered gateway for MCP servers and APIs: keys, quotas, Stripe meter events. Self-serve via MCP.",
+  "tools": [
+    {
+      "name": "signup",
+      "description": "Create a free provider account (business customers only). Returns an account API key (gwa_...) once; send it as \"Authorization: Bearer gwa_...\" for all other tools. Each call creates a new account.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "company",
+          "email",
+          "country",
+          "accept_terms"
+        ],
+        "properties": {
+          "company": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Legal name of your company, max 200 characters. Business customers only."
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "description": "Contact email for the account, e.g. \"billing@example.com\"."
+          },
+          "country": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{2}$",
+            "description": "Country of the company as ISO 3166-1 alpha-2 code, e.g. \"DE\" or \"US\"."
+          },
+          "vat_id": {
+            "type": "string",
+            "description": "Optional VAT id for EU companies, letters and digits without spaces, e.g. \"DE123456789\"."
+          },
+          "accept_terms": {
+            "type": "boolean",
+            "const": true,
+            "description": "Must be true: you accept the terms of service including the data processing agreement (https://earnstile.com/terms.html)."
+          }
+        }
+      }
+    },
+    {
+      "name": "create_gateway",
+      "description": "Put a metering gateway in front of your MCP server or HTTP API. Returns the slug and the public endpoint your customers call. Each call creates a new gateway; the plan limits the number of gateways.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "name",
+          "upstream_url"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Display name of the gateway, max 100 characters; the slug is derived from it (e.g. \"Weather API\" -> \"weather-api\")."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "mcp",
+              "rest"
+            ],
+            "default": "mcp",
+            "description": "\"mcp\" for a remote MCP server (counts successful tools/call) or \"rest\" for an HTTP API (counts successful requests to rest_count_paths). Default \"mcp\"."
+          },
+          "upstream_url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Absolute https URL of your MCP server or API, without credentials; the host must resolve. Example: \"https://mcp.example.com/mcp\"."
+          },
+          "upstream_headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Headers sent to the upstream with every request, e.g. {\"Authorization\": \"Bearer ...\"}. Max 20; Host, Content-Length, Transfer-Encoding and Connection are not allowed. Stored encrypted, never returned."
+          },
+          "tool_weights": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "description": "Units counted per successful call, by tool name, e.g. {\"search\": 1, \"generate_report\": 5}. Tools not listed count 1; 0 makes a tool free."
+          },
+          "rest_count_paths": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^/"
+            },
+            "maxItems": 100,
+            "description": "Only for type \"rest\": path prefixes whose successful responses are counted, each starting with \"/\", e.g. [\"/v1/search\"]."
+          }
+        }
+      }
+    },
+    {
+      "name": "list_gateways",
+      "description": "List your gateways with slug, type, endpoint and settings. Read-only.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "create_key",
+      "description": "Create an API key (gwk_...) for one of your customers or agents. Returned once. Each call creates a new key.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "gateway",
+          "label"
+        ],
+        "properties": {
+          "gateway": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{1,64}$",
+            "description": "Slug of one of your gateways, as returned by create_gateway or list_gateways (lowercase letters, digits, \"-\"), e.g. \"weather-api\"."
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Your name for the key, max 100 characters, e.g. \"Acme Corp production\"."
+          },
+          "stripe_customer_id": {
+            "type": "string",
+            "pattern": "^cus_[A-Za-z0-9]+$",
+            "description": "Optional. Stripe customer id (cus_...) of the paying customer on your own Stripe account. Counted units of this key are sent to Stripe as meter events for this customer (starter/pro plan, Stripe restricted key set on the gateway)."
+          },
+          "monthly_quota": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Optional. Maximum counted units per UTC calendar month for this key; further tools/call requests are rejected. Non-negative integer, e.g. 10000. Omit for no quota."
+          },
+          "rate_per_minute": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "default": 60,
+            "description": "Maximum requests per minute for this key, integer 1-100000. Default 60."
+          }
+        }
+      }
+    },
+    {
+      "name": "update_key",
+      "description": "Change stripe_customer_id, monthly_quota or rate_per_minute of an existing key; the key itself stays the same. Applies to requests received afterwards; recorded usage keeps its original customer. Omitted fields keep their value, null clears stripe_customer_id or monthly_quota. Revoked keys cannot be changed.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "gateway",
+          "key_id"
+        ],
+        "properties": {
+          "gateway": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{1,64}$",
+            "description": "Slug of one of your gateways, as returned by create_gateway or list_gateways (lowercase letters, digits, \"-\"), e.g. \"weather-api\"."
+          },
+          "key_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Numeric id of the customer key, as returned by create_key (field \"id\"), not the gwk_ key itself."
+          },
+          "stripe_customer_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Stripe customer id (cus_...) of the paying customer on your own Stripe account. Counted units of this key are sent to Stripe as meter events for this customer (starter/pro plan, Stripe restricted key set on the gateway). null removes it."
+          },
+          "monthly_quota": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Maximum counted units per UTC calendar month for this key; further tools/call requests are rejected. Non-negative integer, e.g. 10000. null removes the quota."
+          },
+          "rate_per_minute": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "description": "Maximum requests per minute for this key, integer 1-100000."
+          }
+        }
+      }
+    },
+    {
+      "name": "revoke_key",
+      "description": "Revoke a customer key permanently: requests with it are rejected from then on. Cannot be undone; recorded usage is kept. Revoking an already revoked key changes nothing.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "gateway",
+          "key_id"
+        ],
+        "properties": {
+          "gateway": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{1,64}$",
+            "description": "Slug of one of your gateways, as returned by create_gateway or list_gateways (lowercase letters, digits, \"-\"), e.g. \"weather-api\"."
+          },
+          "key_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Numeric id of the customer key, as returned by create_key (field \"id\"), not the gwk_ key itself."
+          }
+        }
+      }
+    },
+    {
+      "name": "usage",
+      "description": "Counted usage of a gateway, grouped by key, tool or day (UTC). Read-only.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "gateway"
+        ],
+        "properties": {
+          "gateway": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{1,64}$",
+            "description": "Slug of one of your gateways, as returned by create_gateway or list_gateways (lowercase letters, digits, \"-\"), e.g. \"weather-api\"."
+          },
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "First day to include, YYYY-MM-DD (UTC), e.g. \"2026-12-01\"."
+          },
+          "to": {
+            "type": "string",
+            "format": "date",
+            "description": "Last day to include, YYYY-MM-DD (UTC), e.g. \"2026-12-31\"."
+          },
+          "group": {
+            "type": "string",
+            "enum": [
+              "key",
+              "tool",
+              "day"
+            ],
+            "default": "day",
+            "description": "Grouping of the rows: \"key\" (per customer key), \"tool\" (per tool name) or \"day\" (per UTC day, default)."
+          }
+        }
+      }
+    },
+    {
+      "name": "reconciliation",
+      "description": "Counted units of a UTC month split into accepted by Stripe, pending, failed, cancelled, local only and historically undeterminable. Read-only; acceptance is not an invoice or payment.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "gateway"
+        ],
+        "properties": {
+          "gateway": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{1,64}$",
+            "description": "Slug of one of your gateways, as returned by create_gateway or list_gateways (lowercase letters, digits, \"-\"), e.g. \"weather-api\"."
+          },
+          "month": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}$",
+            "description": "Month to reconcile, YYYY-MM (UTC), e.g. \"2026-12\". Default: current month."
+          }
+        }
+      }
+    },
+    {
+      "name": "cancel_plan",
+      "description": "Cancel your Starter or Pro plan to the end of the current month (UTC). The plan stays active until then; the Stripe subscription is ended, then the account continues on Free. Calling it again changes nothing.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "confirm"
+        ],
+        "properties": {
+          "confirm": {
+            "type": "boolean",
+            "const": true,
+            "description": "Must be true to confirm the cancellation."
+          }
+        }
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "com.earnstile/earnstile",
+    "version": "1.1.0",
+    "remoteUrl": "https://earnstile.com/api/mcp",
+    "publishedAt": "2026-12-03T14:18:59.105362Z",
+    "fetchedAt": "2026-12-04T03:00:13.369Z",
+    "toolsSha256": "43aacca13b99d050076ea39aaeb48c8c2323481c9cc0dc7f553838018cf3be2c"
+  }
+}

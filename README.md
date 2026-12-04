@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-6433_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-6956_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://yunusarda-sudo.github.io/mcp-benchmark/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -197,16 +197,16 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-12-03 | [**EPA ECHO Environmental Compliance MCP**](https://github.com/theluckystrike/epa-echo-environmental-compliance-mcp) · `io.github.theluckystrike/epa-echo-environmental-compliance-mcp` | `A+` | 96 | 5 | [json](registry/servers/io-github-theluckystrike-epa-echo-environmental-compliance-mcp.json) |
-| 2026-12-03 | [**PubMed Biomedical Literature MCP**](https://github.com/theluckystrike/pubmed-biomedical-literature-mcp) · `io.github.theluckystrike/pubmed-biomedical-literature-mcp` | `A+` | 98 | 5 | [json](registry/servers/io-github-theluckystrike-pubmed-biomedical-literature-mcp.json) |
-| 2026-12-03 | [**ECB FX Rates Frankfurter MCP**](https://github.com/theluckystrike/ecb-fx-rates-frankfurter-mcp) · `io.github.theluckystrike/ecb-fx-rates-frankfurter-mcp` | `A+` | 96 | 5 | [json](registry/servers/io-github-theluckystrike-ecb-fx-rates-frankfurter-mcp.json) |
-| 2026-12-03 | **Blazar Polygon plugin** · `net.blazarforce/blazar-polygon` | `B` | 87 | 68 | [json](registry/servers/net-blazarforce-blazar-polygon.json) |
-| 2026-12-03 | [**All AI LLC API: documents, PDFs, codes and data**](https://github.com/aifusionone/allai-mcp) · `com.allaiforms/allai-api` | `B` | 86 | 500 | [json](registry/servers/com-allaiforms-allai-api.json) |
-| 2026-12-03 | **Pakistan Economic Data** · `pk.com.mcp/pakistan-economic-data` | `A` | 88 | 2 | [json](registry/servers/pk-com-mcp-pakistan-economic-data.json) |
-| 2026-12-03 | **bitemporal.dev: Point-in-Time Parquet Catalog MCP** · `dev.bitemporal/pit-parquet-catalog` | `A` | 88 | 3 | [json](registry/servers/dev-bitemporal-pit-parquet-catalog.json) |
-| 2026-12-03 | **Montgomery County MD DMV &amp; GIS Permit MCP** · `com.munimcp/moco-dmv` | `A+` | 99 | 3 | [json](registry/servers/com-munimcp-moco-dmv.json) |
-| 2026-12-03 | [**US Municipal Building Permits MCP \(Socrata, EnerGov, ArcGIS, Accela, CKAN, Carto, OpenDataSoft\)**](https://github.com/datagoosedev/munimcp-docs) · `com.munimcp/municipal-permits` | `A+` | 98 | 5 | [json](registry/servers/com-munimcp-municipal-permits.json) |
-| 2026-12-03 | [**Jackrabbit Class MCP by usefulapi**](https://github.com/m190/usefulapi-mcp) · `io.usefulapi/jackrabbit-class` | `A+` | 98 | 26 | [json](registry/servers/io-usefulapi-jackrabbit-class.json) |
+| 2026-12-04 | **Ateliq** · `co.ateliq/mcp` | `A` | 88 | 9 | [json](registry/servers/co-ateliq-mcp.json) |
+| 2026-12-04 | **Presigna Asia** · `com.presigna/asia` | `B` | 83 | 7 | [json](registry/servers/com-presigna-asia.json) |
+| 2026-12-04 | [**AgentSearch \(agentsearchhq.com\)**](https://github.com/agentsearchhq-coder/agentsearch-mcp) · `io.github.agentsearchhq-coder/agentsearch-mcp` | `A` | 89 | 6 | [json](registry/servers/io-github-agentsearchhq-coder-agentsearch-mcp.json) |
+| 2026-12-04 | **Bioleader Procurement** · `com.bioleaderpack/procurement` | `A+` | 100 | 7 | [json](registry/servers/com-bioleaderpack-procurement.json) |
+| 2026-12-04 | [**Radar — App Store Opportunity Intelligence**](https://github.com/hyperdrive-build/radar-mcp) · `build.hyperdrive/radar` | `A` | 94 | 4 | [json](registry/servers/build-hyperdrive-radar.json) |
+| 2026-12-04 | [**CapLedger R&amp;D Tax Credit &amp; Software CapEx**](https://github.com/cedarstone-ventures/form-6765-section-g-reference) · `io.github.cedarstone-ventures/capledger` | `A+` | 97 | 4 | [json](registry/servers/io-github-cedarstone-ventures-capledger.json) |
+| 2026-12-04 | [**FOGA node**](https://github.com/garyyang-finchip/foga) · `io.github.garyyang-finchip/foga` | `B` | 83 | 25 | [json](registry/servers/io-github-garyyang-finchip-foga.json) |
+| 2026-12-04 | **The Purple Bear ordering** · `com.control77.tpb/ordering` | `A` | 88 | 7 | [json](registry/servers/com-control77-tpb-ordering.json) |
+| 2026-12-04 | **eldesguace.net · ZBE, etiqueta DGT e ITV \(España\)** · `net.eldesguace/eldesguace` | `A` | 91 | 10 | [json](registry/servers/net-eldesguace-eldesguace.json) |
+| 2026-12-04 | **FUMOT Shop** · `de.fumotshops/shop` | `A+` | 97 | 10 | [json](registry/servers/de-fumotshops-shop.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top Synced Servers
@@ -220,20 +220,20 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 | 4 | **Sidetrip demo: Less Annoying CRM** · `ai.sidetrip.connect/lacrm` | `A+` | 100 | 2 | 189 | [json](registry/servers/ai-sidetrip-connect-lacrm.json) |
 | 5 | **GoLive Software** · `co.golivesoftware/golivesoftware` | `A+` | 100 | 5 | 131 | [json](registry/servers/co-golivesoftware-golivesoftware.json) |
 | 6 | **com.bedtimecoach/baby-sleep-schedule** | `A+` | 100 | 1 | 126 | [json](registry/servers/com-bedtimecoach-baby-sleep-schedule.json) |
-| 7 | **CentsPerPage** · `com.centsperpage/printer-cartridges` | `A+` | 100 | 4 | 133 | [json](registry/servers/com-centsperpage-printer-cartridges.json) |
-| 8 | **디지털자산기부연구회\(DADA\) 지식** · `com.dadaforum/dada-knowledge` | `A+` | 100 | 6 | 120 | [json](registry/servers/com-dadaforum-dada-knowledge.json) |
-| 9 | **Firstline Restoration Tools** · `com.firstlinerestoration/tools` | `A+` | 100 | 12 | 219 | [json](registry/servers/com-firstlinerestoration-tools.json) |
-| 10 | **Game Chronica** · `com.gamechronica/gamechronica` | `A+` | 100 | 3 | 146 | [json](registry/servers/com-gamechronica-gamechronica.json) |
-| 11 | [**Wigoo**](https://github.com/youssbim/wigoo-mcp) · `com.getwigoo/wigoo` | `A+` | 100 | 4 | 222 | [json](registry/servers/com-getwigoo-wigoo.json) |
-| 12 | [**LifeVerse Product Discovery**](https://github.com/lifeversegu/lifeverse-mcp) · `com.gufreelancer.lifeverse/public-catalog` | `A+` | 100 | 4 | 110 | [json](registry/servers/com-gufreelancer-lifeverse-public-catalog.json) |
-| 13 | **QIXUA China-EU Trade, Supplier Risk &amp; China Proxy MCP** · `com.hainanqingxuan/china-eu-trade-mcp` | `A+` | 100 | 5 | 371 | [json](registry/servers/com-hainanqingxuan-china-eu-trade-mcp.json) |
-| 14 | **HazardPerceptionMock — UK DVSA &amp; AU HPT Practice** · `com.hazardperceptionmock/hazard-perception-practice` | `A+` | 100 | 2 | 163 | [json](registry/servers/com-hazardperceptionmock-hazard-perception-practice.json) |
-| 15 | **Injection Check** · `com.injectioncheck/injectioncheck` | `A+` | 100 | 1 | 197 | [json](registry/servers/com-injectioncheck-injectioncheck.json) |
+| 7 | **Bioleader Procurement** · `com.bioleaderpack/procurement` | `A+` | 100 | 7 | 371 | [json](registry/servers/com-bioleaderpack-procurement.json) |
+| 8 | **CentsPerPage** · `com.centsperpage/printer-cartridges` | `A+` | 100 | 4 | 133 | [json](registry/servers/com-centsperpage-printer-cartridges.json) |
+| 9 | **디지털자산기부연구회\(DADA\) 지식** · `com.dadaforum/dada-knowledge` | `A+` | 100 | 6 | 120 | [json](registry/servers/com-dadaforum-dada-knowledge.json) |
+| 10 | **Firstline Restoration Tools** · `com.firstlinerestoration/tools` | `A+` | 100 | 12 | 219 | [json](registry/servers/com-firstlinerestoration-tools.json) |
+| 11 | **Game Chronica** · `com.gamechronica/gamechronica` | `A+` | 100 | 3 | 146 | [json](registry/servers/com-gamechronica-gamechronica.json) |
+| 12 | [**Wigoo**](https://github.com/youssbim/wigoo-mcp) · `com.getwigoo/wigoo` | `A+` | 100 | 4 | 222 | [json](registry/servers/com-getwigoo-wigoo.json) |
+| 13 | [**LifeVerse Product Discovery**](https://github.com/lifeversegu/lifeverse-mcp) · `com.gufreelancer.lifeverse/public-catalog` | `A+` | 100 | 4 | 110 | [json](registry/servers/com-gufreelancer-lifeverse-public-catalog.json) |
+| 14 | **QIXUA China-EU Trade, Supplier Risk &amp; China Proxy MCP** · `com.hainanqingxuan/china-eu-trade-mcp` | `A+` | 100 | 5 | 371 | [json](registry/servers/com-hainanqingxuan-china-eu-trade-mcp.json) |
+| 15 | **HazardPerceptionMock — UK DVSA &amp; AU HPT Practice** · `com.hazardperceptionmock/hazard-perception-practice` | `A+` | 100 | 2 | 163 | [json](registry/servers/com-hazardperceptionmock-hazard-perception-practice.json) |
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**6433 servers · 87136 tools · last sync 2026-12-03.**
-Last run: 80657 registry entries scanned, 48987 auth-free remote candidates, 877 returned tools, 605 required authentication, 18 failed (probe cap reached).
+**6956 servers · 93448 tools · last sync 2026-12-04.**
+Last run: 81821 registry entries scanned, 49941 auth-free remote candidates, 863 returned tools, 612 required authentication, 25 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 

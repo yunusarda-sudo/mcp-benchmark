@@ -1,0 +1,2118 @@
+{
+  "$schema": "../schema.json",
+  "name": "fi.arche/arche",
+  "title": "Arche: SEC EDGAR Fundamentals MCP Server and API",
+  "category": "Other",
+  "description": "SEC EDGAR fundamentals: filings, XBRL facts and normalized statements, point-in-time by acceptance.",
+  "repository": "https://github.com/arche-mcp-api/arche-mcp",
+  "tools": [
+    {
+      "name": "find_company",
+      "description": "Look up a company's SEC identifiers (CIK, ticker, name) from a ticker, CIK or name, at any date, and its identifier history.\n\nSet `view` to one of:\n- `search`: Search companies by ticker, CIK or name. Needs query. Search deterministic company identity records by ticker, CIK, or company name. Deterministic ordering is ticker ASC, active_from ASC, active_to ASC NULLS LAST, cik ASC with a fixed tie-break.\n- `resolve_ticker`: A ticker's CIK and company id, as the ticker was assigned on a date (today by default). Needs ticker. Resolve an exchange ticker to a zero-padded SEC CIK and to the company UUID. Every other tool also takes the ticker itself, so this is needed only to learn the CIK or the UUID.\n- `resolve_ticker_candidates`: A ticker's CIK on a date, or the candidate companies when the ticker is ambiguous. Needs ticker. Resolve a canonical CIK from ticker at a point-in-time date. Returns 409 with deterministic bounded candidates when ambiguous.\n- `cik_history`: Every ticker and name one CIK has had. Needs cik. Return deterministic identity rows for one CIK. Deterministic ordering is active_from ASC, active_to ASC NULLS LAST, ticker ASC with a fixed tie-break.\n- `ticker_history`: Every company one ticker has named over time. Needs ticker. Return deterministic identity rows for one ticker symbol across time. Deterministic ordering is active_from ASC, active_to ASC NULLS LAST, cik ASC with a fixed tie-break.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "search",
+              "resolve_ticker",
+              "resolve_ticker_candidates",
+              "cik_history",
+              "ticker_history"
+            ],
+            "description": "Which result to return; the tool description says what each needs."
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "description": "With `search`: Ticker, CIK or part of a company name to match."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "With `search`, `cik_history`, `ticker_history`: 1-based page index. Default 1."
+          },
+          "page_size": {
+            "type": "integer",
+            "maximum": 200,
+            "minimum": 1,
+            "description": "With `search`, `cik_history`, `ticker_history`: Page size (1-200). Default 50."
+          },
+          "ticker": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "With `resolve_ticker`: Exchange ticker symbol (e.g. AAPL). With `resolve_ticker_candidates`: Ticker symbol (A-Z, length 1-10). With `ticker_history`: Ticker symbol whose holders over time to list, for example AAPL."
+          },
+          "as_of_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "With `resolve_ticker`: Resolve the ticker as it was assigned on this date (YYYY-MM-DD); today when omitted. A ticker reused by another company resolves to the company that held it then."
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `resolve_ticker_candidates`: Point-in-time date (YYYY-MM-DD). Defaults to current UTC date."
+          },
+          "cik": {
+            "type": "string",
+            "description": "With `cik_history`: Company CIK as digits (for example 0000320193), or a ticker symbol (for example AAPL). A ticker resolves to the company whose filings hold its statements as of the request's as-of or period-end date, or as of today when the request has none."
+          }
+        },
+        "required": [
+          "view"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_company",
+      "description": "Read one company's SEC profile, how complete Arche's statements for it are, and its coverage summary. For coverage across companies, use get_coverage.\n\nSet `view` to one of:\n- `profile`: The company's SEC profile. Needs cik. Return a canonical SEC/EDGAR company profile for a CIK with provenance metadata. The response is strictly EDGAR-derived and does not include enrichment.\n- `completeness`: This company's latest filing and how many statements of each type Arche holds. Needs cik. Return a minimal completeness summary for a company, including the latest filing identifiers and how many statements each statement type has. Deterministic ordering: latest filing by filing date desc, with a fixed tie-break; statement types sorted asc.\n- `coverage`: This company's coverage summary; get_coverage view companies lists it for each company your plan can read. Needs cik. Return the company-level EDGAR coverage and completeness summary for one company, named by CIK or ticker.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "profile",
+              "completeness",
+              "coverage"
+            ],
+            "description": "Which result to return; the tool description says what each needs."
+          },
+          "cik": {
+            "type": "string",
+            "description": "Company CIK as digits (for example 0000320193), or a ticker symbol (for example AAPL). A ticker resolves to the company whose filings hold its statements as of the request's as-of or period-end date, or as of today when the request has none."
+          }
+        },
+        "required": [
+          "view",
+          "cik"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_filings",
+      "description": "List a company's EDGAR filings, or read one filing by accession: its details, every numeric XBRL fact in it, or the earnings release an 8-K filed. For the statements a filing reported, use get_statements; for one concept's values across all of a company's filings, use get_reported_facts.\n\nSet `view` to one of:\n- `list`: A company's filings (10-K, 10-Q, 8-K and others), filtered by form type and date. Needs cik. List EDGAR filings for a company (paginated).\n- `detail`: The filing's details. Needs cik, accession_id. Return normalized EDGAR filing metadata for a specific filing.\n- `facts`: Every numeric XBRL fact in this one filing, exactly as filed, filer-specific and dimensioned values included; for a concept across all of a company's filings, use get_reported_facts. Needs cik, accession_id. List every numeric fact in one filing's XBRL exactly as filed: standard and filer-specific extension concepts, consolidated values and every value broken out by segment, product, geography or other axis (paginated). Not normalized or comparable across companies.\n- `earnings_release`: The earnings release (EX-99.1) table numbers an 8-K filed. Needs cik, accession_id. Return the earnings release (EX-99.1) an 8-K filed: every numeric table cell with its row label, column heading and the scale the table states, exactly as filed, and the latest period end its headings name. A release files a quarter's figures before the 10-Q; it is not normalized into the canonical statements, and the 10-Q that follows it is the statement. Release tables are not XBRL-tagged, so every value's concept is null and every value is reported. 404 when Arche has read no earnings release for the accession.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "list",
+              "detail",
+              "facts",
+              "earnings_release"
+            ],
+            "description": "Which result to return; the tool description says what each needs."
+          },
+          "cik": {
+            "type": "string",
+            "description": "With `list`, `facts`: Company CIK (digits) or ticker symbol. With `detail`, `earnings_release`: Company CIK as digits (for example 0000320193), or a ticker symbol (for example AAPL). A ticker resolves to the company whose filings hold its statements as of the request's as-of or period-end date, or as of today when the request has none."
+          },
+          "filing_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "With `list`: Optional filing type filters."
+          },
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "With `list`: Optional lower bound for filing_date (YYYY-MM-DD)."
+          },
+          "to": {
+            "type": "string",
+            "format": "date",
+            "description": "With `list`: Optional upper bound for filing_date (YYYY-MM-DD)."
+          },
+          "include_amendments": {
+            "type": "boolean",
+            "description": "With `list`: Whether to include amended filings. Default true."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "With `list`, `facts`: 1-based page index. Default 1."
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "With `list`, `facts`: Page size (1-200). Default 50."
+          },
+          "accession_id": {
+            "type": "string",
+            "description": "With `detail`: EDGAR accession ID (e.g., 0000320193-24-000012). With `facts`: EDGAR accession of the filing, e.g. 0000320193-25-000079 (from get_filings, view list). With `earnings_release`: EDGAR accession ID of the 8-K (e.g., 0000320193-24-000120)."
+          },
+          "include_statements": {
+            "type": "boolean",
+            "description": "With `detail`: Reserved for future use; currently ignored. Default true."
+          },
+          "include_long_form": {
+            "type": "boolean",
+            "description": "With `detail`: Reserved for future normalized long-form payload; currently ignored. Default false."
+          },
+          "concepts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "With `facts`: Optional concepts to keep, qualified or bare (any prefix)."
+          },
+          "taxonomies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "With `facts`: Optional concept prefixes to keep, e.g. us-gaap or the filer's own."
+          },
+          "axes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "With `facts`: Optional axes; keep only values broken out by at least one of them."
+          },
+          "dimensioned": {
+            "type": "boolean",
+            "description": "With `facts`: Optional: false keeps only consolidated values, true only breakdowns."
+          }
+        },
+        "required": [
+          "view",
+          "cik"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_reported_facts",
+      "description": "Read a company's undimensioned values for any standard-taxonomy XBRL concept across all its filings, exactly as filed, or list those concepts. For every fact in one filing, filer-specific and dimensioned ones included, use get_filings view facts.\n\nSet `view` to one of:\n- `values`: Undimensioned values reported under named standard-taxonomy XBRL concepts, exactly as filed. Needs cik. List the values a company reported in XBRL under any concept, not only the canonical statement metrics, exactly as each filing reported them, with unit, period and reporting filing. Undimensioned values of the standard taxonomies (paginated).\n- `concepts`: Every standard-taxonomy XBRL concept (us-gaap, ifrs-full, dei, srt, invest) the company reported, to find which to ask for. Needs cik. List every XBRL concept a company reported (us-gaap, ifrs-full, dei, srt, invest), with label, definition, units, value count and period span. Use it to find concepts to read with the values view of get_reported_facts (paginated).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "values",
+              "concepts"
+            ],
+            "description": "Which result to return; the tool description says what each needs."
+          },
+          "cik": {
+            "type": "string",
+            "description": "Company CIK (digits) or ticker symbol."
+          },
+          "concepts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "With `values`: Optional concepts to keep, qualified (us-gaap:Revenues) or bare (Revenues, any taxonomy)."
+          },
+          "units": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "With `values`: Optional units to keep, e.g. USD or shares."
+          },
+          "filing_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "With `values`: Optional forms of the reporting filing, e.g. 10-K."
+          },
+          "period_end_from": {
+            "type": "string",
+            "format": "date",
+            "description": "With `values`: Optional lower bound on period_end (YYYY-MM-DD)."
+          },
+          "period_end_to": {
+            "type": "string",
+            "format": "date",
+            "description": "With `values`: Optional upper bound on period_end (YYYY-MM-DD)."
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date",
+            "description": "With `values`: Optional date (YYYY-MM-DD); only values filed by then are returned. With `concepts`: Optional date (YYYY-MM-DD); only values filed by then are counted."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "1-based page index. Default 1."
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "Page size (1-200). Default 50."
+          },
+          "taxonomy": {
+            "type": "string",
+            "description": "With `concepts`: Optional taxonomy to keep: us-gaap, ifrs-full, dei, srt or invest."
+          },
+          "search": {
+            "type": "string",
+            "description": "With `concepts`: Optional text the concept name or label must contain, ignoring case."
+          }
+        },
+        "required": [
+          "view",
+          "cik"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_statements",
+      "description": "Read a company's income statement, balance sheet or cash flow statement: as the latest filing reports it, every filed version over a range, or the statements one filing reported. For figures across periods, use get_time_series; for what a restatement changed, use get_restatements; for statements as SEC filings showed them on a past date, use replay_query.\n\nSet `view` to one of:\n- `latest`: One period's statement as the latest filing reports it. Needs cik, statement_type, fiscal_year, fiscal_period. Fetch a normalized statement as the latest SEC filing reports it, optionally with each filing's version of it. Each statement carries its figures as values and units, one entry per metric code; detail=true adds its facts, per-metric provenance and quality block.\n- `list`: A company's statements of one type over a date range, one per statement date unless every filing's version is asked for. Needs cik, statement_type. Returns a paginated list of normalized statements (income, balance sheet, cash flow) for a company over a date range. By default each statement date returns the one statement that serves it. With `include_restated=true` each date returns one row per SEC filing that reported it (an original and its amendments), each the filing's current figures. Deterministic ordering: statement_date desc, then the later-accepted filing first, with a stable tie-break so pages never overlap.\n- `filing`: The income statement, balance sheet and cash flow one filing reported, by accession. Needs cik, accession_id. Return the statements (income, balance sheet, cash flow) a specific EDGAR filing reported: one row per statement type and statement date, carrying the filing's current figures. A statement a later filing restated is still returned here, because this filing reported it.\n- `with_quality`: One statement with its fact-level data-quality flags and anomalies, named by CIK or ticker. Needs statement_type, fiscal_year, fiscal_period, accession_id. Return a normalized EDGAR statement for a given identity tuple, combined with its fact-level data-quality overlay (fact-quality flags and anomalies).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "latest",
+              "list",
+              "filing",
+              "with_quality"
+            ],
+            "description": "Which result to return; the tool description says what each needs."
+          },
+          "cik": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `latest`: Company CIK (digits) or ticker symbol. With `list`, `filing`: Company CIK as digits (for example 0000320193), or a ticker symbol (for example AAPL). A ticker resolves to the company whose filings hold its statements as of the request's as-of or period-end date, or as of today when the request has none. With `with_quality`: Company CIK as digits (for example 0000320193). Send this or `ticker`, not both."
+          },
+          "statement_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "INCOME_STATEMENT",
+                  "BALANCE_SHEET",
+                  "CASH_FLOW_STATEMENT"
+                ],
+                "description": "Supported financial statement types.\n\nThese are intentionally coarse and modeling-oriented. More granular breakdowns\n(e.g., \"INCOME_STATEMENT_Q1\") are encoded via fiscal period metadata, not enum\nexplosion."
+              },
+              {
+                "type": "null"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "INCOME_STATEMENT",
+                  "BALANCE_SHEET",
+                  "CASH_FLOW_STATEMENT"
+                ]
+              }
+            ],
+            "description": "With `latest`: Statement type code. With `list`: Statement type filter (INCOME_STATEMENT, BALANCE_SHEET, CASH_FLOW_STATEMENT). With `filing`: Optional statement type filter (INCOME_STATEMENT, BALANCE_SHEET, CASH_FLOW_STATEMENT). With `with_quality`: Statement type (e.g., INCOME_STATEMENT, BALANCE_SHEET)."
+          },
+          "fiscal_year": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "With `latest`: Fiscal year for the statement identity. With `with_quality`: Fiscal year associated with the statement (>= 1). The filer's own name for its fiscal year, as its annual reports declare it: a year closing 2025-02-01 that the filer calls fiscal 2024 is served as 2024."
+          },
+          "fiscal_period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "FY",
+                  "Q1",
+                  "Q2",
+                  "Q3",
+                  "Q4",
+                  "H1",
+                  "OTHER"
+                ]
+              }
+            ],
+            "description": "With `latest`: Fiscal period code. With `with_quality`: Fiscal period within the year (e.g., FY, Q1, Q2)."
+          },
+          "include_version_history": {
+            "type": "boolean",
+            "description": "With `latest`: Whether to include the statement as each SEC filing reported it, one entry per filing in acceptance order. Default true."
+          },
+          "statement_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `latest`: End date of the statement's period (YYYY-MM-DD). Narrows the result to one period when the identity reports two: a fiscal year split at a business combination or fresh-start reorganization is reported as two OTHER periods, both listed in the statement's periods without it. With `with_quality`: End date of the statement's period (YYYY-MM-DD). Needed only when the filing reports more than one statement for the fiscal year and period: a fiscal year split at a business combination or fresh-start reorganization is reported as two OTHER periods. Without it such a request answers 409 `EDGAR_STATEMENT_AMBIGUOUS`, listing the dates in `details.available_statement_dates`."
+          },
+          "detail": {
+            "type": "boolean",
+            "description": "With `latest`: When false (default), each statement carries its figures as values and units, one entry per metric code. When true, each statement also carries its facts, per-metric provenance and quality block. With `list`, `filing`: When false (the default), each statement carries its figures as values and units, one entry per metric. When true, each statement also carries content (its facts with their dimensions, periods and per-metric provenance) and its quality block."
+          },
+          "from_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `list`: Optional lower bound on statement_date (inclusive, YYYY-MM-DD)."
+          },
+          "to_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `list`: Optional upper bound on statement_date (inclusive, YYYY-MM-DD)."
+          },
+          "include_restated": {
+            "type": "boolean",
+            "description": "With `list`: Whether to list every filing that reported each statement date, one row per filing, rather than only the statement serving the date (default: false)."
+          },
+          "include_usd": {
+            "type": "boolean",
+            "description": "With `list`, `filing`: When true, each fact also carries usd: its value in US dollars, with the rate, the rate's dates and its source. A value over a period (income and cash-flow statements) converts at the average of the Federal Reserve Board's H.10 daily rates over that period; a balance-sheet value at the rate on its date. value stays as filed. Default false."
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `list`: 1-indexed page number."
+          },
+          "page_size": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `list`: Items per page, 1 to 200, default 50. A larger value is served as 200, and the response's page_size reports the size used."
+          },
+          "accession_id": {
+            "type": "string",
+            "description": "With `filing`: EDGAR accession ID (e.g., 0000320193-24-000012). With `with_quality`: SEC accession of the filing whose statement to overlay, as returned by `get_statements` (view `list`). The filing's current statement is read; an accession that serves no statement for the identity answers 404 with details.available_accessions."
+          },
+          "ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `with_quality`: Ticker symbol naming the company, in place of `cik`; send one or the other. Resolves to the company whose filings hold its statements as of the request's as-of or period-end date, or as of today when the request has none."
+          }
+        },
+        "required": [
+          "view"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_time_series",
+      "description": "Read figures across fiscal periods, for one company or a list of companies: one reported metric, several metrics, derived ratios, a metric bundle or view, the aligned statements, or an inflation-adjusted series. For whole statements, use get_statements.\n\nSet `view` to one of:\n- `metric`: One metric for one company over time, with provenance. Needs cik, metric. Return a deterministic ordered time series of one metric from normalized EDGAR facts. A quarterly series adds each fourth quarter derived from its annual report, and a ttm series totals four quarters except where the annual report closes the year, as the modeling periods do; a computed point is marked is_derived. Deterministic ordering is period_end ASC, fiscal_year ASC, fiscal_period ASC, statement_type ASC, with a fixed tie-break so pages never overlap. When as_of_date is supplied, only filings public by that date are included.\n- `metrics`: Several reported metrics for one or more companies, as a panel. Needs statement_type. Return a panel-friendly fundamentals time series derived from normalized EDGAR statements. It is for canonical statement facts over time; the modeling reads answer from a point-in-time as-of snapshot instead. It supports a CIK universe, canonical metric selection, annual/quarterly frequency, and a deterministic time window. Deterministic ordering: stable sort with a fixed tie-break, so pages never overlap.\n- `financial_state`: The income statement, balance sheet and cash flow aligned per period. Needs cik. Return one aligned EDGAR financial-state row per fiscal period for a company. The response aligns the income statement, balance sheet, and cash flow statement public at the boundary by fiscal period, preserves decimal-string values, and uses deterministic ordering by period_end ASC, fiscal_year ASC, fiscal_period ASC with tie-break on cik.\n- `bundle`: A filing-based metric bundle per period for one company. Needs cik, bundle_code. Return deterministic aligned bundle rows by fiscal period for one company and bundle code. Deterministic ordering is period_end ASC, fiscal_year ASC, fiscal_period ASC, with a fixed tie-break so pages never overlap.\n- `derived`: EDGAR-derived metrics (margins, growth, cash flows, returns) for one or more companies, paged. Needs statement_type. Return a panel-friendly derived metrics time series (margins, growth, cash flows, returns) computed from normalized EDGAR statements when requested; the modeling ratios and growth answer from a point-in-time as-of snapshot instead. It supports a CIK universe, derived metric selection, annual/quarterly frequency, and a deterministic time window. When metrics are omitted, only EDGAR-safe derived metrics are attempted. Market-dependent metrics require explicit caller-supplied market inputs and are not emitted by this EDGAR-only series. Deterministic ordering: stable sort with a fixed tie-break, so pages never overlap.\n- `metric_view`: A predefined metric view (set of derived metrics) for one or more companies. Needs bundle_code, statement_type. Return a derived metrics time series for one or more companies using a predefined metric view (bundle). Views are opinionated metric sets such as 'core_fundamentals' that group margins, growth rates, cash flows, leverage, and returns. EDGAR-only series reject bundles that require external market inputs. It returns the same time-series structure as the derived-metrics time series, selecting metrics by the bundle code.\n- `inflation_adjusted`: One metric nominal and adjusted for CPI inflation. Needs cik, metric. Return a nominal and CPI-adjusted metric time series for an existing Arche fundamental metric. Normalized statements remain unchanged; the real-value projection is computed on read using approved CPI context.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "metric",
+              "metrics",
+              "financial_state",
+              "bundle",
+              "derived",
+              "metric_view",
+              "inflation_adjusted"
+            ],
+            "description": "Which result to return; the tool description says what each needs."
+          },
+          "cik": {
+            "type": "string",
+            "description": "With `metric`, `financial_state`, `bundle`, `inflation_adjusted`: Company CIK as digits (for example 0000320193), or a ticker symbol (for example AAPL). A ticker resolves to the company whose filings hold its statements as of the request's as-of or period-end date, or as of today when the request has none."
+          },
+          "metric": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "REVENUE",
+                  "COST_OF_REVENUE",
+                  "GROSS_PROFIT",
+                  "RESEARCH_AND_DEVELOPMENT_EXPENSE",
+                  "SELLING_GENERAL_AND_ADMINISTRATIVE_EXPENSE",
+                  "DEPRECIATION_AND_AMORTIZATION_EXPENSE",
+                  "OPERATING_INCOME",
+                  "OPERATING_EXPENSE",
+                  "INTEREST_INCOME",
+                  "INTEREST_EXPENSE",
+                  "NET_INTEREST_INCOME",
+                  "OTHER_NON_OPERATING_INCOME_EXPENSE",
+                  "INCOME_BEFORE_TAX",
+                  "INCOME_TAX_EXPENSE",
+                  "NET_INCOME",
+                  "NET_INCOME_ATTRIBUTABLE_TO_NONCONTROLLING_INTEREST",
+                  "INCOME_FROM_DISCONTINUED_OPERATIONS",
+                  "INCOME_FROM_EQUITY_METHOD_INVESTMENTS",
+                  "BASIC_EPS",
+                  "DILUTED_EPS",
+                  "WEIGHTED_AVERAGE_SHARES_BASIC",
+                  "WEIGHTED_AVERAGE_SHARES_DILUTED",
+                  "TOTAL_ASSETS",
+                  "TOTAL_CURRENT_ASSETS",
+                  "CASH_AND_CASH_EQUIVALENTS",
+                  "CASH_CASH_EQUIVALENTS_AND_RESTRICTED_CASH",
+                  "SHORT_TERM_INVESTMENTS",
+                  "ACCOUNTS_RECEIVABLE_NET",
+                  "INVENTORIES",
+                  "OTHER_CURRENT_ASSETS",
+                  "TOTAL_NON_CURRENT_ASSETS",
+                  "PROPERTY_PLANT_AND_EQUIPMENT_NET",
+                  "GOODWILL",
+                  "INTANGIBLE_ASSETS_NET",
+                  "OTHER_NON_CURRENT_ASSETS",
+                  "TOTAL_LIABILITIES",
+                  "TOTAL_CURRENT_LIABILITIES",
+                  "ACCOUNTS_PAYABLE",
+                  "SHORT_TERM_DEBT",
+                  "CURRENT_PORTION_OF_LONG_TERM_DEBT",
+                  "OTHER_CURRENT_LIABILITIES",
+                  "TOTAL_NON_CURRENT_LIABILITIES",
+                  "LONG_TERM_DEBT",
+                  "OTHER_NON_CURRENT_LIABILITIES",
+                  "TOTAL_EQUITY",
+                  "TEMPORARY_EQUITY",
+                  "RETAINED_EARNINGS",
+                  "ADDITIONAL_PAID_IN_CAPITAL",
+                  "TREASURY_STOCK",
+                  "ACCUMULATED_OTHER_COMPREHENSIVE_INCOME",
+                  "NET_CASH_FROM_OPERATING_ACTIVITIES",
+                  "NET_CASH_FROM_INVESTING_ACTIVITIES",
+                  "NET_CASH_FROM_FINANCING_ACTIVITIES",
+                  "EFFECT_OF_EXCHANGE_RATE_ON_CASH",
+                  "NET_INCREASE_DECREASE_IN_CASH",
+                  "CASH_FLOW_STARTING_NET_INCOME",
+                  "CASH_PAID_FOR_INTEREST",
+                  "CASH_PAID_FOR_INCOME_TAXES",
+                  "STOCK_BASED_COMPENSATION_IN_CFO",
+                  "DEPRECIATION_AND_AMORTIZATION_IN_CFO",
+                  "CHANGE_IN_ACCOUNTS_RECEIVABLE",
+                  "CHANGE_IN_INVENTORIES",
+                  "CHANGE_IN_ACCOUNTS_PAYABLE",
+                  "CHANGE_IN_OTHER_CURRENT_ASSETS",
+                  "CHANGE_IN_OTHER_CURRENT_LIABILITIES",
+                  "CAPITAL_EXPENDITURES",
+                  "FREE_CASH_FLOW",
+                  "DIVIDENDS_PAID",
+                  "SHARE_REPURCHASES_PAID",
+                  "SHARE_ISSUANCE_PROCEEDS",
+                  "OTHER_OPERATING_INCOME_EXPENSE",
+                  "OTHER_ASSETS",
+                  "OTHER_LIABILITIES",
+                  "OTHER_CASH_FLOW_FROM_OPERATIONS",
+                  "OTHER_CASH_FLOW_FROM_INVESTING",
+                  "OTHER_CASH_FLOW_FROM_FINANCING",
+                  "SHARES_OUTSTANDING",
+                  "DEFERRED_REVENUE_CURRENT",
+                  "DEFERRED_REVENUE_NON_CURRENT",
+                  "OPERATING_LEASE_LIABILITY",
+                  "FINANCE_LEASE_LIABILITY",
+                  "OPERATING_LEASE_RIGHT_OF_USE_ASSET",
+                  "NONCONTROLLING_INTEREST",
+                  "COMPREHENSIVE_INCOME",
+                  "PREFERRED_DIVIDENDS",
+                  "INCOME_FROM_CONTINUING_OPERATIONS",
+                  "PROVISION_FOR_CREDIT_LOSSES",
+                  "NONINTEREST_INCOME",
+                  "NONINTEREST_EXPENSE",
+                  "LOANS_NET",
+                  "DEPOSITS",
+                  "PREMIUMS_EARNED",
+                  "POLICY_BENEFITS_AND_CLAIMS",
+                  "NET_INVESTMENT_INCOME",
+                  "FUTURE_POLICY_BENEFITS",
+                  "UNPAID_CLAIMS_RESERVE"
+                ]
+              }
+            ],
+            "description": "With `metric`: Canonical metric code, for example REVENUE: a `get_metric_definitions` (view `definitions`) entry with is_canonical true. With `inflation_adjusted`: Canonical statement metric to adjust for inflation."
+          },
+          "statement_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "INCOME_STATEMENT",
+                  "BALANCE_SHEET",
+                  "CASH_FLOW_STATEMENT"
+                ]
+              }
+            ],
+            "description": "With `metric`: Statement to read the metric from: INCOME_STATEMENT, BALANCE_SHEET or CASH_FLOW_STATEMENT. Omit to read every statement that carries the metric, with a row for each. With `metrics`: Statement type to use as the source of fundamentals (e.g., INCOME_STATEMENT). With `derived`: Statement type to use as the primary source for fundamentals (e.g., INCOME_STATEMENT, BALANCE_SHEET). With `metric_view`: Statement type used as the base for derived metrics (INCOME_STATEMENT, BALANCE_SHEET, CASH_FLOW_STATEMENT)."
+          },
+          "fiscal_period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "FY",
+                  "Q1",
+                  "Q2",
+                  "Q3",
+                  "Q4",
+                  "H1",
+                  "OTHER"
+                ],
+                "description": "Fiscal period of a statement.\n\nExamples:\n    FY: Full year\n    Q1, Q2, Q3, Q4: Quarterly\n    H1: First half, if applicable."
+              }
+            ],
+            "description": "With `metric`: Return only this fiscal period: FY with period_type annual, or one of Q1 to Q4 with period_type quarterly or ttm. With `financial_state`, `bundle`: Return only this fiscal period: FY with period_type annual, or one of Q1 to Q4 with period_type quarterly. With `inflation_adjusted`: Optional fiscal period filter."
+          },
+          "fiscal_year_from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              },
+              {
+                "type": "integer",
+                "minimum": 1900
+              }
+            ],
+            "description": "With `metric`, `financial_state`, `bundle`: Return only fiscal years at or after this year. With `inflation_adjusted`: Optional lower fiscal-year bound."
+          },
+          "fiscal_year_to": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              },
+              {
+                "type": "integer",
+                "minimum": 1900
+              }
+            ],
+            "description": "With `metric`, `financial_state`, `bundle`: Return only fiscal years at or before this year. With `inflation_adjusted`: Optional upper fiscal-year bound."
+          },
+          "period_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `metric`: Periods to return: annual (the default), quarterly, or ttm for trailing twelve months. Quarterly includes each fourth quarter derived from the annual report; ttm is refused with as_reported=true. With `financial_state`, `bundle`: Periods to return: annual (the default) or quarterly."
+          },
+          "as_reported": {
+            "type": "boolean",
+            "description": "With `metric`: Return each period's value as first reported rather than as last restated; such a series holds filed values only, with no derived fourth quarter. Default false."
+          },
+          "as_of_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `metric`, `financial_state`, `bundle`: Return values only from filings public by this date, as they stood on it. With `inflation_adjusted`: Optional as-of date for PIT macro alignment."
+          },
+          "include_provenance": {
+            "type": "boolean",
+            "description": "With `metric`: Include the filing and XBRL fact each value was read from. Default true. With `financial_state`, `bundle`: Include the filing and XBRL fact each value was read from. Default false."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "With `metric`, `financial_state`, `bundle`: 1-based page index. Default 1. With `metrics`, `derived`: 1-based page index for pagination. Default 1."
+          },
+          "page_size": {
+            "type": "integer",
+            "maximum": 200,
+            "minimum": 1,
+            "description": "With `metric`, `financial_state`, `bundle`: Page size (1-200). Default 50. With `metrics`, `derived`: Maximum number of items to return per page (1–200). Default 50."
+          },
+          "ciks": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `metrics`, `derived`, `metric_view`: Companies named by CIK, for example 0000320193 and 0000789019. Send this or `tickers`, not both. At most 25 companies per request."
+          },
+          "tickers": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `metrics`, `derived`, `metric_view`: Companies named by ticker symbol, in place of `ciks`; send one or the other. Each resolves to the company whose filings hold its statements as of the request's as-of or period-end date, or as of today when the request has none. At most 25 companies per request."
+          },
+          "metrics": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "REVENUE",
+                    "COST_OF_REVENUE",
+                    "GROSS_PROFIT",
+                    "RESEARCH_AND_DEVELOPMENT_EXPENSE",
+                    "SELLING_GENERAL_AND_ADMINISTRATIVE_EXPENSE",
+                    "DEPRECIATION_AND_AMORTIZATION_EXPENSE",
+                    "OPERATING_INCOME",
+                    "OPERATING_EXPENSE",
+                    "INTEREST_INCOME",
+                    "INTEREST_EXPENSE",
+                    "NET_INTEREST_INCOME",
+                    "OTHER_NON_OPERATING_INCOME_EXPENSE",
+                    "INCOME_BEFORE_TAX",
+                    "INCOME_TAX_EXPENSE",
+                    "NET_INCOME",
+                    "NET_INCOME_ATTRIBUTABLE_TO_NONCONTROLLING_INTEREST",
+                    "INCOME_FROM_DISCONTINUED_OPERATIONS",
+                    "INCOME_FROM_EQUITY_METHOD_INVESTMENTS",
+                    "BASIC_EPS",
+                    "DILUTED_EPS",
+                    "WEIGHTED_AVERAGE_SHARES_BASIC",
+                    "WEIGHTED_AVERAGE_SHARES_DILUTED",
+                    "TOTAL_ASSETS",
+                    "TOTAL_CURRENT_ASSETS",
+                    "CASH_AND_CASH_EQUIVALENTS",
+                    "CASH_CASH_EQUIVALENTS_AND_RESTRICTED_CASH",
+                    "SHORT_TERM_INVESTMENTS",
+                    "ACCOUNTS_RECEIVABLE_NET",
+                    "INVENTORIES",
+                    "OTHER_CURRENT_ASSETS",
+                    "TOTAL_NON_CURRENT_ASSETS",
+                    "PROPERTY_PLANT_AND_EQUIPMENT_NET",
+                    "GOODWILL",
+                    "INTANGIBLE_ASSETS_NET",
+                    "OTHER_NON_CURRENT_ASSETS",
+                    "TOTAL_LIABILITIES",
+                    "TOTAL_CURRENT_LIABILITIES",
+                    "ACCOUNTS_PAYABLE",
+                    "SHORT_TERM_DEBT",
+                    "CURRENT_PORTION_OF_LONG_TERM_DEBT",
+                    "OTHER_CURRENT_LIABILITIES",
+                    "TOTAL_NON_CURRENT_LIABILITIES",
+                    "LONG_TERM_DEBT",
+                    "OTHER_NON_CURRENT_LIABILITIES",
+                    "TOTAL_EQUITY",
+                    "TEMPORARY_EQUITY",
+                    "RETAINED_EARNINGS",
+                    "ADDITIONAL_PAID_IN_CAPITAL",
+                    "TREASURY_STOCK",
+                    "ACCUMULATED_OTHER_COMPREHENSIVE_INCOME",
+                    "NET_CASH_FROM_OPERATING_ACTIVITIES",
+                    "NET_CASH_FROM_INVESTING_ACTIVITIES",
+                    "NET_CASH_FROM_FINANCING_ACTIVITIES",
+                    "EFFECT_OF_EXCHANGE_RATE_ON_CASH",
+                    "NET_INCREASE_DECREASE_IN_CASH",
+                    "CASH_FLOW_STARTING_NET_INCOME",
+                    "CASH_PAID_FOR_INTEREST",
+                    "CASH_PAID_FOR_INCOME_TAXES",
+                    "STOCK_BASED_COMPENSATION_IN_CFO",
+                    "DEPRECIATION_AND_AMORTIZATION_IN_CFO",
+                    "CHANGE_IN_ACCOUNTS_RECEIVABLE",
+                    "CHANGE_IN_INVENTORIES",
+                    "CHANGE_IN_ACCOUNTS_PAYABLE",
+                    "CHANGE_IN_OTHER_CURRENT_ASSETS",
+                    "CHANGE_IN_OTHER_CURRENT_LIABILITIES",
+                    "CAPITAL_EXPENDITURES",
+                    "FREE_CASH_FLOW",
+                    "DIVIDENDS_PAID",
+                    "SHARE_REPURCHASES_PAID",
+                    "SHARE_ISSUANCE_PROCEEDS",
+                    "OTHER_OPERATING_INCOME_EXPENSE",
+                    "OTHER_ASSETS",
+                    "OTHER_LIABILITIES",
+                    "OTHER_CASH_FLOW_FROM_OPERATIONS",
+                    "OTHER_CASH_FLOW_FROM_INVESTING",
+                    "OTHER_CASH_FLOW_FROM_FINANCING",
+                    "SHARES_OUTSTANDING",
+                    "DEFERRED_REVENUE_CURRENT",
+                    "DEFERRED_REVENUE_NON_CURRENT",
+                    "OPERATING_LEASE_LIABILITY",
+                    "FINANCE_LEASE_LIABILITY",
+                    "OPERATING_LEASE_RIGHT_OF_USE_ASSET",
+                    "NONCONTROLLING_INTEREST",
+                    "COMPREHENSIVE_INCOME",
+                    "PREFERRED_DIVIDENDS",
+                    "INCOME_FROM_CONTINUING_OPERATIONS",
+                    "PROVISION_FOR_CREDIT_LOSSES",
+                    "NONINTEREST_INCOME",
+                    "NONINTEREST_EXPENSE",
+                    "LOANS_NET",
+                    "DEPOSITS",
+                    "PREMIUMS_EARNED",
+                    "POLICY_BENEFITS_AND_CLAIMS",
+                    "NET_INVESTMENT_INCOME",
+                    "FUTURE_POLICY_BENEFITS",
+                    "UNPAID_CLAIMS_RESERVE"
+                  ],
+                  "description": "Canonical financial statement metrics.\n\nThe enum names are UPPER_SNAKE_CASE and the values are the same strings,\nensuring stable identifiers in JSON and other serialized forms."
+                }
+              },
+              {
+                "type": "null"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "GROSS_MARGIN",
+                    "OPERATING_MARGIN",
+                    "NET_MARGIN",
+                    "EFFECTIVE_TAX_RATE",
+                    "EBIT_MARGIN",
+                    "CFO_MARGIN",
+                    "EBITDA_MARGIN",
+                    "FCF_MARGIN",
+                    "SBC_TO_REVENUE",
+                    "SBC_TO_CFO",
+                    "CAPEX_TO_REVENUE",
+                    "CAPEX_TO_CFO",
+                    "CASH_TAX_RATE",
+                    "REVENUE_GROWTH_YOY",
+                    "REVENUE_GROWTH_QOQ",
+                    "REVENUE_GROWTH_TTM",
+                    "EPS_DILUTED_GROWTH",
+                    "EBITDA",
+                    "EBIT",
+                    "LEVERED_FREE_CASH_FLOW",
+                    "UNLEVERED_FREE_CASH_FLOW",
+                    "DIVIDENDS_PAID",
+                    "DIVIDENDS_PER_SHARE",
+                    "WORKING_CAPITAL",
+                    "CURRENT_RATIO",
+                    "QUICK_RATIO",
+                    "BOOK_VALUE_PER_SHARE",
+                    "DEBT_TO_EQUITY",
+                    "NET_DEBT_TO_EQUITY",
+                    "NET_DEBT_TO_EBITDA",
+                    "DEBT_TO_ASSETS",
+                    "INTEREST_COVERAGE",
+                    "CASH_RATIO",
+                    "CFO_TO_NET_INCOME",
+                    "FCF_CONVERSION",
+                    "DSO",
+                    "DPO",
+                    "DIO",
+                    "INVENTORY_TURNOVER",
+                    "CASH_CONVERSION_CYCLE",
+                    "ASSET_TURNOVER",
+                    "ROE",
+                    "ROA",
+                    "ROIC",
+                    "PAYOUT_RATIO",
+                    "SHARE_REPURCHASES",
+                    "NET_BUYBACK",
+                    "REVENUE_PER_SHARE",
+                    "FCF_PER_SHARE",
+                    "RECEIVABLES_TURNOVER",
+                    "PAYABLES_TURNOVER",
+                    "TANGIBLE_BOOK_VALUE",
+                    "TANGIBLE_BOOK_VALUE_PER_SHARE",
+                    "REINVESTMENT_RATE",
+                    "RETENTION_RATIO",
+                    "PAYOUT_PLUS_BUYBACK_RATIO"
+                  ],
+                  "description": "Derived financial metrics used in analytics and modeling."
+                }
+              }
+            ],
+            "description": "With `metrics`: Optional subset of canonical metrics to include. When omitted, all metrics present in the underlying normalized payloads are considered for each point. With `derived`: Optional subset of derived metrics to include (e.g., GROSS_MARGIN, ROE). When omitted, only EDGAR-safe derived metrics are attempted. Market-dependent metrics require explicit caller-supplied market inputs and are not emitted by this EDGAR-only series. With `metric_view`: Optional list of derived metric codes to include. When a bundle_code is provided, explicit metrics are not allowed."
+          },
+          "frequency": {
+            "type": "string",
+            "description": "With `metrics`, `derived`: Requested frequency: 'annual' (FY) or 'quarterly' (Q1–Q4). Default \"annual\". With `metric_view`: Time-series frequency: 'annual' or 'quarterly' (default: 'annual')."
+          },
+          "from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `metrics`, `derived`: Inclusive lower bound for statement_date (YYYY-MM-DD). When omitted, defaults to 1994-01-01."
+          },
+          "to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `metrics`, `derived`: Inclusive upper bound for statement_date (YYYY-MM-DD). When omitted, defaults to today's date."
+          },
+          "core_metrics_only": {
+            "type": "boolean",
+            "description": "With `metrics`: When true and `metrics` is omitted, restrict the series to the core metrics of the requested statement_type, from: REVENUE, GROSS_PROFIT, OPERATING_INCOME, NET_INCOME, BASIC_EPS, DILUTED_EPS, TOTAL_ASSETS, TOTAL_LIABILITIES, TOTAL_EQUITY, CASH_AND_CASH_EQUIVALENTS, LONG_TERM_DEBT, NET_CASH_FROM_OPERATING_ACTIVITIES, CAPITAL_EXPENDITURES, FREE_CASH_FLOW and NET_INCREASE_DECREASE_IN_CASH. Default false."
+          },
+          "include_macro_context": {
+            "type": "boolean",
+            "description": "With `financial_state`: Include the approved macroeconomic series aligned to each period. Default false."
+          },
+          "bundle_code": {
+            "type": "string",
+            "description": "With `bundle`: Metric bundle code, as listed by `get_metric_definitions` (view `bundles`). With `metric_view`: Metric view (bundle) code, e.g. 'core_fundamentals'. Bundle codes are case-insensitive."
+          },
+          "from_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `metric_view`: Optional lower bound on statement_date (inclusive, YYYY-MM-DD)."
+          },
+          "to_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `metric_view`: Optional upper bound on statement_date (inclusive, YYYY-MM-DD)."
+          },
+          "base_year": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1900
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `inflation_adjusted`: Optional CPI base year; defaults to latest CPI year."
+          },
+          "cpi_series": {
+            "type": "string",
+            "enum": [
+              "CPIAUCSL",
+              "CPILFESL",
+              "UNRATE",
+              "FEDFUNDS",
+              "DGS2",
+              "DGS10",
+              "RSAFS",
+              "CES0500000003"
+            ],
+            "description": "With `inflation_adjusted`: Approved CPI series code. Default \"CPIAUCSL\"."
+          }
+        },
+        "required": [
+          "view"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_metric_definitions",
+      "description": "Read how each metric Arche serves is defined: reported and derived metrics, the derived catalog with each formula's inputs, and the metric bundles and views get_time_series takes.\n\nSet `view` to one of:\n- `definitions`: Every reported and derived metric with its definition. Return the deterministic public registry of canonical and derived metric definitions. Ordering is metric ASC.\n- `definition`: One metric's definition. Needs metric. Return one deterministic metric definition by metric code. An unknown metric is answered with 404.\n- `derived`: The derived metric catalog. Return the canonical catalog of derived metric definitions.\n- `bundles`: The filing-based metric bundles the bundle time series takes. Return the catalog of filing-based EDGAR metric bundles, whose codes the metric-bundle time series takes. These codes are not metric views: `get_metric_definitions` (view `views`) lists the codes `get_time_series` (view `metric_view`) takes.\n- `views`: The metric views the metric_view time series takes. Return the catalog of registered metric views (bundles) that the derived-metrics time series take. Each view represents an opinionated set of derived metrics (e.g., 'core_fundamentals', 'liquidity', 'efficiency'). Catalog metadata identifies whether a view is EDGAR-only safe or requires external market inputs. View codes are not the metric-bundle codes of `get_metric_definitions` (view `bundles`); an unknown view code is refused with its valid codes in details.valid_codes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "definitions",
+              "definition",
+              "derived",
+              "bundles",
+              "views"
+            ],
+            "description": "Which result to return; the tool description says what each needs."
+          },
+          "metric": {
+            "type": "string",
+            "description": "With `definition`: Metric code, canonical or derived, as listed by `get_metric_definitions` (view `definitions`)."
+          }
+        },
+        "required": [
+          "view"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_restatements",
+      "description": "Read what companies restated and how: restatement alerts across companies, one statement's history across the filings that changed it, two filed versions compared, a metric's first-filed value against its latest, and a restatement's valuation impact.\n\nSet `view` to one of:\n- `alerts`: Restatements, one per amendment that changed a statement, filtered by company, acceptance date, statement type and materiality. List what companies restated: one alert per amendment filing that changed a statement an earlier filing reported, with the original and amended value of each changed metric and both filings' accessions. Filter by company, SEC acceptance date, statement type and materiality (paginated, latest acceptance first).\n- `alert`: One restatement alert by its id. Needs restatement_alert_event_id. Return one restatement alert event by identifier.\n- `history`: The filings of one statement and what each changed, hop by hop; filings that changed nothing are merged unless asked for. Needs statement_type, fiscal_year, fiscal_period. Return the restatement ledger for a given (cik, statement_type, fiscal_year, fiscal_period) identity. Each hop compares two filings that report the statement, in SEC acceptance order; each filing appears once. A filing whose figures match the filing before it, such as an amendment that leaves this statement untouched, is merged into the run it repeats unless `include_unchanged_filings=true`, so by default every hop reflects a change in reported figures. Each hop names its two filings in `from_version` and `to_version` by SEC accession; pass the accessions to the restatement delta as `from_accession` and `to_accession` to compare exactly that hop.\n- `timeline`: Per-metric values of one statement across the filings that changed it, in acceptance order. Needs cik, statement_type, fiscal_year, fiscal_period. Return the restatement timeline and per-metric deltas for a specific statement identity across the SEC filings that reported it, in acceptance order. Each filing counts once, as its current figures. A period the filer has reported once has never been restated, and is answered with an empty timeline: `total_hops` is 0, `by_metric` is empty and `timeline_severity` is `NONE`. That is a complete answer rather than missing data, and it is also what a period with two filings that differ in no metric returns. A statement identity no filing reported is answered with 404 `EDGAR_STATEMENTS_NOT_FOUND`. One fiscal identity can hold several period ends, because a quarter is sometimes labelled FY. A timeline covers the revisions of a single period: the one the statement reads return. A fiscal year split at a business combination or fresh-start reorganization is reported as two OTHER periods, each with its own timeline; `statement_date` names the one to return, and without it the later period's is returned. A later filing can repeat an earlier filing's figures unchanged. Each run of such filings counts as one hop, ending on its latest filing, unless `include_unchanged_filings=true`.\n- `fact_revisions`: Fact-level revisions one filing recorded against the filing it revised. Needs cik, accession_id, statement_type, fiscal_year, fiscal_period. Return the immutable fact revision events one filing's statement recorded against the earlier filing it revised. The statement is named by company, accession, statement type, fiscal year and fiscal period, and by statement_date when the filing reports two OTHER periods in the year. An unknown filing or statement identity is answered with 404 `EDGAR_STATEMENTS_NOT_FOUND`.\n- `compare_filings`: Per-metric changes between two filings of one statement. Needs statement_type, fiscal_year, fiscal_period. Compare two filings that report one statement and return the per-metric changes between them (old, new and diff for each canonical metric that changed). Name the two filings with `from_accession` and `to_accession`, the SEC accession numbers of the filings. Each resolves to the statement that filing reports. With neither, the earliest-accepted filing for the period is compared with the latest one: the net change from first report to now. A period that was never restated returns no deltas, with both ends naming the same filing. This default moves when a new amendment is filed; pass accessions for a result that stays fixed. Only metrics both filings carry are diffed. Metrics only one filing carries are listed in `metrics_only_in_from` and `metrics_only_in_to`, and `comparability_warning` is true when either list is not empty. Giving only one side of the pair returns 400. The `from` filing must have been accepted by the SEC before the `to` filing. An accession that reports no statement for this cik, statement type and period returns 404, listing the accessions the period does have. `from_version` and `to_version` in the response name the filings that were compared.\n- `first_vs_latest`: One metric's change from its first-filed to its latest-filed value. Needs statement_type, fiscal_year, fiscal_period, metric. Return the change in one metric between a reporting period's first-filed figures and its latest-filed figures, across the SEC filings that reported it. Market-dependent derived metrics are rejected, as this comparison is EDGAR-only.\n- `drift`: Drift analytics for one metric between a period's first-filed and latest-filed figures. Needs statement_type, fiscal_year, fiscal_period, metric. Return original-versus-latest drift analytics for a single reporting period. Market-dependent derived metrics are rejected, as this comparison is EDGAR-only.\n- `valuation_impact`: How a restatement moves valuation and sensitivity figures, first-filed against latest-filed. Needs statement_type, fiscal_year, fiscal_period. Return valuation and sensitivity analytics comparing a period's first-filed figures with its latest-filed figures. The analysis uses market inputs such as MARKET_CAP or ENTERPRISE_VALUE when they are available, and callers must acknowledge market-input use explicitly.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "alerts",
+              "alert",
+              "history",
+              "timeline",
+              "fact_revisions",
+              "compare_filings",
+              "first_vs_latest",
+              "drift",
+              "valuation_impact"
+            ],
+            "description": "Which result to return; the tool description says what each needs."
+          },
+          "cik": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `alerts`: Company CIK (digits) or ticker symbol. When omitted, alerts for every company the caller's plan covers are listed. With `history`, `compare_filings`, `first_vs_latest`, `drift`, `valuation_impact`: Company CIK as digits (for example 0000320193). Send this or `ticker`, not both. With `timeline`, `fact_revisions`: Company CIK as digits (for example 0000320193), or a ticker symbol (for example AAPL). A ticker resolves to the company whose filings hold its statements as of the request's as-of or period-end date, or as of today when the request has none."
+          },
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "With `alerts`: Inclusive lower bound on the date the SEC accepted the restating filing (YYYY-MM-DD, UTC)."
+          },
+          "to": {
+            "type": "string",
+            "format": "date",
+            "description": "With `alerts`: Inclusive upper bound on the date the SEC accepted the restating filing (YYYY-MM-DD, UTC)."
+          },
+          "statement_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "INCOME_STATEMENT",
+                  "BALANCE_SHEET",
+                  "CASH_FLOW_STATEMENT"
+                ]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "With `alerts`: Restated statement type. With `history`, `timeline`, `fact_revisions`: Statement type (INCOME_STATEMENT, BALANCE_SHEET, CASH_FLOW_STATEMENT). With `compare_filings`: Statement type (e.g., INCOME_STATEMENT, BALANCE_SHEET). With `first_vs_latest`, `drift`, `valuation_impact`: Statement type."
+          },
+          "materiality_score": {
+            "type": "string",
+            "enum": [
+              "NONE",
+              "LOW",
+              "MEDIUM",
+              "HIGH",
+              "CRITICAL"
+            ],
+            "description": "With `alerts`: Materiality class of the restatement."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "With `alerts`: 1-based page index. Default 1."
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "With `alerts`: Page size (1-200). Default 50."
+          },
+          "restatement_alert_event_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "With `alert`: Identifier of the restatement alert event, as listed by `get_restatements` (view `alerts`)."
+          },
+          "ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `history`, `compare_filings`, `first_vs_latest`, `drift`, `valuation_impact`: Ticker symbol naming the company, in place of `cik`; send one or the other. Resolves to the company whose filings hold its statements as of the request's as-of or period-end date, or as of today when the request has none."
+          },
+          "fiscal_year": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "With `history`: Fiscal year for the ledger identity. With `timeline`: Fiscal year for the statement identity. With `fact_revisions`: Fiscal year of the statement. With `compare_filings`: Fiscal year associated with the statement (>= 1). The filer's own name for its fiscal year, as its annual reports declare it: a year closing 2025-02-01 that the filer calls fiscal 2024 is served as 2024. With `first_vs_latest`, `drift`, `valuation_impact`: Fiscal year."
+          },
+          "fiscal_period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "FY",
+                  "Q1",
+                  "Q2",
+                  "Q3",
+                  "Q4",
+                  "H1",
+                  "OTHER"
+                ]
+              }
+            ],
+            "description": "With `history`, `timeline`, `fact_revisions`: Fiscal period code (e.g., FY, Q1, Q2, Q3, Q4). With `compare_filings`: Fiscal period within the year (e.g., FY, Q1, Q2). With `first_vs_latest`, `drift`, `valuation_impact`: Fiscal period."
+          },
+          "include_unchanged_filings": {
+            "type": "boolean",
+            "description": "With `history`: Include filings that repeated the figures served before them. By default the ledger hops from the first report to each filing that restated the period, so every hop is a change in what it serves. With `timeline`: Include hops to filings that repeated the figures served before them. By default the timeline hops from the first report to each filing that restated the period, so every hop is a change in what it serves."
+          },
+          "statement_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `history`, `timeline`, `compare_filings`, `first_vs_latest`, `drift`, `valuation_impact`: End date of the statement's period (YYYY-MM-DD). Names the period to compare when the identity reports more than one: a fiscal year split at a business combination or fresh-start reorganization is reported as two OTHER periods, and each is compared across filings on its own. Without it the comparison covers the later period. A date that names no period of the identity answers 404, listing the dates in `details.available_statement_dates`. With `fact_revisions`: End date of the statement's period (YYYY-MM-DD). Needed only when the filing reports more than one statement for the fiscal year and period: a fiscal year split at a business combination or fresh-start reorganization is reported as two OTHER periods. Without it such a request answers 409 `EDGAR_STATEMENT_AMBIGUOUS`, listing the dates in `details.available_statement_dates`."
+          },
+          "accession_id": {
+            "type": "string",
+            "description": "With `fact_revisions`: EDGAR accession ID of the filing that reported the statement (e.g., 0000320193-24-000123)."
+          },
+          "from_accession": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `compare_filings`: SEC accession of the filing to compare from, resolved to the statement that filing reports. Give together with to_accession. Omit both accessions to compare the earliest-accepted filing with the latest; that default moves when a new amendment is filed, so pass accessions for a fixed result."
+          },
+          "to_accession": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `compare_filings`: SEC accession of the filing to compare to, resolved to the statement that filing reports. Give together with from_accession. Omit both accessions to compare the earliest-accepted filing with the latest; that default moves when a new amendment is filed, so pass accessions for a fixed result."
+          },
+          "metrics": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "REVENUE",
+                    "COST_OF_REVENUE",
+                    "GROSS_PROFIT",
+                    "RESEARCH_AND_DEVELOPMENT_EXPENSE",
+                    "SELLING_GENERAL_AND_ADMINISTRATIVE_EXPENSE",
+                    "DEPRECIATION_AND_AMORTIZATION_EXPENSE",
+                    "OPERATING_INCOME",
+                    "OPERATING_EXPENSE",
+                    "INTEREST_INCOME",
+                    "INTEREST_EXPENSE",
+                    "NET_INTEREST_INCOME",
+                    "OTHER_NON_OPERATING_INCOME_EXPENSE",
+                    "INCOME_BEFORE_TAX",
+                    "INCOME_TAX_EXPENSE",
+                    "NET_INCOME",
+                    "NET_INCOME_ATTRIBUTABLE_TO_NONCONTROLLING_INTEREST",
+                    "INCOME_FROM_DISCONTINUED_OPERATIONS",
+                    "INCOME_FROM_EQUITY_METHOD_INVESTMENTS",
+                    "BASIC_EPS",
+                    "DILUTED_EPS",
+                    "WEIGHTED_AVERAGE_SHARES_BASIC",
+                    "WEIGHTED_AVERAGE_SHARES_DILUTED",
+                    "TOTAL_ASSETS",
+                    "TOTAL_CURRENT_ASSETS",
+                    "CASH_AND_CASH_EQUIVALENTS",
+                    "CASH_CASH_EQUIVALENTS_AND_RESTRICTED_CASH",
+                    "SHORT_TERM_INVESTMENTS",
+                    "ACCOUNTS_RECEIVABLE_NET",
+                    "INVENTORIES",
+                    "OTHER_CURRENT_ASSETS",
+                    "TOTAL_NON_CURRENT_ASSETS",
+                    "PROPERTY_PLANT_AND_EQUIPMENT_NET",
+                    "GOODWILL",
+                    "INTANGIBLE_ASSETS_NET",
+                    "OTHER_NON_CURRENT_ASSETS",
+                    "TOTAL_LIABILITIES",
+                    "TOTAL_CURRENT_LIABILITIES",
+                    "ACCOUNTS_PAYABLE",
+                    "SHORT_TERM_DEBT",
+                    "CURRENT_PORTION_OF_LONG_TERM_DEBT",
+                    "OTHER_CURRENT_LIABILITIES",
+                    "TOTAL_NON_CURRENT_LIABILITIES",
+                    "LONG_TERM_DEBT",
+                    "OTHER_NON_CURRENT_LIABILITIES",
+                    "TOTAL_EQUITY",
+                    "TEMPORARY_EQUITY",
+                    "RETAINED_EARNINGS",
+                    "ADDITIONAL_PAID_IN_CAPITAL",
+                    "TREASURY_STOCK",
+                    "ACCUMULATED_OTHER_COMPREHENSIVE_INCOME",
+                    "NET_CASH_FROM_OPERATING_ACTIVITIES",
+                    "NET_CASH_FROM_INVESTING_ACTIVITIES",
+                    "NET_CASH_FROM_FINANCING_ACTIVITIES",
+                    "EFFECT_OF_EXCHANGE_RATE_ON_CASH",
+                    "NET_INCREASE_DECREASE_IN_CASH",
+                    "CASH_FLOW_STARTING_NET_INCOME",
+                    "CASH_PAID_FOR_INTEREST",
+                    "CASH_PAID_FOR_INCOME_TAXES",
+                    "STOCK_BASED_COMPENSATION_IN_CFO",
+                    "DEPRECIATION_AND_AMORTIZATION_IN_CFO",
+                    "CHANGE_IN_ACCOUNTS_RECEIVABLE",
+                    "CHANGE_IN_INVENTORIES",
+                    "CHANGE_IN_ACCOUNTS_PAYABLE",
+                    "CHANGE_IN_OTHER_CURRENT_ASSETS",
+                    "CHANGE_IN_OTHER_CURRENT_LIABILITIES",
+                    "CAPITAL_EXPENDITURES",
+                    "FREE_CASH_FLOW",
+                    "DIVIDENDS_PAID",
+                    "SHARE_REPURCHASES_PAID",
+                    "SHARE_ISSUANCE_PROCEEDS",
+                    "OTHER_OPERATING_INCOME_EXPENSE",
+                    "OTHER_ASSETS",
+                    "OTHER_LIABILITIES",
+                    "OTHER_CASH_FLOW_FROM_OPERATIONS",
+                    "OTHER_CASH_FLOW_FROM_INVESTING",
+                    "OTHER_CASH_FLOW_FROM_FINANCING",
+                    "SHARES_OUTSTANDING",
+                    "DEFERRED_REVENUE_CURRENT",
+                    "DEFERRED_REVENUE_NON_CURRENT",
+                    "OPERATING_LEASE_LIABILITY",
+                    "FINANCE_LEASE_LIABILITY",
+                    "OPERATING_LEASE_RIGHT_OF_USE_ASSET",
+                    "NONCONTROLLING_INTEREST",
+                    "COMPREHENSIVE_INCOME",
+                    "PREFERRED_DIVIDENDS",
+                    "INCOME_FROM_CONTINUING_OPERATIONS",
+                    "PROVISION_FOR_CREDIT_LOSSES",
+                    "NONINTEREST_INCOME",
+                    "NONINTEREST_EXPENSE",
+                    "LOANS_NET",
+                    "DEPOSITS",
+                    "PREMIUMS_EARNED",
+                    "POLICY_BENEFITS_AND_CLAIMS",
+                    "NET_INVESTMENT_INCOME",
+                    "FUTURE_POLICY_BENEFITS",
+                    "UNPAID_CLAIMS_RESERVE"
+                  ],
+                  "description": "Canonical financial statement metrics.\n\nThe enum names are UPPER_SNAKE_CASE and the values are the same strings,\nensuring stable identifiers in JSON and other serialized forms."
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `compare_filings`: Optional subset of canonical metrics to consider. When omitted, all metrics present in both versions are inspected and only those that changed are returned."
+          },
+          "metric": {
+            "type": "string",
+            "description": "With `first_vs_latest`, `drift`: Canonical or derived metric code."
+          },
+          "allow_market_inputs": {
+            "type": "boolean",
+            "description": "With `valuation_impact`: Acknowledge that the analysis may use market-input fields such as MARKET_CAP or ENTERPRISE_VALUE when available. Default false."
+          }
+        },
+        "required": [
+          "view"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "trace_metric",
+      "description": "Trace one figure of one filing's statement to the XBRL concept, filing and mapping behind it, including any override applied, or list the mapping rules applied across the statement.\n\nSet `view` to one of:\n- `audit_chain`: The filing, XBRL concept, mapping and overrides behind one figure. Needs cik, accession_id, statement_type, fiscal_year, fiscal_period, metric_name. Return the filing, XBRL concept and mapping behind one metric of one filing's statement, and every override applied to it in order. The statement is named by company, accession, statement type, fiscal year and fiscal period, and by statement_date when the filing reports two OTHER periods in the year. An unknown filing, statement identity or metric is answered with 404 `EDGAR_STATEMENTS_NOT_FOUND`.\n- `provenance`: A short provenance summary of one figure. Needs cik, accession_id, statement_type, fiscal_year, fiscal_period, metric_name. Return the simplified public provenance drill-down for one metric of one filing's statement. The statement is named by company, accession, statement type, fiscal year and fiscal period, and by statement_date when the filing reports two OTHER periods in the year. It reports only the provenance recorded for the statement, never an inferred one. An unknown filing, statement identity or metric is answered with 404 `EDGAR_STATEMENTS_NOT_FOUND`.\n- `overrides`: Which mapping rules were evaluated, applied or suppressed for one statement. Needs cik, statement_type, fiscal_year, fiscal_period, accession_id. Return an override trace showing which mapping rules were evaluated, applied, or suppressed for one filing's statement, named by cik, statement_type, fiscal_year, fiscal_period and the filing's accession_id. The filing's current statement is read. An accession that serves no statement for the identity answers 404 EDGAR_STATEMENT_NOT_FOUND with details.available_accessions.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "audit_chain",
+              "provenance",
+              "overrides"
+            ],
+            "description": "Which result to return; the tool description says what each needs."
+          },
+          "cik": {
+            "type": "string",
+            "description": "Company CIK as digits (for example 0000320193), or a ticker symbol (for example AAPL). A ticker resolves to the company whose filings hold its statements as of the request's as-of or period-end date, or as of today when the request has none."
+          },
+          "accession_id": {
+            "type": "string",
+            "description": "With `audit_chain`, `provenance`: EDGAR accession ID of the filing that reported the statement (e.g., 0000320193-24-000123). With `overrides`: SEC accession of the filing whose statement to trace, as returned by `get_statements` (view `list`). The filing's current statement is read."
+          },
+          "statement_type": {
+            "type": "string",
+            "description": "Statement type (INCOME_STATEMENT, BALANCE_SHEET, CASH_FLOW_STATEMENT)."
+          },
+          "fiscal_year": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "With `audit_chain`, `provenance`: Fiscal year of the statement. With `overrides`: Fiscal year for the statement identity (>= 1)."
+          },
+          "fiscal_period": {
+            "type": "string",
+            "description": "Fiscal period code (e.g., FY, Q1, Q2, Q3, Q4)."
+          },
+          "metric_name": {
+            "type": "string",
+            "description": "With `audit_chain`, `provenance`: Canonical metric name (e.g., TOTAL_ASSETS)."
+          },
+          "statement_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End date of the statement's period (YYYY-MM-DD). Needed only when the filing reports more than one statement for the fiscal year and period: a fiscal year split at a business combination or fresh-start reorganization is reported as two OTHER periods. Without it such a request answers 409 `EDGAR_STATEMENT_AMBIGUOUS`, listing the dates in `details.available_statement_dates`."
+          },
+          "gaap_concept": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `overrides`: Optional GAAP/IFRS concept filter (e.g., Revenues)."
+          },
+          "canonical_metric_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `overrides`: Optional canonical metric code filter (e.g., REVENUE, NET_INCOME)."
+          },
+          "dimension_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `overrides`: Optional dimension key filter (e.g., segment slice)."
+          }
+        },
+        "required": [
+          "view",
+          "accession_id",
+          "cik",
+          "fiscal_period",
+          "fiscal_year",
+          "statement_type"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_disclosures",
+      "description": "List a company's narrative disclosures (accounting policies, segment descriptions and other notes) or read one in full.\n\nSet `view` to one of:\n- `list`: The company's narrative disclosures, to find one. Needs cik. Returns a paginated list of the narrative disclosures a company has filed: accounting policies, segment descriptions, debt terms, contingencies and the other text blocks that accompany the statements. Disclosure text is not included here. A single filing can carry hundreds of kilobytes across its text blocks, so a listing returns each disclosure's identity and `char_count`, and the text is read one disclosure at a time from `get_disclosures` (view `read`). Deterministic ordering: period_of_report desc, then concept, with a tie-break on the disclosure identifier. A company with no extracted disclosures returns an empty page rather than an error.\n- `read`: One disclosure's full text. Needs disclosure_id. Returns a single disclosure and its narrative text. The filer's markup is stripped before storage, so `disclosure_text` is plain text. Identifiers come from `get_disclosures` (view `list`). An unknown identifier answers 404 `EDGAR_DISCLOSURE_NOT_FOUND`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "list",
+              "read"
+            ],
+            "description": "Which result to return; the tool description says what each needs."
+          },
+          "cik": {
+            "type": "string",
+            "description": "With `list`: Company CIK as digits (for example 0000320193), or a ticker symbol (for example AAPL). A ticker resolves to the company whose filings hold its statements as of the request's as-of or period-end date, or as of today when the request has none."
+          },
+          "period_of_report": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `list`: Optional exact period the filing reports on (YYYY-MM-DD)."
+          },
+          "accession_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `list`: Optional accession to restrict the listing to."
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `list`: 1-indexed page number."
+          },
+          "page_size": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `list`: Items per page, 1 to 200, default 50. A larger value is served as 200, and the response's page_size reports the size used."
+          },
+          "disclosure_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "With `read`: Disclosure identifier from the company listing."
+          }
+        },
+        "required": [
+          "view"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_segments",
+      "description": "Read figures a company disclosed by business segment, geography or share class.\n\nReturn source disclosure rows classified as SEGMENT, GEOGRAPHY or SHARE_CLASS; a SHARE_CLASS row is one class's cover-page shares outstanding. Deterministic ordering: statement_date DESC NULLS LAST, dimension_type ASC, axis_qname ASC, member_qname ASC, metric_code ASC, period_start ASC, period_end ASC, value ASC, with a fixed tie-break. A value is identified by its company and those fields; a value the filing reports more than once is listed once.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "company_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Company identifier (UUID). Provide this or cik."
+          },
+          "cik": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SEC Central Index Key. Provide this, company_id, or `ticker`. Send `cik` or `ticker`, not both."
+          },
+          "ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Company filter by ticker symbol, in place of `cik`."
+          },
+          "period": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional statement period end date filter (YYYY-MM-DD)."
+          },
+          "dimension_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "SEGMENT",
+                  "GEOGRAPHY",
+                  "SHARE_CLASS"
+                ],
+                "description": "Supported disclosure dimension types."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional dimension type filter: SEGMENT, GEOGRAPHY or SHARE_CLASS."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "1-based page index.",
+            "default": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "maximum": 200,
+            "minimum": 1,
+            "description": "Page size (1-200).",
+            "default": 50
+          }
+        }
+      }
+    },
+    {
+      "name": "get_sec_correspondence",
+      "description": "List a company's SEC staff comment letters and its replies, as they became public.\n\nReturn the company's SEC staff letters (UPLOAD) and its letters to the staff (CORRESP), each with the date EDGAR records for it and the business day EDGAR first published it. The SEC publishes review correspondence after a review closes, often months after the letters were sent, so each letter is admitted from the day after it was published: an as_of date or timestamp returns only what was public by then. Deterministic ordering: latest publication first (public_date descending), with accession_id ascending as the tie-break. EDGAR's daily indexes list correspondence from 2005-05-12, so an earlier as_of returns none.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "cik"
+        ],
+        "properties": {
+          "cik": {
+            "type": "string",
+            "description": "Company CIK as digits (for example 0000320193), or a ticker symbol (for example AAPL). A ticker resolves to the company whose filings hold its statements as of the request's as-of or period-end date, or as of today when the request has none."
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A date (YYYY-MM-DD) or a timestamp with an offset. Returns letters published before that date, or before the timestamp's day in New York time; letters published that day are excluded. Omitted, the read is as of now."
+          },
+          "form_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "UPLOAD",
+                  "CORRESP"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only staff letters (UPLOAD) or only company letters (CORRESP)."
+          },
+          "from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Inclusive lower bound on the publication date."
+          },
+          "to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Inclusive upper bound on the publication date."
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "1-indexed page number."
+          },
+          "page_size": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Items per page, 1 to 200, default 50. A larger value is served as 200, and the response's page_size reports the size used."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_macro_context",
+      "description": "Read Arche's approved government macro series around a date, list them, or read one series' observations.\n\nSet `view` to one of:\n- `context`: A snapshot of macro series around a date. Needs target_date. Return a compact snapshot of government macro series for a target date.\n- `series_list`: The approved macro series. Return the explicit approved macro context registry. Arche does not expose a generic FRED series explorer; only registered series are returned.\n- `series`: One macro series' observations. Needs series_code, from_date, to_date. Return deterministic observations for one approved macro series. Arbitrary user-supplied FRED series codes are not supported.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "context",
+              "series_list",
+              "series"
+            ],
+            "description": "Which result to return; the tool description says what each needs."
+          },
+          "target_date": {
+            "type": "string",
+            "format": "date",
+            "description": "With `context`: Date whose macroeconomic context to return."
+          },
+          "as_of_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `context`, `series`: Optional as-of date for PIT historical values."
+          },
+          "series_code": {
+            "type": "string",
+            "enum": [
+              "CPIAUCSL",
+              "CPILFESL",
+              "UNRATE",
+              "FEDFUNDS",
+              "DGS2",
+              "DGS10",
+              "RSAFS",
+              "CES0500000003"
+            ],
+            "description": "With `series`: Approved macro series code, as listed by `get_macro_context` (view `series_list`)."
+          },
+          "from_date": {
+            "type": "string",
+            "format": "date",
+            "description": "With `series`: Inclusive start date for the observation window."
+          },
+          "to_date": {
+            "type": "string",
+            "format": "date",
+            "description": "With `series`: Inclusive end date for the observation window."
+          }
+        },
+        "required": [
+          "view"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_coverage",
+      "description": "Read, across companies and metrics, how completely Arche covers each company your plan can read and each metric it serves, which companies your plan covers, and open data-quality issues. For one company's coverage, use get_company.\n\nSet `view` to one of:\n- `my_plan`: Which companies your plan covers and when each slot frees. Return how the caller's coverage is decided, and, when it is the caller's own selection, which companies are held and when each slot frees itself. A company takes a slot the first time a request reaches it, and keeps it for as long as requests keep reaching it.\n- `companies`: Coverage and completeness for each company your plan can read; for one company, get_company view coverage. Return deterministic company-level EDGAR coverage and completeness summaries. Deterministic ordering is cik ASC, with a fixed tie-break.\n- `metrics`: Coverage for every metric. Return the EDGAR coverage and completeness summary for every canonical metric, each counted over every company Arche serves. A metric no company reports is listed with zero coverage. Deterministic ordering is metric ASC; metric is unique, so no tie-break is needed.\n- `metric`: Coverage for one metric. Needs metric. Return the EDGAR coverage and completeness summary for one canonical metric, counted over every company Arche serves.\n- `quality_issues`: Open data-quality issues. Return EDGAR data-quality issues with deterministic ordering: severity DESC, cik ASC, fiscal_year ASC NULLS LAST, fiscal_period ASC NULLS LAST, rule_code ASC, with a fixed tie-break so pages never overlap. All filters are optional, so the listing can be browsed across the whole corpus. An issue describes the statement a read serves now, so a finding recorded against a statement that a later filing has replaced is not reported here; the data-quality overlay for a statement answers for that statement alone.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "my_plan",
+              "companies",
+              "metrics",
+              "metric",
+              "quality_issues"
+            ],
+            "description": "Which result to return; the tool description says what each needs."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "With `companies`, `metrics`, `quality_issues`: 1-based page index. Default 1."
+          },
+          "page_size": {
+            "type": "integer",
+            "maximum": 200,
+            "minimum": 1,
+            "description": "With `companies`, `metrics`, `quality_issues`: Page size (1-200). Default 50."
+          },
+          "metric": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `metric`: Canonical metric code, for example REVENUE: a `get_metric_definitions` (view `definitions`) entry with is_canonical true. With `quality_issues`: Optional metric code filter."
+          },
+          "cik": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `quality_issues`: Optional company CIK filter. Send this or `ticker`, not both."
+          },
+          "ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `quality_issues`: Optional company filter by ticker symbol, in place of `cik`."
+          },
+          "statement_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `quality_issues`: Optional statement type filter."
+          },
+          "fiscal_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `quality_issues`: Optional fiscal year filter."
+          },
+          "fiscal_period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `quality_issues`: Optional fiscal period filter."
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `quality_issues`: Optional severity filter."
+          },
+          "rule_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `quality_issues`: Optional rule code filter."
+          }
+        },
+        "required": [
+          "view"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "replay_query",
+      "description": "Get answers you can prove later: run a deterministic query, or read a company's statements as known on a past date, paged with a replay token or whole with a recorded snapshot hash; then replay a token's original response, check its query still returns the same data, or check a snapshot hash.\n\nSet `view` to one of:\n- `run`: Run one supported query and mint its replay token. Needs query_type. Execute one supported deterministic query, compute immutable manifest hashes, persist the manifest and the result, and optionally return the result payload. Supported query types are financial_state_time_series, metric_time_series, metric_bundle_time_series, financials_as_of and financials_as_of_page; financials_as_of is the whole as-of financials read, financials_as_of_page one page of it, and both require as_of_date. Parameters the query type does not take are ignored and not stored. The same query over the same data always yields the same replay_token, and each organization receives a manifest of its own: running a query again returns your organization's first manifest for it, with its created_at.\n- `statements_as_of`: A company's statements as known on a past date, with nothing filed later, filterable and paged, with a replay token. Needs cik, as_of. Fetch the deterministic as-of financial snapshot with strict provenance metadata. By default returns the most recent statement of each type; filter by statement_type, fiscal years or fiscal_period, or set latest_only=false and page with cursor. Each statement returns its identity, filing and its figures as values and units, one entry per metric code; detail=true adds its facts, per-metric provenance and quality block. snapshot_hash always identifies the full snapshot; full_snapshot_url returns the snapshot's reconciliation and data-quality summaries. replay_token re-checks this page later, and verify_url checks it without a key.\n- `statements_as_of_full`: Every statement as known on a past date or exact time, with nothing filed later, in one response; its snapshot_hash is recorded so verify_snapshot can check it. Needs cik, date. Return normalized EDGAR financial statements as known at a date or an exact time. Each statement carries its figures as values, one decimal string per metric code for the statement's own period and consolidated entity, with units beside them. detail=true adds each statement's facts, per-metric provenance and quality block, and the snapshot's reconciliation and data-quality summaries in _meta. A date (YYYY-MM-DD) includes every filing the SEC dated on or before it. EDGAR dates a filing accepted after 5:30 pm Eastern the next business day, so a filing made after the close is not known on the day it was accepted. A timestamp with an offset (for example 2023-11-02T16:00:00-04:00) includes every filing the SEC accepted at or before that instant. Deterministic ordering for statements: statement_type, accounting_standard, statement_date, fiscal_year, fiscal_period, currency, is_restated, accession_id. This returns every statement of the selection. To return only some, by statement type, fiscal year range or fiscal period, with a limit, use `replay_query` (view `statements_as_of`). The response carries snapshot_hash and verify_url; anyone can open verify_url without a key, and `replay_query` (view `verify_snapshot`) checks the hash. It carries no replay token.\n- `replay`: The original response a replay token was minted for. Needs replay_token. Return the response a replay token was minted for, exactly as first returned, beside its immutable manifest, and re-verify it. The query is re-executed at the manifest's as-of date and the recomputation's hash compared with the recorded one: replay_mode is 'recomputed_verified' with matches_original_result true when they match, 'recomputed_format_changed' when the same filings and values come back in a response whose bytes differ, and 'recomputed_diverged' when the underlying data has changed since; in both of those matches_original_result is false and recomputed_result carries what the query returns now. When the query can no longer be re-executed, replay_mode is 'stored_manifest' and the original result is still returned. A replay token is shareable: anyone whose plan covers the query's company can replay it. The manifest returned is your organization's own when it executed the query, and otherwise the token's first manifest.\n- `verify`: Whether a replay token's query still returns the same data. Needs replay_token. Re-run the query a replay token was minted for and say whether it still returns the same data: verdict MATCHES, DOES_NOT_MATCH, or NOT_RECOMPUTED when the query can no longer be re-run. Returns the query, its hashes and the SEC accession numbers of the filings it read, not the figures. The same check needs no key at verify_url, so a reader of an agent's answer can run it themselves.\n- `verify_snapshot`: Whether Arche served the figures a snapshot hash names. Needs snapshot_hash. Say whether Arche served the figures a snapshot_hash names as of a date, and for which company and date. verdict is MATCHES when a stored point-in-time answer serves exactly those figures and NOT_FOUND when none does, so a hash reads NOT_FOUND once no stored answer, for any company or date, carries its figures. The hash is the whole request, so a caller can check what they were given and nothing else. The figures themselves are returned by `replay_query` (view `statements_as_of_full`), which takes a key.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "run",
+              "statements_as_of",
+              "statements_as_of_full",
+              "replay",
+              "verify",
+              "verify_snapshot"
+            ],
+            "description": "Which result to return; the tool description says what each needs."
+          },
+          "as_of_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `run`: Optional no-lookahead boundary date applied by supported query types."
+          },
+          "include_result": {
+            "type": "boolean",
+            "description": "With `run`: Whether to include the executed result payload in the response body. Default true."
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "type": "object",
+            "description": "With `run`: Query parameters for the selected query type. Keys the query type does not take are ignored and not stored."
+          },
+          "query_type": {
+            "type": "string",
+            "description": "With `run`: Supported deterministic query type: 'financial_state_time_series', 'metric_time_series', 'metric_bundle_time_series', 'financials_as_of' or 'financials_as_of_page'. 'financials_as_of' takes cik, and optionally audit_mode, and requires as_of_date. 'financials_as_of_page' is one page of that read, as `replay_query` (view `statements_as_of`) selects it: it takes cik, and optionally audit_mode, statement_type, fiscal_year_from, fiscal_year_to, fiscal_period, latest_only, offset, limit (1-50, default 20) and as_of_timestamp (a timestamp with an offset, falling on as_of_date), and requires as_of_date. Not available here: \"financials_as_of\", as a company's whole as-of history is larger than one tool result; use financials_as_of_page, or include_result false to mint a replay token without its figures."
+          },
+          "cik": {
+            "type": "string",
+            "description": "With `statements_as_of`: Company CIK (digits) or ticker symbol. With `statements_as_of_full`: Company CIK as digits (for example 0000320193), or a ticker symbol (for example AAPL). A ticker resolves to the company whose filings hold its statements as of the request's as-of or period-end date, or as of today when the request has none."
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              }
+            ],
+            "description": "With `statements_as_of`: A date (YYYY-MM-DD), which includes filings the SEC dated on or before it, or a timestamp with an offset (e.g. 2023-11-02T16:00:00-04:00), which includes filings the SEC accepted at or before it."
+          },
+          "include_lineage": {
+            "type": "boolean",
+            "description": "With `statements_as_of`: When true, a period with a restated statement also returns the statement as first reported, so the two can be compared. Default false returns one statement per period: the latest restatement admitted at the as-of date."
+          },
+          "include_usd": {
+            "type": "boolean",
+            "description": "With `statements_as_of`: When true, each statement also carries usd: its money values in US dollars, with the rate, the rate's dates and its source; with detail=true each money fact carries its own usd as well. A value over a period converts at the average of the Federal Reserve Board's H.10 daily rates over that period, a balance-sheet value at the rate on its date, using only rates published by as_of. values stay as filed. Default false. With `statements_as_of_full`: When true, each fact also carries usd: its value in US dollars, with the rate, the rate's dates and its source. A value over a period (income and cash-flow statements) converts at the average of the Federal Reserve Board's H.10 daily rates over that period; a balance-sheet value at the rate on its date. value stays as filed. Default false."
+          },
+          "statement_type": {
+            "type": "string",
+            "enum": [
+              "BALANCE_SHEET",
+              "INCOME_STATEMENT",
+              "CASH_FLOW_STATEMENT"
+            ],
+            "description": "With `statements_as_of`: Return only statements of this type."
+          },
+          "fiscal_year_from": {
+            "type": "integer",
+            "minimum": 1900,
+            "maximum": 2100,
+            "description": "With `statements_as_of`: Return only statements with fiscal_year at or after this year."
+          },
+          "fiscal_year_to": {
+            "type": "integer",
+            "minimum": 1900,
+            "maximum": 2100,
+            "description": "With `statements_as_of`: Return only statements with fiscal_year at or before this year."
+          },
+          "fiscal_period": {
+            "type": "string",
+            "enum": [
+              "FY",
+              "Q1",
+              "Q2",
+              "Q3",
+              "Q4"
+            ],
+            "description": "With `statements_as_of`: Return only statements for this fiscal period (FY for annual)."
+          },
+          "latest_only": {
+            "type": "boolean",
+            "description": "With `statements_as_of`: When true (default), return only the most recent statement of each statement type within the filters. False returns every matching statement, a page at a time."
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "boolean",
+                "not": {
+                  "enum": [
+                    true
+                  ]
+                }
+              }
+            ],
+            "description": "With `statements_as_of`: When false (default), each statement carries its figures as values and units, one entry per metric code. When true, each statement also carries its facts, per-metric provenance and quality block. With `statements_as_of_full`: When false (the default), each statement carries its figures as values and units, one entry per metric. When true, each statement also carries content (its facts with their dimensions, periods and per-metric provenance) and its quality block. The snapshot's _meta reconciliation and data-quality summaries are returned only when true. Not available here: true, as every statement's facts are larger than one tool result; use replay_query with view statements_as_of, which pages them."
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "With `statements_as_of`: Statements per page (1-50). Default 20."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "With `statements_as_of`: Opaque next_cursor from the previous page. Pass it with the same arguments to read the next page of the same snapshot."
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              }
+            ],
+            "description": "With `statements_as_of_full`: A date (YYYY-MM-DD), which includes filings the SEC dated on or before it, or a timestamp with an offset, which includes filings the SEC accepted at or before it."
+          },
+          "audit_mode": {
+            "type": "boolean",
+            "description": "With `statements_as_of_full`: When true, a period with a restated statement also returns the statement as first reported, so the two can be compared. Default false returns one statement per period: the latest restatement admitted at the as-of date."
+          },
+          "replay_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "pattern": "^[0-9a-fA-F]{64}$"
+              }
+            ],
+            "description": "With `replay`: Replay token returned by `replay_query` (view `run`) (a point-in-time page's token comes from query type financials_as_of_page) or `screen_companies` (view `screen`), or by the statements_as_of view of the MCP tool replay_query. With `verify`: Replay token returned by replay_query (view run or statements_as_of) or screen_companies (view screen)."
+          },
+          "snapshot_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$",
+            "description": "With `verify_snapshot`: The snapshot_hash from a point-in-time response."
+          }
+        },
+        "required": [
+          "view"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_service_status",
+      "description": "Read whether Arche is up, how current each EDGAR feed is, and the server's version and limits.\n\nSet `view` to one of:\n- `health`: Whether the service is up. Report whether the Arche service is up.\n- `freshness`: How current each EDGAR feed is. Return how current each EDGAR feed is: when it last succeeded, how far behind it is, and whether it is stale, so a job can check the corpus is current before it runs.\n- `metadata`: Interface version, API version and page size limit. Return the MCP interface version, the API version and the maximum page size.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "health",
+              "freshness",
+              "metadata"
+            ],
+            "description": "Which result to return; the tool description says what each needs."
+          }
+        },
+        "required": [
+          "view"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_checkout_link",
+      "description": "Create a payment page for a self-serve plan for the account the key belongs to.\n\nReturn a payment page for a self-serve plan, for the account the API key belongs to. Send the link to the account's owner: it asks them to sign in, or sign up with the account's email, before paying. A paid plan includes production keys, which the owner creates at https://app.arche.fi/keys. An account that already subscribes is refused and changes plan in the dashboard. Errors that a paid plan would lift carry details.checkout_link_endpoint.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "plan": {
+            "type": "string",
+            "enum": [
+              "developer",
+              "growth",
+              "scale"
+            ],
+            "default": "developer",
+            "description": "Plan the owner would buy. Developer covers every company Arche serves."
+          },
+          "interval": {
+            "type": "string",
+            "enum": [
+              "month",
+              "year"
+            ],
+            "default": "month",
+            "description": "Billing interval of the price."
+          }
+        }
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "fi.arche/arche",
+    "version": "12.0.2407",
+    "remoteUrl": "https://api.arche.fi/mcp",
+    "publishedAt": "2026-12-03T05:38:03.628399Z",
+    "fetchedAt": "2026-12-04T03:00:13.369Z",
+    "toolsSha256": "945c22d424e62adeff770454ac3a12e1811ff6f66f00d39ace9c916fe1ddccfd"
+  }
+}
