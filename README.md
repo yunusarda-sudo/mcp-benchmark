@@ -5,12 +5,12 @@
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
 [![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-2124_Servers-blueviolet)](LEADERBOARD.md)
-[![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://yunusarda-sudo.github.io/mcp-benchmark/)
+[![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **A deterministic linter, security inspector, and quantitative quality benchmark for Model Context Protocol (MCP) tool definitions.**
 
-[Web Playground](https://yunusarda-sudo.github.io/mcp-benchmark/) · [Leaderboard (2,124)](LEADERBOARD.md) · [Rules Catalog](https://yunusarda-sudo.github.io/mcp-benchmark/) · [npm Package](https://www.npmjs.com/package/mcp-benchmark)
+[Web Playground](https://mcp-benchmark.yunusardaguney.com/) · [Leaderboard (2,124)](LEADERBOARD.md) · [Rules Catalog](https://mcp-benchmark.yunusardaguney.com/) · [npm Package](https://www.npmjs.com/package/mcp-benchmark)
 
 </div>
 
@@ -24,7 +24,7 @@ Runs **100% offline**, calls **zero LLMs**, and produces identical results every
 npx mcp-benchmark -f tools.json
 ```
 
-Try the **[Browser Playground & Searchable Leaderboard](https://yunusarda-sudo.github.io/mcp-benchmark/)** (zero install, paste tools, get instant TQI and model token costs).
+Try the **[Browser Playground & Searchable Leaderboard](https://mcp-benchmark.yunusardaguney.com/)** (zero install, paste tools, get instant TQI and model token costs).
 
 ---
 
@@ -190,7 +190,7 @@ All 2,124 synced servers are categorized into 16 domain sectors:
 * **Travel, Maps & Navigation** · **Security & Identity** · **Observability & Analytics** · **Social, Media & Knowledge**
 
 Explore the full interactive leaderboard with sorting, search, and tool inspection at:  
-👉 **[https://yunusarda-sudo.github.io/mcp-benchmark/](https://yunusarda-sudo.github.io/mcp-benchmark/)**
+👉 **[https://mcp-benchmark.yunusardaguney.com/](https://mcp-benchmark.yunusardaguney.com/)**
 
 ### Newly Released Servers
 
