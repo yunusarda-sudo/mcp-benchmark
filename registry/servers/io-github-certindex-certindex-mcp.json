@@ -8,7 +8,7 @@
   "tools": [
     {
       "name": "search_certificates",
-      "description": "\n        Search the CT certificate index.\n\n        SCOPING COMES FIRST: pass ``domain`` (exact host, e.g.\n        \"api.example.com\") whenever you know the target — a scoped search\n        is cheap, fast, and free-tier-friendly. Omitting ``domain`` while\n        using a substring filter (``cn`` / ``issuer`` / ``san_contains``)\n        makes the query a GLOBAL sweep of the entire index, which is a\n        paid, separately rate-limited operation — it therefore requires\n        the explicit ``global_sweep=true`` opt-in (GH #242). Without the\n        opt-in, an unscoped substring search returns a structured\n        ``global_sweep_optin_required`` error naming both remedies.\n\n        Filter by domain (exact), subject CN (substring), issuer name\n        (substring, matched against issuer CN and issuer organization),\n        SAN value (exact element match), SAN substring (``san_contains``),\n        expiry status, wildcard flag, and first_seen / not_after datetime\n        ranges. Max limit: 50 per page.\n\n        Cold-domain sentinel: a ``domain``-scoped search that finds ZERO\n        rows and has no other filters does NOT mean the domain has no\n        certificates — it may simply not be indexed yet. In that case the\n        response carries the same ``backfill_status`` sentinel as the\n        other domain tools (an on-demand crt.sh backfill is triggered\n        automatically). When ``backfill_status == 'in_progress'``, wait\n        ``retry_after_seconds`` and retry. Use ``eta_basis`` for the\n        stopping rule: ``'live'`` = measured entry-throughput ETA;\n        ``'jobs_coarse'`` = approximate estimate from job-completion rate;\n        ``'unknown'`` = no projection yet — ``terminal_at_latest``\n        (ISO-8601 UTC) and ``seconds_until_terminal`` then give the\n        concrete stop point. ``in_progress_over_budget`` (no\n        ``retry_after_seconds``) means the projection — live or coarse —\n        exceeds the interactive budget: do NOT poll; retry much later (see\n        ``hint``). When the status is ``previously_completed`` /\n        ``failed`` / ``not_triggered`` / ``refused_over_budget`` /\n        ``domain_not_found``, do NOT poll — the result will not change.\n        ``domain_not_found`` means the registrable domain does not exist\n        in DNS (no backfill was started) — check the spelling.\n        ``refused_over_budget`` means the domain is valid but too large\n        to backfill inline (read the ``hint``); it is NOT a \"no such\n        domain\" answer.\n\n        Result-set size (task #1021 / GH #307): the response carries\n        ``total_matched`` — how many certificates the filters matched —\n        so you can size a result set WITHOUT paging to exhaustion. Read\n        it together with ``total_is_lower_bound``:\n        ``total_is_lower_bound: false`` means ``total_matched`` is\n        EXACT — that is the whole match set. ``true`` means it is a\n        FLOOR: at least that many matched, and the true figure may be\n        far higher. A FLOOR IS NOT A REASON TO REPAGINATE — paging\n        further reveals more rows, never a truer total; narrow the\n        filters if you need an exact figure.\n        ``total_matched_basis`` names which strategy produced the\n        number: ``exact`` (a bounded count that finished below its\n        ceiling), ``capped`` (the count hit its ceiling), or\n        ``page_probe`` (derived from the pagination over-fetch — exact\n        on a terminal page, a floor otherwise). All three keys are\n        absent when no honest number could be produced inside budget;\n        their absence never means zero. An unbounded exact count is\n        deliberately not attempted (task #152): over the whole\n        certificates table with a leading-wildcard filter it exhausts\n        the statement timeout and the search itself fails, which is\n        worth more than the number.\n\n        Provenance (task #796): every result row carries\n        ``reconciled_from_crtsh`` — ``true`` when the row was ingested\n        via the crt.sh reconciliation/backfill path (stored ``log_id ==\n        'crt.sh'``) rather than observed directly in a CT log. Such\n        rows reflect crt.sh's observation timing, not CertIndex's own\n        CT-crawl detection latency.\n\n        Timestamp semantics (#349): ``logged_at`` is CT log commit time;\n        ``first_seen`` is CertIndex ingest time — never interchangeable.\n        While historical rows still lack ``logged_at``, responses may\n        include ``logged_at_coverage`` naming the populated floor.\n        Fleet-wide hydration progress (``sample_estimate``, not SLA) is\n        at ``GET /v1/status/logged-at-backfill`` (public). Live vs\n        backfill latency cohorts are on ``GET /v1/status/ingestion-freshness``\n        (``visibility_latency_*`` vs ``backfill_latency_*``).\n\n        Domain-less ``cn``, ``issuer``, and ``san_contains`` are refused\n        (``global_cn_issuer_unavailable`` / ``global_san_contains_unavailable``)\n        — use keyword watchlists for index-wide brand monitoring. Scoped\n        ``cn`` / ``issuer`` / ``san_contains`` with ``domain=`` or exact\n        ``san=`` are unchanged. Exact ``san`` requires ``domain``.\n\n        Args:\n            domain: Exact domain / subdomain (e.g. \"api.example.com\")\n            cn: Subject CN ILIKE substring (e.g. \"example\")\n            issuer: Issuer name ILIKE substring, matched against both\n                issuer CN and issuer organization (e.g. \"Let's Encrypt\"\n                matches certs whose issuer_cn is \"R12\")\n            san: Exact SAN value present in the cert's SAN array\n            san_contains: SAN substring within one hostname (requires\n                domain= or exact san=; domain-less refused)\n            expired: true = expired only; false = valid only; omit = all\n            is_wildcard: true = wildcard certs only\n            first_seen_after: first_seen >= this ISO-8601 datetime (CertIndex\n                database write/ingest time, not CT-log append time)\n            first_seen_before: first_seen <= this ISO-8601 datetime (CertIndex\n                database write/ingest time, not CT-log append time)\n            logged_at_after: logged_at >= this ISO-8601 datetime (CT log\n                timestamp, not ingest time; NULL means unavailable on\n                historical/crt.sh rows and is never replaced with first_seen)\n            logged_at_before: logged_at <= this ISO-8601 datetime\n            not_after_after: not_after >= this ISO-8601 datetime\n            not_after_before: not_after <= this ISO-8601 datetime\n            page: Page number (1-indexed)\n            limit: Results per page (1–50)\n            global_sweep: legacy flag; domain-less substring filters are\n                refused regardless of this value\n            match_class_filter: comma-separated attribution classes to\n                keep (first_party, lookalike_candidate,\n                third_party_integration, substring_collision,\n                shared_hosting). Requires cn or san_contains. Unknown\n                values are rejected, never ignored. SQL totals stay\n                unfiltered, so total_is_lower_bound is true when set.\n            first_party_domains: comma-separated domains the caller\n                asserts are first-party; only used with match_class_filter\n        ",
+      "description": "Reads public Certificate Transparency log data from CertIndex's index. Passive: sends no traffic to the queried domain. No domain ownership is required.\n\nSearch the CT certificate index.\n\n        Scoping comes first: pass ``domain`` (exact host, e.g.\n        \"api.example.com\") whenever you know the target — a scoped search\n        is cheap, fast, and free-tier-friendly. Omitting ``domain`` while\n        using a substring filter (``cn`` / ``issuer`` / ``san_contains``)\n        makes the query a global sweep of the entire index, which is a\n        paid, separately rate-limited operation — it therefore requires\n        the explicit ``global_sweep=true`` opt-in. Without the\n        opt-in, an unscoped substring search returns a structured\n        ``global_sweep_optin_required`` error naming both remedies.\n\n        Filter by domain (exact), subject CN (substring), issuer name\n        (substring, matched against issuer CN and issuer organization),\n        SAN value (exact element match), SAN substring (``san_contains``),\n        expiry status, wildcard flag, and first_seen / not_after datetime\n        ranges. Max limit: 50 per page.\n\n        Cold-domain sentinel: a ``domain``-scoped search that finds ZERO\n        rows and has no other filters does NOT mean the domain has no\n        certificates — it may simply not be indexed yet. In that case the\n        response carries the same ``backfill_status`` sentinel as the\n        other domain tools (an on-demand crt.sh backfill is triggered\n        automatically). When ``backfill_status == 'in_progress'``, wait\n        ``retry_after_seconds`` and retry. Use ``eta_basis`` for the\n        stopping rule: ``'live'`` = measured entry-throughput ETA;\n        ``'jobs_coarse'`` = approximate estimate from job-completion rate;\n        ``'unknown'`` = no projection yet — ``terminal_at_latest``\n        (ISO-8601 UTC) and ``seconds_until_terminal`` then give the\n        concrete stop point. ``in_progress_over_budget`` (no\n        ``retry_after_seconds``) means the projection — live or coarse —\n        exceeds the interactive budget: do NOT poll; retry much later (see\n        ``hint``). When the status is ``previously_completed`` /\n        ``failed`` / ``not_triggered`` / ``refused_over_budget`` /\n        ``domain_not_found``, do NOT poll — the result will not change.\n        ``domain_not_found`` means the registrable domain does not exist\n        in DNS (no backfill was started) — check the spelling.\n        ``refused_over_budget`` means the domain is valid but too large\n        to backfill inline (read the ``hint``); it is NOT a \"no such\n        domain\" answer.\n\n        Result-set size: the response carries\n        ``total_matched`` — how many certificates the filters matched —\n        so you can size a result set WITHOUT paging to exhaustion. Read\n        it together with ``total_is_lower_bound``:\n        ``total_is_lower_bound: false`` means ``total_matched`` is\n        EXACT — that is the whole match set. ``true`` means it is a\n        FLOOR: at least that many matched, and the true figure may be\n        far higher. A FLOOR IS NOT A REASON TO REPAGINATE — paging\n        further reveals more rows, never a truer total; narrow the\n        filters if you need an exact figure.\n        ``total_matched_basis`` names which strategy produced the\n        number: ``exact`` (a bounded count that finished below its\n        ceiling), ``capped`` (the count hit its ceiling), or\n        ``page_probe`` (derived from the pagination over-fetch — exact\n        on a terminal page, a floor otherwise). All three keys are\n        absent when no honest number could be produced inside budget;\n        their absence never means zero. An unbounded exact count is\n        deliberately not attempted: over the whole\n        certificates table with a leading-wildcard filter it exhausts\n        the statement timeout and the search itself fails, which is\n        worth more than the number.\n\n        Provenance: every result row carries\n        ``reconciled_from_crtsh`` — ``true`` when the row was ingested\n        via the crt.sh reconciliation/backfill path (stored ``log_id ==\n        'crt.sh'``) rather than observed directly in a CT log. Such\n        rows reflect crt.sh's observation timing, not CertIndex's own\n        CT-crawl detection latency.\n\n        Timestamp semantics: ``logged_at`` is CT log commit time;\n        ``first_seen`` is CertIndex ingest time — never interchangeable.\n        While historical rows still lack ``logged_at``, responses may\n        include ``logged_at_coverage`` naming the populated floor.\n        Fleet-wide hydration progress (``sample_estimate``, not SLA) is\n        at ``GET /v1/status/logged-at-backfill`` (public). Live vs\n        backfill latency cohorts are on ``GET /v1/status/ingestion-freshness``\n        (``visibility_latency_*`` vs ``backfill_latency_*``).\n\n        Domain-less ``cn``, ``issuer``, and ``san_contains`` are refused\n        (``global_cn_issuer_unavailable`` / ``global_san_contains_unavailable``)\n        — use keyword watchlists for index-wide brand monitoring. Scoped\n        ``cn`` / ``issuer`` / ``san_contains`` with ``domain=`` or exact\n        ``san=`` are unchanged. Exact ``san`` requires ``domain``.\n\n        Args:\n            domain: Exact domain / subdomain (e.g. \"api.example.com\")\n            cn: Subject CN ILIKE substring (e.g. \"example\")\n            issuer: Issuer name ILIKE substring, matched against both\n                issuer CN and issuer organization (e.g. \"Let's Encrypt\"\n                matches certs whose issuer_cn is \"R12\")\n            san: Exact SAN value present in the cert's SAN array\n            san_contains: SAN substring within one hostname (requires\n                domain= or exact san=; domain-less refused)\n            expired: true = expired only; false = valid only; omit = all\n            is_wildcard: true = wildcard certs only\n            first_seen_after: first_seen >= this ISO-8601 datetime (CertIndex\n                database write/ingest time, not CT-log append time)\n            first_seen_before: first_seen <= this ISO-8601 datetime (CertIndex\n                database write/ingest time, not CT-log append time)\n            logged_at_after: logged_at >= this ISO-8601 datetime (CT log\n                timestamp, not ingest time; NULL means unavailable on\n                historical/crt.sh rows and is never replaced with first_seen)\n            logged_at_before: logged_at <= this ISO-8601 datetime\n            not_after_after: not_after >= this ISO-8601 datetime\n            not_after_before: not_after <= this ISO-8601 datetime\n            page: Page number (1-indexed)\n            limit: Results per page (1–50)\n            global_sweep: legacy flag; domain-less substring filters are\n                refused regardless of this value\n            match_class_filter: comma-separated attribution classes to\n                keep (first_party, lookalike_candidate,\n                third_party_integration, substring_collision,\n                shared_hosting). Requires cn or san_contains. Unknown\n                values are rejected, never ignored. SQL totals stay\n                unfiltered, so total_is_lower_bound is true when set.\n            first_party_domains: comma-separated domains the caller\n                asserts are first-party; only used with match_class_filter\n        ",
       "inputSchema": {
         "properties": {
           "domain": {
@@ -19,7 +19,7 @@
           },
           "cn": {
             "default": "",
-            "description": "Subject CN case-insensitive substring (e.g. \"example\"). Global (domain-less) at 3+ chars.",
+            "description": "Subject CN case-insensitive substring (e.g. \"example\"). Requires domain= or an exact san=; a domain-less cn is refused (global_cn_issuer_unavailable).",
             "title": "Cn",
             "type": "string"
           },
@@ -37,21 +37,35 @@
           },
           "san_contains": {
             "default": "",
-            "description": "SAN substring — matches certs with ANY name containing this substring (global at 3+ chars).",
+            "description": "SAN substring within one hostname — matches certs with ANY name containing this substring. Requires domain= or an exact san=; a domain-less san_contains is refused (global_san_contains_unavailable).",
             "title": "San Contains",
             "type": "string"
           },
           "expired": {
-            "default": "",
-            "description": "\"true\" = expired certs only; \"false\" = currently valid only; empty = all.",
-            "title": "Expired",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "true = expired certs only; false = currently valid only; omit = all.",
+            "title": "Expired"
           },
           "is_wildcard": {
-            "default": "",
-            "description": "\"true\" = wildcard certs only; \"false\" = non-wildcard only; empty = all.",
-            "title": "Is Wildcard",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "true = wildcard certs only; false = non-wildcard only; omit = all.",
+            "title": "Is Wildcard"
           },
           "first_seen_after": {
             "default": "",
@@ -151,197 +165,8 @@
       }
     },
     {
-      "name": "submit_global_sweep",
-      "description": "\n        Submit an async sweep job (legacy).\n\n        Domain-less ``cn`` / ``san_contains`` are refused — use keyword\n        watchlists for index-wide brand monitoring. When accepted, poll\n        ``get_sweep_results`` with the returned ``job_id``. Consumes one\n        ``global_sweep_per_hr`` quota unit at submit (paid tiers only);\n        polling is quota-free.\n\n        Every result row carries a ``match_class`` brand-attribution\n        annotation and a ``match_reason`` string naming the rule and token\n        that fired. There are five classes:\n\n        * ``first_party`` — the matched token is a whole label of the\n          name's registrable domain, or the subject organization names\n          the brand (the brand's own certificates). Supplying\n          ``first_party_domains`` makes that list authoritative and turns\n          the hostname inference OFF (GH #301).\n        * ``lookalike_candidate`` — the token sits on a label/token\n          boundary of the REGISTRABLE DOMAIN ITSELF (e.g.\n          ``stripe-login.com``, ``cf-test-stripe.com``) or is a short\n          affix of it (e.g. ``kinstripe.com``) — both scoped to the\n          registrable domain — the typosquat / brand-protection signal.\n          Only emitted when the cert has no named subject organization and\n          is not under a shared-hosting suffix.\n        * ``third_party_integration`` — the token appears as an exact\n          delimiter-bounded label — or that label plus a short affix\n          (``datadog2.everestlabs.dev``, GH #302) — on a subdomain of an\n          UNRELATED registrable domain that does NOT itself contain the\n          brand token (e.g. ``dse-datadog.wdprapps.disney.com`` for\n          ``cn=datadog``). Characteristic of a third-party\n          deployment/integration, not a typosquat (GH #281). Dropped by\n          ``strict_attribution=true``.\n        * ``shared_hosting`` — the name lives under a known multi-tenant\n          SaaS or cloud-infrastructure suffix (e.g. ``.cache.amazonaws.com``\n          for ElastiCache tenants, ``.zendesk.com`` for support portals).\n          Tenant labels are customer-chosen and carry no brand-abuse signal.\n        * ``substring_collision`` — the token only appears embedded inside a\n          larger token (e.g. ``3stripes.io`` / ``silverstripe.com`` for\n          ``cn=stripe``), or the cert carries a named unrelated subject\n          organization — noise for brand monitoring.\n\n        ``strict_attribution=true`` drops ``substring_collision``,\n        ``shared_hosting``, AND ``third_party_integration`` server-side;\n        ``exclude_subject_o`` / ``registrable_domain_denylist`` drop\n        known-unrelated organizations / domains from the persisted result\n        set. All three default off — omitting them preserves the previous\n        behavior exactly.\n\n        IMPORTANT — these three attribution knobs are POST-MATCH filters:\n        they are applied AFTER the candidate scan completes, so they do\n        NOT reduce scan cost and canNOT prevent ``sweep_timeout``. The\n        scan cost is set entirely by the breadth of the ``cn`` /\n        ``san_contains`` token. If a sweep times out on a high-frequency\n        token, adding a denylist will not help — narrow the ``cn`` /\n        ``san_contains`` pattern, or add ``issuer`` / ``first_seen_*`` /\n        ``not_after_*`` windows to bound the scan, then resubmit.\n\n        CONTINUATION past the 10 000-row cap (task #856): when a finished\n        sweep reports ``truncated=true``, its ``get_sweep_results``\n        response carries a ``next_cursor`` token. Submit a NEW sweep with\n        the SAME filters plus ``resume_token=<next_cursor>`` to fetch the\n        next chunk — keyset semantics, so no rows are skipped or\n        duplicated across the boundary. Repeat until ``truncated`` is\n        false. Do NOT narrow time windows by hand to page — use the token.\n\n        Args:\n            cn: Subject CN ILIKE substring (3+ chars)\n            issuer: Issuer substring (issuer CN or organization); only\n                allowed composed with cn / san_contains\n            san_contains: SAN substring — matches certs with ANY name\n                containing this substring (3+ chars)\n            is_wildcard: true = wildcard certs only; false = non-wildcard\n            is_precert: true = precerts only; false = leaf certs only\n            expired: true = expired only; false = currently valid only\n            first_seen_after: first_seen >= this ISO-8601 datetime\n            first_seen_before: first_seen <= this ISO-8601 datetime\n            not_after_after: not_after >= this ISO-8601 datetime\n            not_after_before: not_after <= this ISO-8601 datetime\n            strict_attribution: true = drop substring_collision,\n                shared_hosting, and third_party_integration rows\n                (post-match filter; no effect on scan cost / timeouts)\n            exclude_subject_o: subject-organization deny substrings (JSON\n                array or comma-separated; max 20; post-match filter)\n            registrable_domain_denylist: eTLD+1 suffix exclusions on the\n                subject CN (JSON array or comma-separated; max 20;\n                post-match filter)\n            first_party_domains: the target's own registrable domain(s) —\n                names on them class first_party regardless of subject_o,\n                and supplying the list makes it authoritative: other\n                domains are first_party only on organization evidence\n                (JSON array or comma-separated; max 20)\n            resume_token: opaque next_cursor from a previous truncated\n                sweep result — resumes the same filters past the cap\n        ",
-      "inputSchema": {
-        "properties": {
-          "cn": {
-            "default": "",
-            "description": "Subject CN substring. Refused when domain-less — use keyword watchlists for index-wide brand queries.",
-            "title": "Cn",
-            "type": "string"
-          },
-          "issuer": {
-            "default": "",
-            "description": "Issuer substring (issuer CN or organization); only allowed composed with cn / san_contains.",
-            "title": "Issuer",
-            "type": "string"
-          },
-          "san_contains": {
-            "default": "",
-            "description": "SAN substring. Refused when domain-less — scope with domain= on search_certificates instead.",
-            "title": "San Contains",
-            "type": "string"
-          },
-          "is_wildcard": {
-            "default": "",
-            "description": "\"true\" = wildcard certs only; \"false\" = non-wildcard only; empty = all.",
-            "title": "Is Wildcard",
-            "type": "string"
-          },
-          "is_precert": {
-            "default": "",
-            "description": "\"true\" = precerts only; \"false\" = leaf certs only; empty = all.",
-            "title": "Is Precert",
-            "type": "string"
-          },
-          "expired": {
-            "default": "",
-            "description": "\"true\" = expired only; \"false\" = currently valid only; empty = all.",
-            "title": "Expired",
-            "type": "string"
-          },
-          "first_seen_after": {
-            "default": "",
-            "description": "Only certs with first_seen >= this ISO-8601 datetime. first_seen is the CertIndex database write/ingest timestamp, not the CT-log append timestamp, and is not a substitute for logged_at.",
-            "title": "First Seen After",
-            "type": "string"
-          },
-          "first_seen_before": {
-            "default": "",
-            "description": "Only certs with first_seen <= this ISO-8601 datetime. first_seen is the CertIndex database write/ingest timestamp, not the CT-log append timestamp, and is not a substitute for logged_at.",
-            "title": "First Seen Before",
-            "type": "string"
-          },
-          "not_after_after": {
-            "default": "",
-            "description": "Only certs with not_after >= this ISO-8601 datetime.",
-            "title": "Not After After",
-            "type": "string"
-          },
-          "not_after_before": {
-            "default": "",
-            "description": "Only certs with not_after <= this ISO-8601 datetime.",
-            "title": "Not After Before",
-            "type": "string"
-          },
-          "strict_attribution": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "default": "",
-            "description": "Optional boolean (default false; the strings \"true\"/\"false\"/\"\" are also accepted for backward compatibility). true = drop 'substring_collision', 'shared_hosting', and 'third_party_integration' rows server-side — these classes indicate legitimate third-party use, not brand abuse; 'first_party' and 'lookalike_candidate' rows are always retained. Omitted/false = keep all. POST-MATCH filter: applied after the candidate scan — does not reduce scan cost or prevent sweep_timeout.",
-            "title": "Strict Attribution"
-          },
-          "exclude_subject_o": {
-            "default": "",
-            "description": "Exclude rows whose subject organization contains any of these substrings (case-insensitive). JSON array ('[\"ADIDAS AG\", \"Stripe, Inc.\"]') or comma-separated string. Max 20 entries. POST-MATCH filter: applied after the candidate scan — does not reduce scan cost or prevent sweep_timeout.",
-            "title": "Exclude Subject O",
-            "type": "string"
-          },
-          "registrable_domain_denylist": {
-            "default": "",
-            "description": "Exclude rows whose subject CN is, or is under, any of these registrable domains (eTLD+1 suffix match). JSON array or comma-separated string, e.g. \"silverstripe.com,amazonaws.com\". Max 20 entries. POST-MATCH filter: applied after the candidate scan — does not reduce scan cost or prevent sweep_timeout.",
-            "title": "Registrable Domain Denylist",
-            "type": "string"
-          },
-          "first_party_domains": {
-            "default": "",
-            "description": "The sweep target's OWN registrable domain(s), e.g. \"datadoghq.com,datadoghq.eu\". Any result name on one of these registrable domains is classed match_class='first_party' regardless of the certificate's subject organization — use when the brand's domain does not contain the token as a whole label (datadog → datadoghq.com). Supplying this list makes it AUTHORITATIVE: names on OTHER registrable domains are no longer inferred first-party from the hostname, so a squat whose domain carries the search token as a label (datadog.now, datadog.co.uk) stays visible as 'lookalike_candidate'; the brand's own certs on unlisted domains stay 'first_party' via their subject organization. Classification-side only (does not filter the result set). JSON array or comma-separated string. Max 20 entries.",
-            "title": "First Party Domains",
-            "type": "string"
-          },
-          "match_class_filter": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Optional comma-separated attribution classes to retain when polling this sweep. Allowed values: first_party, lookalike_candidate, third_party_integration, substring_collision, shared_hosting. Values are normalized and de-duplicated.",
-            "title": "Match Class Filter"
-          },
-          "resume_token": {
-            "default": "",
-            "description": "Keyset continuation token (task #856). Pass the exact next_cursor value from a previous get_sweep_results response that had truncated=true (SAME filters!) to resume the sweep strictly after the last returned row — no gaps, no duplicates. Each continuation is a new sweep submission (one global_sweep_per_hr quota unit). Opaque — never construct it yourself.",
-            "title": "Resume Token",
-            "type": "string"
-          }
-        },
-        "title": "submit_global_sweepArguments",
-        "type": "object"
-      }
-    },
-    {
-      "name": "get_sweep_results",
-      "description": "\n        Poll an async global sweep job; paginate results when done.\n\n        While the job is ``queued`` / ``running``, returns status only —\n        poll again after a few seconds. ``status`` is terminal\n        (``done``/``failed``) if and only if ``finished_at`` is set, so a\n        response never reports ``running`` alongside a finish timestamp;\n        the first poll after the job finishes sees the terminal state. The\n        ``timing`` block reports where the wall clock went — ``queued_ms``\n        (broker wait, usually dominant), ``query_ms`` (the scan alone),\n        ``execution_ms`` and ``total_ms``; budget your polling against\n        ``total_ms``, not ``query_ms``. When ``done``, returns a page of\n        results (same row shape as ``search_certificates`` plus per-row\n        ``match_class`` and ``match_reason`` brand-attribution fields) plus\n        ``result_count`` and a ``truncated`` flag (true when the sweep\n        hit the result cap). A truncated result also carries\n        ``next_cursor`` — to page past the cap, submit a NEW sweep via\n        ``submit_global_sweep`` with the SAME filters plus\n        ``resume_token=<next_cursor>`` (keyset continuation: no gaps, no\n        duplicates; do NOT narrow time windows by hand).\n\n        ``match_class`` is a five-value string enum:\n\n        * ``first_party`` — the matched token is a whole label of the\n          name's registrable domain, or the subject organization names\n          the brand (the brand's own certificates).\n        * ``lookalike_candidate`` — the token sits on a label/token\n          boundary of the REGISTRABLE DOMAIN ITSELF (e.g.\n          ``stripe-login.com``, ``cf-test-stripe.com``) or is a short\n          affix of it (e.g. ``kinstripe.com``) — both scoped to the\n          registrable domain — the typosquat / brand-protection signal.\n          Only emitted when the cert has no named subject organization\n          (a named unrelated org downgrades this to\n          ``substring_collision``, per GH #272).\n        * ``third_party_integration`` — the token appears as an exact\n          delimiter-bounded label — or that label plus a short affix\n          (``datadog2.everestlabs.dev``, GH #302) — on a subdomain of an\n          UNRELATED registrable domain (one that does not itself contain\n          the brand token), e.g. ``dse-datadog.wdprapps.disney.com`` for\n          ``cn=datadog``. Characteristic of a third-party company\n          deploying or integrating the brand's product — NOT a typosquat\n          (GH #281). Dropped by ``strict_attribution=true``.\n        * ``shared_hosting`` — the name lives under a known multi-tenant\n          SaaS or cloud-infrastructure suffix (e.g.\n          ``.cache.amazonaws.com``, ``.zendesk.com``). Dropped by\n          ``strict_attribution=true``.\n        * ``substring_collision`` — the token only appears embedded\n          inside a larger token (e.g. ``3stripes.io`` for ``stripe``),\n          or the cert carries a named unrelated subject organization —\n          noise for brand monitoring. Dropped by\n          ``strict_attribution=true``.\n        * ``null`` — only on rows persisted before this field existed.\n\n        ``strict_attribution=true`` (set at submit time on\n        ``submit_global_sweep``) drops ``substring_collision``,\n        ``shared_hosting``, AND ``third_party_integration`` server-side.\n\n        ``match_reason`` is a semicolon-separated key=value string naming\n        the rule and token that determined ``match_class``, e.g.\n        ``exact_label_on_third_party;token=datadog``. Use it to audit\n        classifier decisions — a ``first_party`` row always names its\n        basis: ``first_party_allowlist;rd=…`` (the caller's\n        ``first_party_domains``), ``subject_org_match;token=…`` /\n        ``first_party_org_match;org=…`` (organization evidence), or\n        ``first_party_label;…`` / ``first_party_anchor;basis=…;rd=…``\n        (inferred from the hostname / in-window evidence — only possible\n        when no allowlist was supplied). Null on rows persisted before\n        this field existed.\n\n        When ``failed``, ``error`` carries a structured body —\n        ``sweep_timeout`` means the ``cn`` / ``san_contains`` pattern must\n        be narrowed (or ``issuer`` / time windows added) and the sweep\n        resubmitted; the attribution knobs are post-match filters and will\n        not help. Polling is quota-free.\n\n        Args:\n            job_id: The ``job_id`` returned by ``submit_global_sweep``\n            page: Page number (1-indexed)\n            limit: Results per page (1–50 for MCP)\n            match_class: Optional class filter — one of first_party,\n                lookalike_candidate, third_party_integration,\n                substring_collision, shared_hosting\n        ",
-      "inputSchema": {
-        "properties": {
-          "job_id": {
-            "description": "The job_id (UUID) returned by submit_global_sweep.",
-            "title": "Job Id",
-            "type": "string"
-          },
-          "page": {
-            "default": 1,
-            "description": "Page number (1-indexed).",
-            "title": "Page",
-            "type": "integer"
-          },
-          "limit": {
-            "default": 50,
-            "description": "Results per page (1–50).",
-            "title": "Limit",
-            "type": "integer"
-          },
-          "cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "NOT supported here — accepted only so a mistaken cursor walk fails loudly instead of being silently served as page 1. Sweep results are an IMMUTABLE materialized result set, so page/limit paging is already gap-free; and 'next_cursor' on this tool is a sweep RESUME token for submit_global_sweep, not a page cursor. Paginate with page/limit.",
-            "title": "Cursor"
-          },
-          "match_class": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Filter results to rows with this match_class only (post-materialization view filter — does not change result_count or next_cursor). One of: 'first_party', 'lookalike_candidate', 'third_party_integration', 'substring_collision', 'shared_hosting'. Null-class rows (persisted before the taxonomy existed) are excluded when this filter is set. Use match_class='lookalike_candidate' to assert that the new third_party_integration class (GH #281) is present and the lookalike set is clean.",
-            "title": "Match Class"
-          },
-          "match_class_filter": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Optional comma-separated view filter applied before page/limit pagination. Allowed values: first_party, lookalike_candidate, third_party_integration, substring_collision, shared_hosting. If omitted, the normalized filter persisted at submit time is used.",
-            "title": "Match Class Filter"
-          }
-        },
-        "required": [
-          "job_id"
-        ],
-        "title": "get_sweep_resultsArguments",
-        "type": "object"
-      }
-    },
-    {
       "name": "get_certificate",
-      "description": "\n        Get full certificate details by SHA-256 fingerprint.\n\n        Returns the complete cert record: SANs, issuer info, crypto-hygiene\n        metadata, and CT log metadata (log_id, leaf_index). The\n        ``reconciled_from_crtsh`` boolean (task #796) is ``true`` when the\n        record was ingested via the crt.sh reconciliation/backfill path\n        (stored ``log_id == 'crt.sh'``) rather than observed directly in a\n        CT log — such records reflect crt.sh's observation timing, not\n        CertIndex's own CT-crawl detection latency.\n\n        Args:\n            sha256: 64-character lowercase hex SHA-256 fingerprint\n            include_raw: When true, return the certificate PEM in\n                ``raw_pem`` (mirrors the REST ``?include_raw=true``).\n                Best-effort (GH #238): bytes are served from cold storage\n                when present, otherwise materialized on demand from the\n                upstream source (fingerprint-verified) — so the common case\n                returns a PEM even though most certs are not stored at\n                ingest. Also backfills any NULL crypto-hygiene fields\n                (``key_type`` / ``key_size`` / ``signature_algorithm`` /\n                ``is_weak_crypto``) by parsing the DER. Defaults to false\n                to keep LLM context small. Error states when bytes cannot\n                be produced: ``error: \"raw_swept\"`` (long-expired cert\n                dropped by the retention sweep and unrecoverable upstream)\n                with a ``log_id`` / ``leaf_index`` pointer;\n                ``error: \"raw_certificate_not_found\"`` (never stored and\n                not recoverable upstream right now — usually transient,\n                retry later) also with the pointer; or a 5xx-style\n                ``object_storage_*`` error when cold storage itself is\n                down or unconfigured. ``error: \"raw_pending\"`` means the\n                upstream fetch could not finish within the interactive\n                budget but CONTINUES in the background and is cached on\n                completion — retry the exact same call after\n                ``retry_after_seconds`` (do not change the query). Retry\n                at most 3 times (``max_attempts`` in the response): each\n                failed background attempt tries the aggregator AND the\n                upstream CT log directly, and once the cap is reached the\n                call returns ``error: \"raw_unavailable\"`` — a TERMINAL,\n                non-retryable state (no ``retry_after_seconds``) carrying\n                the ``log_id`` / ``leaf_index`` pointer. When you see\n                ``raw_unavailable``, STOP retrying and fetch the leaf\n                from the upstream CT log yourself via that pointer.\n            include_enrichment: When true, attach RDAP + DNS + ASN/hosting\n                context for the cert's primary hostname under ``enrichment``\n                (task #501). Opt-in; a slow/failed source degrades to a\n                partial block and never fails the lookup.\n        ",
+      "description": "Reads public Certificate Transparency log data from CertIndex's index. Passive: sends no traffic to the queried domain. No domain ownership is required.\n\nGet full certificate details by SHA-256 fingerprint.\n\n        Returns the complete cert record: SANs, issuer info, crypto-hygiene\n        metadata, and CT log metadata (log_id, leaf_index). The\n        ``reconciled_from_crtsh`` boolean is ``true`` when the\n        record was ingested via the crt.sh reconciliation/backfill path\n        (stored ``log_id == 'crt.sh'``) rather than observed directly in a\n        CT log — such records reflect crt.sh's observation timing, not\n        CertIndex's own CT-crawl detection latency.\n\n        Args:\n            sha256: 64-character lowercase hex SHA-256 fingerprint\n            include_raw: When true, return the certificate PEM in\n                ``raw_pem`` (mirrors the REST ``?include_raw=true``).\n                Best-effort: bytes are served from cold storage\n                when present, otherwise materialized on demand from the\n                upstream source (fingerprint-verified) — so the common case\n                returns a PEM even though most certs are not stored at\n                ingest. Also backfills any NULL crypto-hygiene fields\n                (``key_type`` / ``key_size`` / ``signature_algorithm`` /\n                ``is_weak_crypto``) by parsing the DER. Defaults to false\n                to keep LLM context small. Error states when bytes cannot\n                be produced: ``error: \"raw_swept\"`` (long-expired cert\n                dropped by the retention sweep and unrecoverable upstream)\n                with a ``log_id`` / ``leaf_index`` pointer;\n                ``error: \"raw_certificate_not_found\"`` (never stored and\n                not recoverable upstream right now — usually transient,\n                retry later) also with the pointer; or a 5xx-style\n                ``object_storage_*`` error when cold storage itself is\n                down or unconfigured. ``error: \"raw_pending\"`` means the\n                upstream fetch could not finish within the interactive\n                budget but continues in the background and is cached on\n                completion — retry the exact same call after\n                ``retry_after_seconds`` (do not change the query). Retry\n                at most 3 times (``max_attempts`` in the response): each\n                failed background attempt tries the aggregator and the\n                upstream CT log directly, and once the cap is reached the\n                call returns ``error: \"raw_unavailable\"`` — a terminal,\n                non-retryable state (no ``retry_after_seconds``) carrying\n                the ``log_id`` / ``leaf_index`` pointer. When you see\n                ``raw_unavailable``, stop retrying and fetch the leaf\n                from the upstream CT log yourself via that pointer.\n            include_enrichment: When true, attach RDAP + DNS + ASN/hosting\n                context for the cert's primary hostname under ``enrichment``\n. Opt-in; a slow/failed source degrades to a\n                partial block and never fails the lookup.\n        ",
       "inputSchema": {
         "properties": {
           "sha256": {
@@ -371,7 +196,7 @@
     },
     {
       "name": "get_latest_cert",
-      "description": "\n        Get the most recent CURRENTLY-VALID certificate for a domain.\n\n        Returns ``{\"cert\": <detail>}`` when found, otherwise\n        ``{\"cert\": null, \"backfill_status\": ...}``.\n\n        **Validity semantics (task #772):** currently-valid certificates\n        (``not_after`` in the future) are always preferred. **Precert\n        semantics (task #776):** by default (``include_precerts=false``)\n        a final leaf always beats ANY precertificate — a precert is only\n        returned when the index holds no final cert for the domain at\n        all. Pass ``include_precerts=true`` to let precerts compete on\n        equal terms (newest ``not_before`` wins, with the final leaf\n        still preferred over its own precert twin on ties). Only when\n        the index holds NO currently-valid certificate for the domain is\n        an expired one returned — and then the response carries an\n        explicit top-level ``warning`` field noting that the returned\n        cert's ``not_after`` is in the past (the live cert may simply\n        not have been ingested yet). Never render this tool's output in\n        alerting UX without honoring that ``warning``.\n\n        **``raw_pem`` is always null here (by design):** raw certificate\n        bytes live in cold storage and are deliberately excluded from\n        domain-shaped tools to keep LLM context small (task #66). To get\n        the PEM body, take ``cert.sha256`` from this response and call\n        ``get_certificate`` with ``include_raw=true``.\n\n        **Self-healing for cold domains:** if CertIndex has not indexed\n        this domain yet, the response is ``{\"cert\": null,\n        \"backfill_status\": ...}`` with the same sentinel semantics as\n        the other domain-shaped tools. When ``backfill_status ==\n        \"in_progress\"``, wait ``retry_after_seconds`` seconds and call\n        this tool again. When it is ``in_progress_over_budget``, the\n        scan is still running but its live ETA exceeds the interactive\n        budget — do NOT poll in a loop; partial results accrue, retry\n        much later (see ``hint``). Any other status means the result\n        will not change on retry.\n\n        Args:\n            domain: Exact domain name (e.g. \"example.com\")\n            include_enrichment: When true, attach RDAP + DNS + ASN/hosting\n                context for the domain under ``cert.enrichment`` (task #501).\n                Opt-in; a slow/failed source degrades to a partial block\n                and never fails the lookup.\n            include_signals: When true, attach derived attribution signals\n                under ``cert.enrichment.signals``: issuer_diversity_score,\n                wildcard_breadth, third_party_vendors, and\n                weak_crypto_reasons. Implies enrichment computation.\n                Requires a paid plan (Pro or higher); the free tier gets\n                a structured ``tier_not_entitled`` error.\n            include_precerts: When false (default), a final (leaf)\n                certificate is always preferred over ANY precertificate;\n                a precert is returned only when the index holds no final\n                cert for the domain. When true, precerts compete on\n                equal terms (newest issuance wins even if only its\n                precert has been observed so far).\n        ",
+      "description": "Reads public Certificate Transparency log data from CertIndex's index. Passive: sends no traffic to the queried domain. No domain ownership is required.\n\nGet the most recent currently valid certificate for a domain.\n\n        Returns ``{\"cert\": <detail>}`` when found, otherwise\n        ``{\"cert\": null, \"backfill_status\": ...}``.\n\n        **Validity semantics:** currently-valid certificates\n        (``not_after`` in the future) are always preferred. **Precert\n        semantics:** by default (``include_precerts=false``)\n        a final leaf always beats any precertificate — a precert is only\n        returned when the index holds no final cert for the domain at\n        all. Pass ``include_precerts=true`` to let precerts compete on\n        equal terms (newest ``not_before`` wins, with the final leaf\n        still preferred over its own precert twin on ties). Only when\n        the index holds NO currently-valid certificate for the domain is\n        an expired one returned — and then the response carries an\n        explicit top-level ``warning`` field noting that the returned\n        cert's ``not_after`` is in the past (the live cert may simply\n        not have been ingested yet). Never render this tool's output in\n        alerting UX without honoring that ``warning``.\n\n        **``raw_pem`` is always null here (by design):** raw certificate\n        bytes live in cold storage and are deliberately excluded from\n        domain-shaped tools to keep LLM context small. To get\n        the PEM body, take ``cert.sha256`` from this response and call\n        ``get_certificate`` with ``include_raw=true``.\n\n        **Self-healing for cold domains:** if CertIndex has not indexed\n        this domain yet, the response is ``{\"cert\": null,\n        \"backfill_status\": ...}`` with the same sentinel semantics as\n        the other domain-shaped tools. When ``backfill_status ==\n        \"in_progress\"``, wait ``retry_after_seconds`` seconds and call\n        this tool again. When it is ``in_progress_over_budget``, the\n        scan is still running but its live ETA exceeds the interactive\n        budget — do NOT poll in a loop; partial results accrue, retry\n        much later (see ``hint``). Any other status means the result\n        will not change on retry.\n\n        Args:\n            domain: Exact domain name (e.g. \"example.com\")\n            include_enrichment: When true, attach RDAP + DNS + ASN/hosting\n                context for the domain under ``cert.enrichment``.\n                Opt-in; a slow/failed source degrades to a partial block\n                and never fails the lookup.\n            include_signals: When true, attach derived attribution signals\n                under ``cert.enrichment.signals``: issuer_diversity_score,\n                wildcard_breadth, third_party_vendors, and\n                weak_crypto_reasons. Implies enrichment computation.\n                Requires a paid plan (Pro or higher); the free tier gets\n                a structured ``tier_not_entitled`` error.\n            include_precerts: When false (default), a final (leaf)\n                certificate is always preferred over any precertificate;\n                a precert is returned only when the index holds no final\n                cert for the domain. When true, precerts compete on\n                equal terms (newest issuance wins even if only its\n                precert has been observed so far).\n        ",
       "inputSchema": {
         "properties": {
           "domain": {
@@ -413,7 +238,7 @@
     },
     {
       "name": "get_usage",
-      "description": "\n        Return the caller's current usage and tier limits.\n\n        Mirrors the REST ``GET /v1/usage`` endpoint. Returns tier, per-window\n        limits, current usage, remaining quota, billing period boundary,\n        firehose entitlement, and commercial-use flag.\n\n        ``current_usage`` counters move for EVERY tier, including unlimited\n        (enterprise) keys: windows without an enforced limit are still counted\n        observationally, so the fields are safe to build usage-based alerting\n        on. ``remaining`` stays ``null`` for unlimited windows.\n\n        ``tier_limits.alert_subscriptions`` /\n        ``current_usage.alert_subscriptions_count`` refer to alert\n        subscriptions managed via the REST /v1/alerts endpoints (POST\n        /v1/alerts/subscriptions, GET /v1/alerts/subscriptions, DELETE\n        /v1/alerts/subscriptions/{id}) — there is no /v1/subscriptions\n        endpoint.\n\n        Note: this tool is reached over the MCP ``/mcp`` transport, which is\n        gated by the ``mcp_per_min`` rate limit (same as every other MCP\n        tool). For unrate-limited polling, call the REST endpoints\n        ``GET /v1/usage`` or ``GET /mcp-api/usage`` instead.\n        ",
+      "description": "\n        Return the caller's current usage and tier limits.\n\n        Mirrors the REST ``GET /v1/usage`` endpoint. Returns tier, per-window\n        limits, current usage, remaining quota, billing period boundary,\n        firehose entitlement, and commercial-use flag.\n\n        ``current_usage`` counters move for every tier, including unlimited\n        (enterprise) keys: windows without an enforced limit are still counted\n        observationally, so the fields are safe to build usage-based alerting\n        on. ``remaining`` stays ``null`` for unlimited windows.\n\n        ``tier_limits.alert_subscriptions`` /\n        ``current_usage.alert_subscriptions_count`` refer to alert\n        subscriptions managed via the REST /v1/alerts endpoints (POST\n        /v1/alerts/subscriptions, GET /v1/alerts/subscriptions, DELETE\n        /v1/alerts/subscriptions/{id}) — there is no /v1/subscriptions\n        endpoint.\n\n        Note: this tool is reached over the MCP ``/mcp`` transport, which is\n        gated by the ``mcp_per_min`` rate limit (same as every other MCP\n        tool). For unrate-limited polling, call the REST endpoints\n        ``GET /v1/usage`` or ``GET /mcp-api/usage`` instead.\n        ",
       "inputSchema": {
         "properties": {},
         "title": "get_usageArguments",
@@ -422,7 +247,7 @@
     },
     {
       "name": "get_historical_backfill_status",
-      "description": "\n        Check the paid deep-historical (expired / deep-past) certificate\n        backfill for a domain, and start it when entitled.\n\n        Active (currently-valid) certificate lookups are always free and\n        instant via the other tools. This tool covers the SEPARATE paid\n        per-domain add-on that walks the full CT history (including long-\n        expired certificates) for a domain you have provisioned.\n\n        Behavior (scoped to your account + this domain):\n          * If deep-historical backfill is NOT enabled for this domain on\n            your account, returns ``entitled: false`` and a ``hint`` — the\n            add-on must be enabled for the domain in the billing portal\n            first. Nothing is started.\n          * If entitled, the deep full-history walk is started (or resumed)\n            and the response includes a wall-clock ``estimate`` plus live\n            ``progress`` (percent complete, certs found so far). Call again\n            to poll progress.\n          * While historical ingestion is paused, on-demand backfills end\n            ``completed`` as a declared lower bound: ``progress`` carries\n            ``historical_recall: \"lower_bound\"``, ``reason`` /\n            ``historical_recall_reason: \"historical_ingestion_paused\"``,\n            ``recall_scope: \"all_history_recall\"`` and ``lower_bound_basis``\n            (crt.sh only, shard scan skipped, no auto-retry). Same wording\n            as ``GET /v1/status/coverage``.\n\n        Args:\n            domain: Exact domain name (e.g. \"example.com\")\n        ",
+      "description": "\n        Check the paid deep-historical (expired / deep-past) certificate\n        backfill for a domain, and start it when entitled.\n\n        Active (currently-valid) certificate lookups are always free and\n        instant via the other tools. This tool covers the separate paid\n        per-domain add-on that walks the full CT history (including long-\n        expired certificates) for a domain you have provisioned.\n\n        Behavior (scoped to your account + this domain):\n          * If deep-historical backfill is not enabled for this domain on\n            your account, returns ``entitled: false``, a ``summary`` and a\n            ``hint`` — the add-on must be enabled for the domain in the\n            billing portal first. Nothing is started. This is a successful\n            status answer, not an error.\n          * If entitled, the deep full-history walk is started (or resumed)\n            and the response includes a wall-clock ``estimate`` plus live\n            ``progress`` (percent complete, certs found so far). Call again\n            to poll progress.\n          * While historical ingestion is paused, on-demand backfills end\n            ``completed`` as a declared lower bound: ``progress`` carries\n            ``historical_recall: \"lower_bound\"``, ``reason`` /\n            ``historical_recall_reason: \"historical_ingestion_paused\"``,\n            ``recall_scope: \"all_history_recall\"`` and ``lower_bound_basis``\n            (crt.sh only, shard scan skipped, no auto-retry). Same wording\n            as ``GET /v1/status/coverage``.\n\n        Args:\n            domain: Exact domain name (e.g. \"example.com\")\n        ",
       "inputSchema": {
         "properties": {
           "domain": {
@@ -440,7 +265,7 @@
     },
     {
       "name": "get_expiring_certs",
-      "description": "\n        List certificates expiring soon for a domain.\n\n        Returns certificates expiring within `days` days from now. Useful\n        for proactive renewal monitoring.\n\n        **Precert twin collapsing (GH #262):** a CT precertificate and\n        its final leaf are distinct rows (different SHA-256) describing\n        the same logical certificate. By default each twin pair (same\n        subject_cn, SAN set, not_before, not_after, issuer) collapses to\n        the final leaf so renewals aren't double-counted; the suppressed\n        precert's fingerprint is exposed as ``precert_sha256`` on the\n        kept row, and ``total`` counts distinct certificates after\n        collapsing. Pass ``collapse_precert_twins=false`` for the raw\n        twin-per-row listing, or ``is_precert`` (\"true\"/\"false\"/empty,\n        matching the submit_global_sweep contract) to filter to precerts\n        or final leaves only.\n\n        Out-of-range ``days`` values are clamped into [1, 365] (0 or\n        negative → 1, above 365 → 365); when that happens the response\n        carries ``days_clamped: true`` plus ``days_requested`` so you\n        know the effective window differs from what you asked for.\n\n        Args:\n            domain: Exact domain name (e.g. \"example.com\")\n            days: Lookahead window in days (1–365, default 30; values\n                outside the range are clamped and flagged via\n                ``days_clamped`` / ``days_requested``)\n\n        **Self-healing for cold domains:** if CertIndex has not indexed\n        this domain yet, the response contains zero results plus a\n        ``backfill_status`` sentinel. When ``backfill_status ==\n        \"in_progress\"``, wait ``retry_after_seconds`` seconds and call\n        this tool again. When it is ``in_progress_over_budget``, the\n        scan is still running but its live ETA exceeds the interactive\n        budget — do NOT poll in a loop; partial results accrue, retry\n        much later (see ``hint``). Any other status means the result\n        will not change on retry.\n\n        **Null crypto fields:** on partially-indexed domains\n        ``is_weak_crypto`` and ``key_type`` can be ``null`` — crypto\n        metadata has not been extracted yet for those certificates.\n        Treat ``null`` as UNKNOWN, never as \"not weak\": all-null rows\n        are not evidence that the domain has no weak-crypto\n        certificates. To resolve a specific certificate, call\n        ``get_certificate`` with its ``sha256_fingerprint`` and\n        ``include_raw=true`` — that path re-derives key metadata from\n        the raw certificate.\n        ",
+      "description": "Reads public Certificate Transparency log data from CertIndex's index. Passive: sends no traffic to the queried domain. No domain ownership is required.\n\nList certificates expiring soon for a domain.\n\n        Returns certificates expiring within `days` days from now. Useful\n        for proactive renewal monitoring.\n\n        **Precert twin collapsing:** a CT precertificate and\n        its final leaf are distinct rows (different SHA-256) describing\n        the same logical certificate. By default each twin pair (same\n        subject_cn, SAN set, not_before, not_after, issuer) collapses to\n        the final leaf so renewals aren't double-counted; the suppressed\n        precert's fingerprint is exposed as ``precert_sha256`` on the\n        kept row, and ``total`` counts distinct certificates after\n        collapsing. Pass ``collapse_precert_twins=false`` for the raw\n        twin-per-row listing, or ``is_precert`` (true / false / omit) to\n        filter to precerts or final leaves only.\n\n        Out-of-range ``days`` values are clamped into [1, 365] (0 or\n        negative → 1, above 365 → 365); when that happens the response\n        carries ``days_clamped: true`` plus ``days_requested`` so you\n        know the effective window differs from what you asked for.\n\n        Args:\n            domain: Exact domain name (e.g. \"example.com\")\n            days: Lookahead window in days (1–365, default 30; values\n                outside the range are clamped and flagged via\n                ``days_clamped`` / ``days_requested``)\n\n        **Self-healing for cold domains:** if CertIndex has not indexed\n        this domain yet, the response contains zero results plus a\n        ``backfill_status`` sentinel. When ``backfill_status ==\n        \"in_progress\"``, wait ``retry_after_seconds`` seconds and call\n        this tool again. When it is ``in_progress_over_budget``, the\n        scan is still running but its live ETA exceeds the interactive\n        budget — do NOT poll in a loop; partial results accrue, retry\n        much later (see ``hint``). Any other status means the result\n        will not change on retry.\n\n        **Null crypto fields:** on partially-indexed domains\n        ``is_weak_crypto`` and ``key_type`` can be ``null`` — crypto\n        metadata has not been extracted yet for those certificates.\n        Treat ``null`` as unknown, never as \"not weak\": all-null rows\n        are not evidence that the domain has no weak-crypto\n        certificates. To resolve a specific certificate, call\n        ``get_certificate`` with its ``sha256_fingerprint`` and\n        ``include_raw=true`` — that path re-derives key metadata from\n        the raw certificate.\n        ",
       "inputSchema": {
         "properties": {
           "domain": {
@@ -455,10 +280,17 @@
             "type": "integer"
           },
           "is_precert": {
-            "default": "",
-            "description": "\"true\" = precerts only; \"false\" = final leaf certs only; empty = all (matches the submit_global_sweep contract).",
-            "title": "Is Precert",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "true = precerts only; false = final leaf certs only; omit = all.",
+            "title": "Is Precert"
           },
           "collapse_precert_twins": {
             "default": true,
@@ -485,10 +317,10 @@
     "type": "registry",
     "registry": "registry.modelcontextprotocol.io",
     "name": "io.github.certindex/certindex-mcp",
-    "version": "0.3.1",
+    "version": "0.3.2",
     "remoteUrl": "https://api.ctindex.io/mcp",
-    "publishedAt": "2026-12-02T15:59:38.705839Z",
-    "fetchedAt": "2026-12-03T00:12:04.473Z",
-    "toolsSha256": "294846ff42c1b4dd20cf75d6c570a7e5de964ef138030c652cd0e25d8b3c4156"
+    "publishedAt": "2026-12-05T00:05:48.374371Z",
+    "fetchedAt": "2026-12-05T10:27:05.626Z",
+    "toolsSha256": "18aae9eac5a93114a45c4f2c8ed234178f300a7888c3bdab48b38d6537e60cbe"
   }
 }

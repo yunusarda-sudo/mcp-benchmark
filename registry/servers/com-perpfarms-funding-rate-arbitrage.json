@@ -1,0 +1,444 @@
+{
+  "$schema": "../schema.json",
+  "name": "com.perpfarms/funding-rate-arbitrage",
+  "title": "PerpFarms: Funding Rate Arbitrage",
+  "category": "Vector DBs & AI Search",
+  "description": "Live funding rate arbitrage on ~50 crypto exchanges: pairs, carry, points farming, real costs",
+  "tools": [
+    {
+      "name": "find_funding_arbitrage",
+      "description": "Live funding rate arbitrage: long a coin's perpetual on one exchange and short it on another, delta-neutral, collecting the funding spread. Ranked by estimated profit after real trading costs (taker fees, bid-ask spread and slippage from live order books) at the given size and holding time, counted at what each pair has really been paying; risky pairs are left out unless asked. With sort=price_gap it ranks the same pairs by the widest price gap between their two exchanges instead (every pair on every exchange: perpfarms.com/price-arb). Each row links the PerpFarms pair page and both exchanges.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "coin": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "Ticker as exchanges list it, e.g. BTC, ETH, HYPE, TSLA"
+          },
+          "size_usd": {
+            "type": "integer",
+            "enum": [
+              1000,
+              10000,
+              100000,
+              1000000
+            ],
+            "description": "Position size per leg in USD; costs come from the live order books at this size. Default 10000"
+          },
+          "hold_days": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 30,
+            "description": "Days you plan to hold the position. Default 7"
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "profit",
+              "apr_now",
+              "paid_24h",
+              "backtest_7d",
+              "steady",
+              "volume",
+              "open_interest",
+              "price_gap"
+            ],
+            "description": "profit (default): estimated profit after costs; apr_now: funding spread right now; paid_24h: funding actually paid over the last 24 hours; backtest_7d: what it paid over 7 days minus costs; steady: share of payments it earned; volume / open_interest: of the weaker leg; price_gap: widest price gap at entry (price arbitrage)"
+          },
+          "exchanges": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 60,
+            "description": "Only pairs with both legs on these exchanges (names like Binance, Hyperliquid, Lighter); one exchange alone: every pair with a leg on it"
+          },
+          "exclude_exchanges": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 60,
+            "description": "Leave these exchanges out"
+          },
+          "dex": {
+            "type": "string",
+            "enum": [
+              "any",
+              "one",
+              "both"
+            ],
+            "description": "any (default); one: at least one leg on a perp DEX; both: both legs on perp DEXs"
+          },
+          "min_volume_usd": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Least 24h trading volume on each leg, in USD"
+          },
+          "asset_class": {
+            "type": "string",
+            "enum": [
+              "crypto",
+              "stock",
+              "etf",
+              "cmdty",
+              "fx",
+              "preipo"
+            ],
+            "description": "Only this kind of market: crypto, stock perps, ETFs, commodities, currencies, pre-IPO shares"
+          },
+          "include_risky": {
+            "type": "boolean",
+            "description": "Also show risky pairs: funding above 1% per 8h (usually a squeeze), prices more than 5% apart, or a leg being delisted. Default false"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Rows to return, default 5. Without a key at most 5, with a free key 20, with Pro 50"
+          }
+        }
+      }
+    },
+    {
+      "name": "check_pair",
+      "description": "Live numbers for one specific trade: a coin, the exchange to go long on and the exchange to go short on. Gives each leg's funding rate and next payment, the spread, what the pair actually paid over the last 24 hours and 7 days (day by day), the cost in and out at the given size, break-even time, estimated profit, the price gap, volume, open interest and any risk flags, with the PerpFarms pair page and both exchange links. Also says when the other direction is the one that earns.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "coin",
+          "long_exchange",
+          "short_exchange"
+        ],
+        "properties": {
+          "coin": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "Ticker as exchanges list it, e.g. BTC, ETH, HYPE, TSLA"
+          },
+          "long_exchange": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Exchange of the long leg (or the spot buy)"
+          },
+          "short_exchange": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Exchange of the short perp leg"
+          },
+          "size_usd": {
+            "type": "integer",
+            "enum": [
+              1000,
+              10000,
+              100000,
+              1000000
+            ],
+            "description": "Position size per leg in USD; costs come from the live order books at this size. Default 10000"
+          },
+          "hold_days": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 30,
+            "description": "Days you plan to hold the position. Default 7"
+          }
+        }
+      }
+    },
+    {
+      "name": "coin_funding_rates",
+      "description": "The current funding rate of one coin's perpetual on every exchange PerpFarms reads: rate per payment, payment interval, the same as per 8h and APR, the next payment time and a link to each exchange; then the best arbitrage pairs for that coin. Positive funding means longs pay shorts.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "coin"
+        ],
+        "properties": {
+          "coin": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "Ticker as exchanges list it, e.g. BTC, ETH, HYPE, TSLA"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Rows to return, default 5. Without a key at most 5, with a free key 20, with Pro 50"
+          }
+        }
+      }
+    },
+    {
+      "name": "spot_perp_carry",
+      "description": "Cash-and-carry (basis) trades on one exchange: buy the coin on spot and short its perpetual on the same exchange, collecting positive funding with no price risk. Ranked by estimated profit after real costs at the given size and holding time, with links. Spot on one exchange and the perp on another is the Pro tool cross_exchange_spot_perp.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "coin": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "Ticker as exchanges list it, e.g. BTC, ETH, HYPE, TSLA"
+          },
+          "size_usd": {
+            "type": "integer",
+            "enum": [
+              1000,
+              10000,
+              100000,
+              1000000
+            ],
+            "description": "Position size per leg in USD; costs come from the live order books at this size. Default 10000"
+          },
+          "hold_days": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 30,
+            "description": "Days you plan to hold the position. Default 7"
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "profit",
+              "apr_now",
+              "paid_24h"
+            ],
+            "description": "profit (default), apr_now: funding right now, paid_24h: funding actually paid over the last 24 hours"
+          },
+          "exchanges": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 60,
+            "description": "Only these exchanges (names like Binance, Hyperliquid, Lighter)"
+          },
+          "include_risky": {
+            "type": "boolean",
+            "description": "Also show risky pairs: funding above 1% per 8h (usually a squeeze), prices more than 5% apart, or a leg being delisted. Default false"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Rows to return, default 5. Without a key at most 5, with a free key 20, with Pro 50"
+          }
+        }
+      }
+    },
+    {
+      "name": "cross_exchange_spot_perp",
+      "description": "PerpFarms Pro: spot-perp carry across exchanges, buying the coin on spot on one exchange (Binance Alpha tokens included) and shorting its perpetual on another, where the funding and the price spread are often far bigger than on one exchange. Ranked by estimated profit after real costs, counting the spread between the spot and perp prices. Needs a Pro key; without one it says how to get Pro.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "coin": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "Ticker as exchanges list it, e.g. BTC, ETH, HYPE, TSLA"
+          },
+          "size_usd": {
+            "type": "integer",
+            "enum": [
+              1000,
+              10000,
+              100000,
+              1000000
+            ],
+            "description": "Position size per leg in USD; costs come from the live order books at this size. Default 10000"
+          },
+          "hold_days": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 30,
+            "description": "Days you plan to hold the position. Default 7"
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "profit",
+              "apr_now",
+              "paid_24h",
+              "price_gap"
+            ],
+            "description": "profit (default), apr_now, paid_24h, price_gap: widest spot-perp price spread"
+          },
+          "exchanges": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 60,
+            "description": "Only these exchanges (names like Binance, Hyperliquid, Lighter)"
+          },
+          "include_risky": {
+            "type": "boolean",
+            "description": "Also show risky pairs: funding above 1% per 8h (usually a squeeze), prices more than 5% apart, or a leg being delisted. Default false"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Rows to return, default 5. Without a key at most 5, with a free key 20, with Pro 50"
+          }
+        }
+      }
+    },
+    {
+      "name": "points_farming",
+      "description": "Delta-neutral points (airdrop) farming on perp DEXs with a live points program (Pacifica, Paradex, Variational, Hibachi): hold a position on the points exchange and the opposite side on another exchange. For each hedge: net cost a day after fees, slippage and funding, estimated points a day, cost per 1,000 points and their estimated value, plus the program's facts with sources and dates. Without a program it gives the best hedge of each, and says which programs have ended (Lighter Core, ApeX, Extended, GRVT) or ban hedging (Aster).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "program": {
+            "type": "string",
+            "enum": [
+              "pacifica",
+              "paradex",
+              "variational",
+              "hibachi",
+              "lighter",
+              "apex"
+            ],
+            "description": "One points program; leave out for the best hedge of each"
+          },
+          "coin": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "Ticker as exchanges list it, e.g. BTC, ETH, HYPE, TSLA"
+          },
+          "size_usd": {
+            "type": "integer",
+            "enum": [
+              1000,
+              10000,
+              100000,
+              1000000
+            ],
+            "description": "Position size per leg in USD; costs come from the live order books at this size. Default 10000"
+          },
+          "hold_days": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 30,
+            "description": "Days you plan to hold the position. Default 7"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Rows to return, default 5. Without a key at most 5, with a free key 20, with Pro 50"
+          }
+        }
+      }
+    },
+    {
+      "name": "market_events",
+      "description": "What changed on the exchanges PerpFarms watches, newest first: new perp listings (spreads are widest in the first hours), delisting and close-only dates (be out before), funding interval changes (a shorter interval usually means the rate ran hot) and ex-dividend dates of stock perps (some exchanges move the dividend from shorts to longs, others do not), with the dates ahead.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "all",
+              "listing",
+              "delisting",
+              "interval",
+              "dividend"
+            ],
+            "description": "Default all"
+          },
+          "coin": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "Ticker as exchanges list it, e.g. BTC, ETH, HYPE, TSLA"
+          },
+          "exchange": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Only this exchange"
+          },
+          "days": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 30,
+            "description": "How far back, in days. Default 3"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Rows to return, default 5. Without a key at most 5, with a free key 20, with Pro 50"
+          }
+        }
+      }
+    },
+    {
+      "name": "trading_costs",
+      "description": "The real cost of a round trip (open and close a market order) on each exchange's BTC, ETH or SOL perpetual at a given size: taker fee plus bid-ask spread plus price impact from the live order book, cheapest first, with each exchange's base taker and maker fees and a link.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "asset": {
+            "type": "string",
+            "enum": [
+              "BTC",
+              "ETH",
+              "SOL"
+            ],
+            "description": "Default BTC"
+          },
+          "size_usd": {
+            "type": "integer",
+            "enum": [
+              10000,
+              100000,
+              1000000
+            ],
+            "description": "Order size in USD. Default 100000"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Rows to return, default 5. Without a key at most 5, with a free key 20, with Pro 50"
+          }
+        }
+      }
+    },
+    {
+      "name": "exchange_info",
+      "description": "Facts about one exchange PerpFarms reads: centralized or perp DEX, base taker and maker fees, whether it publishes funding history, its points program, how many live pairs it is in and its best pair now, with a link to sign up. Without an exchange, every exchange with its type and fees.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "exchange": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "e.g. Hyperliquid, Binance, Lighter; leave out for all"
+          }
+        }
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "com.perpfarms/funding-rate-arbitrage",
+    "version": "1.0.0",
+    "remoteUrl": "https://perpfarms.com/mcp",
+    "publishedAt": "2026-12-04T21:57:43.856216Z",
+    "fetchedAt": "2026-12-05T10:27:05.626Z",
+    "toolsSha256": "ff86a430c0d54f5914c6406cef49e8a0cccbd21f1f4febfc94395d47b69dd4a1"
+  }
+}

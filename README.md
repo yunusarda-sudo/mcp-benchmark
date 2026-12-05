@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-6956_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-7489_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -197,16 +197,16 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-12-04 | **Ateliq** · `co.ateliq/mcp` | `A` | 88 | 9 | [json](registry/servers/co-ateliq-mcp.json) |
-| 2026-12-04 | **Presigna Asia** · `com.presigna/asia` | `B` | 83 | 7 | [json](registry/servers/com-presigna-asia.json) |
-| 2026-12-04 | [**AgentSearch \(agentsearchhq.com\)**](https://github.com/agentsearchhq-coder/agentsearch-mcp) · `io.github.agentsearchhq-coder/agentsearch-mcp` | `A` | 89 | 6 | [json](registry/servers/io-github-agentsearchhq-coder-agentsearch-mcp.json) |
-| 2026-12-04 | **Bioleader Procurement** · `com.bioleaderpack/procurement` | `A+` | 100 | 7 | [json](registry/servers/com-bioleaderpack-procurement.json) |
-| 2026-12-04 | [**Radar — App Store Opportunity Intelligence**](https://github.com/hyperdrive-build/radar-mcp) · `build.hyperdrive/radar` | `A` | 94 | 4 | [json](registry/servers/build-hyperdrive-radar.json) |
-| 2026-12-04 | [**CapLedger R&amp;D Tax Credit &amp; Software CapEx**](https://github.com/cedarstone-ventures/form-6765-section-g-reference) · `io.github.cedarstone-ventures/capledger` | `A+` | 97 | 4 | [json](registry/servers/io-github-cedarstone-ventures-capledger.json) |
-| 2026-12-04 | [**FOGA node**](https://github.com/garyyang-finchip/foga) · `io.github.garyyang-finchip/foga` | `B` | 83 | 25 | [json](registry/servers/io-github-garyyang-finchip-foga.json) |
-| 2026-12-04 | **The Purple Bear ordering** · `com.control77.tpb/ordering` | `A` | 88 | 7 | [json](registry/servers/com-control77-tpb-ordering.json) |
-| 2026-12-04 | **eldesguace.net · ZBE, etiqueta DGT e ITV \(España\)** · `net.eldesguace/eldesguace` | `A` | 91 | 10 | [json](registry/servers/net-eldesguace-eldesguace.json) |
-| 2026-12-04 | **FUMOT Shop** · `de.fumotshops/shop` | `A+` | 97 | 10 | [json](registry/servers/de-fumotshops-shop.json) |
+| 2026-12-05 | **iBotly** · `dev.ibotly/exchange` | `A` | 90 | 38 | [json](registry/servers/dev-ibotly-exchange.json) |
+| 2026-12-05 | **Reyda MCP** · `io.github.reydahq/reyda` | `A` | 91 | 23 | [json](registry/servers/io-github-reydahq-reyda.json) |
+| 2026-12-05 | **YORIAI effective voters** · `com.yoriai-ai/yoriai` | `B` | 79 | 6 | [json](registry/servers/com-yoriai-ai-yoriai.json) |
+| 2026-12-05 | **algoent Tools MCP** · `io.github.AlgoEntertainment-TM/algoent-tools` | `A+` | 100 | 1 | [json](registry/servers/io-github-algoentertainment-tm-algoent-tools.json) |
+| 2026-12-05 | [**io.alterlab/mcp-server**](https://github.com/RapierCraft/alterlab-mcp-server) | `A` | 90 | 73 | [json](registry/servers/io-alterlab-mcp-server.json) |
+| 2026-12-05 | [**openradar**](https://github.com/MikhailSagalaev/openradar) · `io.github.MikhailSagalaev/openradar` | `A+` | 95 | 11 | [json](registry/servers/io-github-mikhailsagalaev-openradar.json) |
+| 2026-12-05 | [**Ontoloji.org — Enterprise AI Ontology Reference**](https://github.com/naditu-org/ontoloji-mcp) · `org.ontoloji/ontology-reference` | `A+` | 97 | 4 | [json](registry/servers/org-ontoloji-ontology-reference.json) |
+| 2026-12-05 | **FindPrint** · `io.github.db2531992-cpu/findprint` | `B` | 82 | 2 | [json](registry/servers/io-github-db2531992-cpu-findprint.json) |
+| 2026-12-05 | **DosePrices Verified Medication Price &amp; Legitimacy Ledger** · `com.doseprices/doseprices-mcp` | `A+` | 98 | 5 | [json](registry/servers/com-doseprices-doseprices-mcp.json) |
+| 2026-12-05 | [**Fonto Docs**](https://github.com/DrRataplan/fonto-docs-mcp) · `io.github.DrRataplan/fonto-docs` | `A` | 92 | 4 | [json](registry/servers/io-github-drrataplan-fonto-docs.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top Synced Servers
@@ -219,21 +219,21 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 | 3 | **Sidetrip Hacker News** · `ai.sidetrip.connect/hackernews` | `A+` | 100 | 5 | 142 | [json](registry/servers/ai-sidetrip-connect-hackernews.json) |
 | 4 | **Sidetrip demo: Less Annoying CRM** · `ai.sidetrip.connect/lacrm` | `A+` | 100 | 2 | 189 | [json](registry/servers/ai-sidetrip-connect-lacrm.json) |
 | 5 | **GoLive Software** · `co.golivesoftware/golivesoftware` | `A+` | 100 | 5 | 131 | [json](registry/servers/co-golivesoftware-golivesoftware.json) |
-| 6 | **com.bedtimecoach/baby-sleep-schedule** | `A+` | 100 | 1 | 126 | [json](registry/servers/com-bedtimecoach-baby-sleep-schedule.json) |
-| 7 | **Bioleader Procurement** · `com.bioleaderpack/procurement` | `A+` | 100 | 7 | 371 | [json](registry/servers/com-bioleaderpack-procurement.json) |
-| 8 | **CentsPerPage** · `com.centsperpage/printer-cartridges` | `A+` | 100 | 4 | 133 | [json](registry/servers/com-centsperpage-printer-cartridges.json) |
-| 9 | **디지털자산기부연구회\(DADA\) 지식** · `com.dadaforum/dada-knowledge` | `A+` | 100 | 6 | 120 | [json](registry/servers/com-dadaforum-dada-knowledge.json) |
-| 10 | **Firstline Restoration Tools** · `com.firstlinerestoration/tools` | `A+` | 100 | 12 | 219 | [json](registry/servers/com-firstlinerestoration-tools.json) |
-| 11 | **Game Chronica** · `com.gamechronica/gamechronica` | `A+` | 100 | 3 | 146 | [json](registry/servers/com-gamechronica-gamechronica.json) |
-| 12 | [**Wigoo**](https://github.com/youssbim/wigoo-mcp) · `com.getwigoo/wigoo` | `A+` | 100 | 4 | 222 | [json](registry/servers/com-getwigoo-wigoo.json) |
-| 13 | [**LifeVerse Product Discovery**](https://github.com/lifeversegu/lifeverse-mcp) · `com.gufreelancer.lifeverse/public-catalog` | `A+` | 100 | 4 | 110 | [json](registry/servers/com-gufreelancer-lifeverse-public-catalog.json) |
-| 14 | **QIXUA China-EU Trade, Supplier Risk &amp; China Proxy MCP** · `com.hainanqingxuan/china-eu-trade-mcp` | `A+` | 100 | 5 | 371 | [json](registry/servers/com-hainanqingxuan-china-eu-trade-mcp.json) |
-| 15 | **HazardPerceptionMock — UK DVSA &amp; AU HPT Practice** · `com.hazardperceptionmock/hazard-perception-practice` | `A+` | 100 | 2 | 163 | [json](registry/servers/com-hazardperceptionmock-hazard-perception-practice.json) |
+| 6 | **AI ReFounder Shopping** · `com.airefounder/shopping` | `A+` | 100 | 1 | 286 | [json](registry/servers/com-airefounder-shopping.json) |
+| 7 | **com.bedtimecoach/baby-sleep-schedule** | `A+` | 100 | 1 | 126 | [json](registry/servers/com-bedtimecoach-baby-sleep-schedule.json) |
+| 8 | **Bioleader Procurement** · `com.bioleaderpack/procurement` | `A+` | 100 | 7 | 371 | [json](registry/servers/com-bioleaderpack-procurement.json) |
+| 9 | **CentsPerPage** · `com.centsperpage/printer-cartridges` | `A+` | 100 | 4 | 133 | [json](registry/servers/com-centsperpage-printer-cartridges.json) |
+| 10 | **디지털자산기부연구회\(DADA\) 지식** · `com.dadaforum/dada-knowledge` | `A+` | 100 | 6 | 120 | [json](registry/servers/com-dadaforum-dada-knowledge.json) |
+| 11 | **Firstline Restoration Tools** · `com.firstlinerestoration/tools` | `A+` | 100 | 12 | 219 | [json](registry/servers/com-firstlinerestoration-tools.json) |
+| 12 | **Game Chronica** · `com.gamechronica/gamechronica` | `A+` | 100 | 3 | 146 | [json](registry/servers/com-gamechronica-gamechronica.json) |
+| 13 | [**Wigoo**](https://github.com/youssbim/wigoo-mcp) · `com.getwigoo/wigoo` | `A+` | 100 | 4 | 222 | [json](registry/servers/com-getwigoo-wigoo.json) |
+| 14 | [**LifeVerse Product Discovery**](https://github.com/lifeversegu/lifeverse-mcp) · `com.gufreelancer.lifeverse/public-catalog` | `A+` | 100 | 4 | 110 | [json](registry/servers/com-gufreelancer-lifeverse-public-catalog.json) |
+| 15 | **QIXUA China-EU Trade, Supplier Risk &amp; China Proxy MCP** · `com.hainanqingxuan/china-eu-trade-mcp` | `A+` | 100 | 5 | 371 | [json](registry/servers/com-hainanqingxuan-china-eu-trade-mcp.json) |
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**6956 servers · 93448 tools · last sync 2026-12-04.**
-Last run: 81821 registry entries scanned, 49941 auth-free remote candidates, 863 returned tools, 612 required authentication, 25 failed (probe cap reached).
+**7489 servers · 99936 tools · last sync 2026-12-05.**
+Last run: 83030 registry entries scanned, 50812 auth-free remote candidates, 870 returned tools, 612 required authentication, 18 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 
