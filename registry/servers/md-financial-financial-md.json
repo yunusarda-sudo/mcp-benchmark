@@ -1,0 +1,2733 @@
+{
+  "$schema": "../schema.json",
+  "name": "md.financial/financial-md",
+  "title": "FinancialMD",
+  "category": "AI, LLMs & Agents",
+  "description": "Financial statements from SEC filings for agents: every number cites its filing, point-in-time.",
+  "tools": [
+    {
+      "name": "company_lookup",
+      "description": "Resolve a ticker, CIK, FinancialMD id or company name to the company FinancialMD covers, so later calls can use a stable identifier. Identifiers (ticker:AAPL, cik:320193, fmd_...) resolve directly and return the profile with meta.company showing what matched; a free-text name searches the directory and returns candidates with their ids, tickers and listings. Use this first when you are not sure of the ticker, or when a ticker is ambiguous across exchanges (ticker:AAPL.XNAS pins the venue). Issuers on EU and UK regulated markets that do not file with the SEC are covered too: they have no CIK, each candidate carries registry \"esef\" and an lei, and later calls take lei:<LEI> or the fmd_id. Statements and filings work for them, in the reporting currency; ownership, prices, events and segments answer not_covered.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Ticker, \"cik:<n>\", \"lei:<LEI>\", \"fmd_<id>\", or a company name such as \"Apple\".",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "country": {
+            "type": "string",
+            "description": "Optional ISO 3166-1 alpha-2 filter for name searches.",
+            "pattern": "^[A-Za-z]{2}$"
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Optional exchange MIC filter for name searches (for example XNAS, XNYS).",
+            "pattern": "^[A-Za-z0-9]{4}$"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 10, at most 50).",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "company_profile",
+      "description": "Return the profile of one company: legal name, FinancialMD id, CIK, listings (ticker, exchange, currency), sector and industry, the statement template it is standardized with (for example industrial, bank, insurer), its fiscal year end, and the list of datasets available (which statements, ratios, filings, KPIs exist), the listing status (active, delisted with the date, or inactive), country and business address, former names, the newest head count with its source sentence (served only at confidence 0.90 or more) and cover-page shares per share class (never summed across classes). Call it before pulling statements to learn the template and fiscal calendar, and to confirm the identifier resolved to the right company.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "financials_standardized",
+      "description": "Return one standardized statement (income statement, balance sheet, cash flow, or the supplemental statement with share counts and per-share figures) for a company, mapped to the FinancialMD concept template so line items are comparable across companies. Choose annual, quarterly, ltm or ytd periods and how many. Every cell is a value object with unit, currency, period, the known interval (when FinancialMD first and last knew this value), a restated flag and a proof that points at the filing, page and XBRL tag. as_of replays the statement as it was known on a date; original=true returns the first-reported version of each period; history=true returns every knowledge version of each period, oldest first, so restatements are visible. Use it for comparable statement numbers, trends over periods and the inputs of a model.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "statement": {
+            "type": "string",
+            "description": "Which financial statement. supplemental carries share counts (outstanding, weighted average) and per-share figures.",
+            "enum": [
+              "income_statement",
+              "balance_sheet",
+              "cash_flow",
+              "supplemental"
+            ]
+          },
+          "period_type": {
+            "type": "string",
+            "description": "Period basis: annual (fiscal years), quarterly, semi_annual (half years: foreign filers that report on Form 20-F and furnish half-year figures on Form 6-K), ltm (last twelve months) or ytd (year to date). Leave it out for annual; a company with no annual periods is then answered with its quarterly (then half-year, ltm, ytd) periods, and data.period_type and a period_type_defaulted note name the type served. A period_type you send is served exactly. When a grid is empty, data.note says why and meta.remedies names the calls that have rows.",
+            "enum": [
+              "annual",
+              "quarterly",
+              "semi_annual",
+              "ltm",
+              "ytd"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 10, at most 200).",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 10
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "original": {
+            "type": "boolean",
+            "description": "Return the first-reported value of each period instead of the current one.",
+            "default": false
+          },
+          "history": {
+            "type": "boolean",
+            "description": "Return every knowledge version of each period (oldest first). Mutually exclusive with original.",
+            "default": false
+          }
+        },
+        "required": [
+          "company",
+          "statement"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "financials_as_reported",
+      "description": "Return a statement exactly as the filer presented it: the company's own line-item labels, XBRL taxonomy and tags, dimensions, and the values with proof. Use it when the standardized template hides a detail you need (an unusual line, a segment axis, a footnote-level item) or when you must quote the filer's own wording. Supports as_of for point-in-time replay.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "statement": {
+            "type": "string",
+            "description": "Which financial statement.",
+            "enum": [
+              "income_statement",
+              "balance_sheet",
+              "cash_flow"
+            ]
+          },
+          "period_type": {
+            "type": "string",
+            "description": "Period basis: annual, quarterly or semi_annual (half years; as-reported facts are not derived into ltm or ytd).",
+            "enum": [
+              "annual",
+              "quarterly",
+              "semi_annual"
+            ],
+            "default": "annual"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 4, at most 40).",
+            "minimum": 1,
+            "maximum": 40,
+            "default": 4
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "history": {
+            "type": "boolean",
+            "description": "Return every filing's version of each cell ({ versions }, oldest first) instead of the latest one.",
+            "default": false
+          }
+        },
+        "required": [
+          "company",
+          "statement"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "metrics_list",
+      "description": "List the standardized concepts (metrics) available for a company's template, with display order, statement, label, unit and the formula for derived concepts (for example free_cash_flow = cash_from_operations - capital_expenditure). Use it to learn the exact concept ids before calling verify_value or compare_versions, and to see which rows a statement will contain. Optionally filter to one statement.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "statement": {
+            "type": "string",
+            "description": "Optional: only concepts of this statement (or supplemental).",
+            "enum": [
+              "income_statement",
+              "balance_sheet",
+              "cash_flow",
+              "supplemental"
+            ]
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ratios",
+      "description": "Return the ratios FinancialMD computes from a company's standardized facts: gross, operating, net and free cash flow margins, revenue growth year over year, return on equity and on assets, asset turnover, current ratio, debt to equity, interest coverage, basic and diluted EPS; for banks net interest income to average loans and securities (not the bank's reported NIM), efficiency ratio and loans to deposits; for insurers loss and acquisition cost ratios; and valuation at each period end (market cap, EV, P/E, P/S, P/B, EV/EBITDA, EV/EBIT, FCF and dividend yield) from the last IEX close on or before the period end (data.price_basis says which close, or why valuation is empty: several share classes, an ADR, no prices). The result has the statement grid shape (periods most recent first, one row per ratio, cells aligned with periods); margins and growth are fractions (0.462 is 46.2 percent). Every cell is a value object whose proof lists the proof ids of its inputs (proof.inputs) and whose method is derived_lineitem; proof_get on a ratio proof returns the inputs and the formula. A cell is null when an input is missing (a bank has no gross margin) or a denominator is zero: never NaN. as_of computes from the facts known on that date. For valuation on every trading day use ratios_daily. Use it when the question is about margins, returns, leverage, growth or valuation at period ends.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "period_type": {
+            "type": "string",
+            "description": "Period basis: annual (fiscal years), quarterly, ltm (last twelve months) or ytd (year to date).",
+            "enum": [
+              "annual",
+              "quarterly",
+              "ltm",
+              "ytd"
+            ],
+            "default": "annual"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 10, at most 200).",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 10
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "ratios": {
+            "type": "array",
+            "description": "Optional: only these ratio ids (the grid is trimmed client-side; the call costs the same).",
+            "items": {
+              "type": "string",
+              "enum": [
+                "gross_margin",
+                "operating_margin",
+                "net_margin",
+                "fcf_margin",
+                "revenue_growth_yoy",
+                "roe",
+                "roa",
+                "asset_turnover",
+                "current_ratio",
+                "debt_to_equity",
+                "interest_coverage",
+                "eps_basic",
+                "eps_diluted",
+                "nii_to_avg_loans_securities",
+                "efficiency_ratio",
+                "loans_to_deposits",
+                "loss_ratio",
+                "acquisition_cost_ratio",
+                "market_cap",
+                "enterprise_value",
+                "pe_ttm",
+                "ps_ttm",
+                "pb",
+                "ev_ebitda_ttm",
+                "ev_ebit_ttm",
+                "fcf_yield",
+                "dividend_yield"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 27,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ratios_daily",
+      "description": "Return one ratio as a series, most recent first. For a valuation ratio (market_cap, enterprise_value, pe_ttm, ps_ttm, pb, ev_ebitda_ttm, ev_ebit_ttm, fcf_yield, dividend_yield) there is one point per trading session: the IEX close of that day times the standardized facts known that evening (trailing twelve months for flows, the latest balance sheet), so a P/E series never uses a filing accepted later. Points are withheld after a split-sized move until split data exists; data.price_basis says which listing was used and why a company is not priced (several share classes such as BRK-A and BRK-B, an ADR, no prices). Each point is a value object whose proof.inputs lists the close first, then the facts; proof_get recomputes it. For a fundamentals ratio (gross_margin, roe, nii_to_avg_loans_securities...) there is one point per fiscal period of period_type. IEX is a single venue and its last trade is not the official close; say so when quoting. Use it for the history of one ratio, such as a P/E series or a margin trend.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "ratio_id": {
+            "type": "string",
+            "description": "Ratio id. Valuation ids give a daily series; the others one point per period.",
+            "enum": [
+              "gross_margin",
+              "operating_margin",
+              "net_margin",
+              "fcf_margin",
+              "revenue_growth_yoy",
+              "roe",
+              "roa",
+              "asset_turnover",
+              "current_ratio",
+              "debt_to_equity",
+              "interest_coverage",
+              "eps_basic",
+              "eps_diluted",
+              "nii_to_avg_loans_securities",
+              "efficiency_ratio",
+              "loans_to_deposits",
+              "loss_ratio",
+              "acquisition_cost_ratio",
+              "market_cap",
+              "enterprise_value",
+              "pe_ttm",
+              "ps_ttm",
+              "pb",
+              "ev_ebitda_ttm",
+              "ev_ebit_ttm",
+              "fcf_yield",
+              "dividend_yield"
+            ]
+          },
+          "ticker": {
+            "type": "string",
+            "description": "Valuation only: the listing whose close is used (default the primary listing with bars).",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-/]{0,11}$"
+          },
+          "from": {
+            "type": "string",
+            "description": "Valuation only: first session date, inclusive (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "to": {
+            "type": "string",
+            "description": "Valuation only: last session date, inclusive (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "period_type": {
+            "type": "string",
+            "description": "Period basis: annual (fiscal years), quarterly, ltm (last twelve months) or ytd (year to date).",
+            "enum": [
+              "annual",
+              "quarterly",
+              "ltm",
+              "ytd"
+            ],
+            "default": "annual"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 30, at most 1000).",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 30
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "company",
+          "ratio_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "filings_list",
+      "description": "List a company's filings newest first: accession number, form type (10-K, 10-Q, 8-K, 20-F, 40-F, 6-K and others), filing date, acceptance time, period end, fiscal year and period, the primary document and its SEC URL, and the filing it amends. Filter by form; as_of limits the list to filings known on a date; cursor pages through long histories. Use filing_get for one filing's details and financials_as_reported to read its numbers.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "form": {
+            "type": "string",
+            "description": "Optional form type filter, for example \"10-K\", \"10-Q\", \"8-K\", \"20-F\".",
+            "pattern": "^[0-9A-Za-z\\-/]{1,12}$"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 50, at most 500).",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 50
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "filing_get",
+      "description": "Return one filing by its SEC accession number: registry, form, period end, fiscal year and period, filing date and acceptance time, the primary document name and its SEC source URL, and the accession it amends (for 10-K/A and 10-Q/A). The document itself is not returned (it can be megabytes); read it from source_url, and read its numbers with financials_as_reported. Use it when you hold an accession number and need the filing's form, dates and source URL.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accession": {
+            "type": "string",
+            "description": "SEC accession number in dashed form, for example 0000320193-24-000123.",
+            "pattern": "^\\d{10}-\\d{2}-\\d{6}$"
+          }
+        },
+        "required": [
+          "accession"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "filing_facts",
+      "description": "Return every fact one filing tagged that maps to a FinancialMD concept, across all statements in one call: income statement, balance sheet, cash flow and supplemental (share counts, per-share figures), each in display order with the newest period first. Each fact is a value object with the filer's XBRL taxonomy, tag and dimensions, the concept it maps to, its label, and a proof pointing at the page and anchor in the filing. Prior-year comparatives printed in the filing are included (their fiscal labels are null). Tags without a mapping (company extensions) are not included. Use it to read a filing end to end instead of calling financials_as_reported once per statement.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accession": {
+            "type": "string",
+            "description": "SEC accession number in dashed form, for example 0000320193-24-000123.",
+            "pattern": "^\\d{10}-\\d{2}-\\d{6}$"
+          },
+          "statement": {
+            "type": "string",
+            "description": "Optional: only facts of this statement.",
+            "enum": [
+              "income_statement",
+              "balance_sheet",
+              "cash_flow",
+              "supplemental"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 2000, at most 5000).",
+            "minimum": 1,
+            "maximum": 5000,
+            "default": 2000
+          }
+        },
+        "required": [
+          "accession"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "screen",
+      "description": "Screen every covered company on its latest period: range filters on metrics, a sort and paging, all applied on the server over the whole universe. A metric is a standardized concept id (from metrics_list, for example income_statement_total_revenues) or a ratio id (gross_margin, operating_margin, net_margin, fcf_margin, revenue_growth_yoy, roe, roa, asset_turnover, current_ratio, debt_to_equity, interest_coverage, eps_basic, eps_diluted, bank and insurer ratios) or a valuation id (market_cap, enterprise_value, pe_ttm, ps_ttm, pb, ev_ebitda_ttm, ev_ebit_ttm, fcf_yield, dividend_yield: the latest IEX close times the screened period, so use period_type ltm for trailing multiples) or a multi-year growth id (revenue_cagr_3y, revenue_cagr_5y, revenue_cagr_10y, net_income_cagr_3y, net_income_cagr_5y: compound annual growth from annual figures, the start matched by year, null when that year is missing or the figures are not positive). Filter bounds are raw values: 0.2 is 20 percent, amounts are in the reporting currency. A company with no value for a filtered metric does not match; when sorting, missing values come last. Each item has the company (with sector and industry), the period screened and one value object with proof per metric, so every number can be cited. data.total is the size of the whole match and data.next_cursor pages through it. as_of screens on what was known on a date. Use it to find or rank companies by fundamentals or valuation instead of calling each company in turn.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metrics": {
+            "type": "array",
+            "description": "Columns to return: concept ids or ratio ids (default: revenue, net income, the three margins, revenue growth, return on equity).",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{1,80}$"
+            },
+            "minItems": 1,
+            "maxItems": 12,
+            "uniqueItems": true
+          },
+          "filters": {
+            "type": "array",
+            "description": "Range filters, all of which must hold. Give min, max or both (inclusive, raw values).",
+            "items": {
+              "type": "object",
+              "properties": {
+                "metric": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{1,80}$",
+                  "description": "Concept id or ratio id."
+                },
+                "min": {
+                  "type": "number",
+                  "description": "Inclusive lower bound."
+                },
+                "max": {
+                  "type": "number",
+                  "description": "Inclusive upper bound."
+                }
+              },
+              "required": [
+                "metric"
+              ],
+              "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "min"
+                  ]
+                },
+                {
+                  "required": [
+                    "max"
+                  ]
+                }
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 12
+          },
+          "sort_by": {
+            "type": "string",
+            "description": "A metric id, \"name\" or \"ticker\" (default name).",
+            "pattern": "^[a-z][a-z0-9_]{1,80}$"
+          },
+          "sort_dir": {
+            "type": "string",
+            "description": "Sort direction (default asc).",
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "default": "asc"
+          },
+          "period_type": {
+            "type": "string",
+            "description": "Which latest period to screen: annual (default), quarterly or ltm.",
+            "enum": [
+              "annual",
+              "quarterly",
+              "ltm"
+            ],
+            "default": "annual"
+          },
+          "query": {
+            "type": "string",
+            "description": "Optional name or ticker search to narrow the universe.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "sector": {
+            "type": "string",
+            "description": "Optional exact sector (case-insensitive).",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "industry": {
+            "type": "string",
+            "description": "Optional exact industry (case-insensitive).",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "country": {
+            "type": "string",
+            "description": "Optional ISO 3166-1 alpha-2 country code.",
+            "pattern": "^[A-Za-z]{2}$"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Reporting currency (ISO 4217), e.g. JPY. Amounts are never compared across currencies: a sort or filter on a money column without this screens the currency most companies of the screen report in (USD across the whole universe).",
+            "pattern": "^[A-Za-z]{3}$"
+          },
+          "include_stale": {
+            "type": "boolean",
+            "description": "Keep companies whose latest period ended more than 18 months before as_of (left out by default; each item carries stale).",
+            "default": false
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 25, at most 200).",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 25
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "proof_get",
+      "description": "Return the full proof behind a value: the proof itself (filing accession, form and filing date, XBRL taxonomy, tag and dimensions, source URL, page and anchor), the kind (std for a standardized value, ar for a raw as-reported fact), the value object, the concept it maps to, the company, the filing summary, the raw as-reported facts the standardized value derives from, and the derivation (method, calc_type and the pipeline run). For a ratio (kind \"ratio\") it also returns the formula and the standardized input values, each with its own proof. Every value object carries proof.id; pass it here when a person asks \"where does this number come from\" or before quoting a figure in a report. A human page exists at meta.proof_base + proof_id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "proof_id": {
+            "type": "string",
+            "description": "The proof id from a value object, for example p_01JC....",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_\\-]{2,200}$"
+          }
+        },
+        "required": [
+          "proof_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "verify_value",
+      "description": "Check a number you have (from a model, a news story, a spreadsheet or memory) against what the company filed. Give the company, the concept (a concept_id or fiscal alias from metrics_list, for example income_statement_total_revenues or income_statement_net_income), the period (fiscal_year plus fiscal_period, or a period string such as \"FY2024\", \"Q4 2024\" or a period end date) and the value in whole currency units; FinancialMD returns the filed value object with its proof, the delta (absolute and percent), the tolerance (half a unit at the filed precision), a scale_hint when the number would match after a power-of-ten scale (millions given as units), and a verdict: matches, differs, or unknown (company and concept exist but no fact matches the period). Optionally name the source so the audit trail records it, and as_of to verify against what was known on a date. Use it before repeating a figure that came from a model, an article or memory.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "concept": {
+            "type": "string",
+            "description": "Concept id or fiscal alias from metrics_list, for example income_statement_total_revenues, income_statement_net_income, balance_sheet_total_assets, cash_flow_free_cash_flow.",
+            "pattern": "^[A-Za-z][A-Za-z0-9_.\\-]{0,127}$"
+          },
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Fiscal year of the period to check (use with fiscal_period, or give period instead).",
+            "minimum": 1990,
+            "maximum": 2100
+          },
+          "fiscal_period": {
+            "type": "string",
+            "description": "Fiscal period label: FY, Q1 to Q4 (or H1, H2). Defaults to FY when fiscal_year is given alone.",
+            "enum": [
+              "FY",
+              "Q1",
+              "Q2",
+              "Q3",
+              "Q4",
+              "H1",
+              "H2"
+            ]
+          },
+          "period": {
+            "type": "string",
+            "description": "Alternative to fiscal_year and fiscal_period: \"FY2024\", \"Q4 2024\", \"2024Q4\", or a period end date \"2024-09-28\".",
+            "maxLength": 24
+          },
+          "value": {
+            "type": "number",
+            "description": "The number to check, in the concept's base unit (whole currency units, not millions)."
+          },
+          "source": {
+            "type": "string",
+            "description": "Optional: where your number came from, recorded in the audit trail.",
+            "maxLength": 256
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          }
+        },
+        "required": [
+          "company",
+          "concept",
+          "value"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "changes_since",
+      "description": "List facts whose knowledge interval opened since a timestamp: new periods from fresh filings and restatements of earlier periods. Each item has the company, the concept_id, the version number (1 for a first report, higher for a restatement) and the new value object with its period, known interval, restated flag and proof. This is the pull twin of the financial_data_updated webhook: poll it to keep a model, a cache or a watchlist current, or scope it to one company to see what changed in its history. Cursor paging via data.next_cursor.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "type": "string",
+            "description": "Return changes known since this instant (YYYY-MM-DD or RFC 3339 timestamp).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "company": {
+            "type": "string",
+            "description": "Optional: only changes for this company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 100, at most 1000).",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 100
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "since"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "snapshot_as_of",
+      "description": "One call that returns the income statement, balance sheet and cash flow statement of a company exactly as FinancialMD knew them on a date: no later restatements, no periods filed afterwards. This is the tool for point-in-time work: backtests, \"what did an investor know on the day\", reproducing a past model, or checking whether a decision was made on numbers that were later restated. Each statement carries its own meta; a statement the company does not have is reported as an error inside the snapshot rather than failing the whole call. The ratios computed from the same facts as known on that date ride along under `ratios`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "as_of": {
+            "type": "string",
+            "description": "The knowledge date to replay (YYYY-MM-DD or RFC 3339). Required.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "period_type": {
+            "type": "string",
+            "description": "Period basis: annual (fiscal years), quarterly, ltm (last twelve months) or ytd (year to date).",
+            "enum": [
+              "annual",
+              "quarterly",
+              "ltm",
+              "ytd"
+            ],
+            "default": "annual"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 5, at most 200).",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 5
+          }
+        },
+        "required": [
+          "company",
+          "as_of"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "compare_versions",
+      "description": "For one fiscal period of a company, compare every line item as first reported (the original filing) with its current value (after any restatement, reclassification or correction in later filings), with the proofs of both versions so each can be traced to its filing. The result lists each concept with first_reported, current, changed, delta and delta_percent, and counts how many items changed. Use it for restatement reviews, earnings-quality work and to explain why a number in an old report differs from today's database. Optionally restrict to one concept. Costs two standardized reads.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "statement": {
+            "type": "string",
+            "description": "Which financial statement.",
+            "enum": [
+              "income_statement",
+              "balance_sheet",
+              "cash_flow"
+            ]
+          },
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Fiscal year as the filer labels it (for example 2024 for Apple's year ending 2024-09-28).",
+            "minimum": 1990,
+            "maximum": 2100
+          },
+          "fiscal_period": {
+            "type": "string",
+            "description": "Fiscal period label: FY for the full year, or Q1, Q2, Q3, Q4.",
+            "enum": [
+              "FY",
+              "Q1",
+              "Q2",
+              "Q3",
+              "Q4"
+            ]
+          },
+          "concept": {
+            "type": "string",
+            "description": "Optional: compare only this standardized concept id.",
+            "pattern": "^[a-z][a-z0-9_]{1,80}$"
+          },
+          "period_type": {
+            "type": "string",
+            "description": "Period basis to search; defaults to annual for FY and quarterly for Q1 to Q4.",
+            "enum": [
+              "annual",
+              "quarterly",
+              "ltm",
+              "ytd"
+            ]
+          }
+        },
+        "required": [
+          "company",
+          "statement",
+          "fiscal_year",
+          "fiscal_period"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "insider_transactions",
+      "description": "List the transactions a company's officers, directors and ten percent owners reported on SEC Forms 3, 4 and 5, newest first: transaction date, the owner and their relationship and title, the security, the SEC transaction code as filed (P purchase, S sale, A grant, M exercise, F tax withholding, G gift), acquired or disposed, shares, price and shares owned after. Every number carries a proof that opens the ownership form on sec.gov. as_of limits the list to forms accepted by a date; cursor pages. Use it when asked what a company's insiders bought or sold.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 50, at most 500).",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 50
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "institutional_holders",
+      "description": "List the investment managers that reported a position in a company on SEC Form 13F for one quarter, largest reported value first: the manager, shares, market value as the manager reported it, the same manager's shares one quarter earlier, the change, whether the position is new, increased, decreased or unchanged, and the share of the company's reported shares outstanding. data.periods lists the quarters on file. Only positions that an SEC filing ties to the company are listed, so coverage is partial and the list is not a full register. Every number carries a proof that opens the 13F on sec.gov. Use it when asked which institutions hold a company and how their positions changed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "period": {
+            "type": "string",
+            "description": "Optional calendar quarter end (YYYY-03-31, -06-30, -09-30 or -12-31). Default: the newest quarter on file.",
+            "pattern": "^\\d{4}-(03-31|06-30|09-30|12-31)$"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 50, at most 500).",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 50
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "institutional_holdings",
+      "description": "Read the portfolio an investment manager reported on SEC Form 13F for one quarter, largest reported value first: issuer and class as the manager wrote them, the company the security resolves to when an SEC filing ties them together (null otherwise, never guessed), shares, market value, the prior quarter's shares and the change. data.filings carries the filing with the manager's own summary totals and whether the loaded table adds up to them; data.periods lists the quarters on file. Pass holder as cik:<n>, or pass a manager name: one match returns its portfolio, several return the matching managers with their CIKs so you can pick. Use it when asked what a manager owns, or what it bought and sold in a quarter.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "holder": {
+            "type": "string",
+            "description": "The manager: \"cik:<n>\" or a bare SEC CIK, or part of the manager's name as filed, such as \"Berkshire Hathaway\".",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "period": {
+            "type": "string",
+            "description": "Optional calendar quarter end (YYYY-03-31, -06-30, -09-30 or -12-31). Default: the newest quarter on file.",
+            "pattern": "^\\d{4}-(03-31|06-30|09-30|12-31)$"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 100, at most 1000).",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 100
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "holder"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "stock_prices",
+      "description": "Daily open, high, low, close and volume of one listing of a company, newest session first, built from trades executed at IEX only. IEX is a single exchange with a small share of US volume: this is not the consolidated tape, close is the last IEX trade of the session and not the official closing price, volume is IEX volume only, and nothing is adjusted for splits or dividends. Say so when you quote a number, and show the citation in meta.attribution. For P/E, market capitalisation and other multiples use ratios_daily, which pairs each close with the facts known that day and withholds points after a likely split. ticker picks another listing of the company; from and to bound the session dates; as_of replays what was known on a date; cursor pages. Every number carries a proof naming the IEX session file it was read from.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "ticker": {
+            "type": "string",
+            "description": "Optional ticker of another listing of the same company (BRK.B). Default: the ticker in company, else the primary listing.",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-/]{0,11}$"
+          },
+          "from": {
+            "type": "string",
+            "description": "First session date, inclusive (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "to": {
+            "type": "string",
+            "description": "Last session date, inclusive (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 30, at most 1000).",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 30
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          },
+          "adjust": {
+            "type": "string",
+            "enum": [
+              "none",
+              "splits",
+              "total_return"
+            ],
+            "default": "none",
+            "description": "splits: each bar also carries split_adjusted values (confirmed splits after the session only); total_return: also total_return values, dividends reinvested at the IEX close before each ex-date (only dividends with an ex-date in the filings)."
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "dividends",
+      "description": "Return a company's cash dividends per share as its SEC filings state them, newest first: amount (on the basis of the day declared, not split-adjusted), declaration, record, ex-dividend and payment dates, each null when the filing does not state it, with how each was captured (xbrl date tags, a dividend table or a sentence) and the citation text. ex_date_method says whether the ex-date is stated or derived from the record date by the settlement rule. When EDGAR states no record date (JPMorgan after 2018) or only the month paid (Realty Income), there is no ex-date: say so and do not make one up. Dividends announced only on a company's website are absent. For split-adjusted and total-return prices call stock_prices with adjust. Use it for dividend history, ex-dividend dates and payment dates.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "from": {
+            "type": "string",
+            "description": "First date, inclusive (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "to": {
+            "type": "string",
+            "description": "Last date, inclusive (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 12, at most 500).",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 12
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "fund_profile",
+      "description": "Return a fund's type from its latest Form N-CEN (ETF, index, money market, interval, fund of funds...), closed-end fees and tracking difference where filed, and every share class with its prospectus fee table (expense ratio, management fee, 12b-1, waivers) as fractions of net assets (0.0003 is 0.03 percent). Give a series id (S000002839) or a class ticker (VOO). Use it when asked what kind of fund this is or what it charges.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fund": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 12,
+            "pattern": "^[A-Za-z0-9.\\-]{1,12}$",
+            "description": "Series id or share-class ticker."
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          }
+        },
+        "required": [
+          "fund"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "company_kpis",
+      "description": "Return the metrics a company reports in its own earnings releases and reports: adjusted (non-GAAP) measures such as adjusted EBITDA or adjusted EPS, and operating KPIs such as segment or product sales. Each value carries the filer's row label, confidence (high: printed identically in two or more places; medium: printed once) and a proof id; proof_get on it returns the exact citation: accession, document, table, row and value index, character span, the raw printed text and the GAAP reconciliation table. Adjusted metrics are the company's own definitions: say \"as reported by the company (non-GAAP)\", never call them GAAP and never compare them across companies. Values two documents print differently are withheld and not returned (data.withheld counts them). data.metrics lists the company's metrics; filter with metric, kind, period_type, from and to. Percent metrics are percent points. Use it when the question is about a non-GAAP figure or an operating metric the standardized statements do not carry.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "metric": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{1,80}$",
+            "description": "Only this metric slug (for example adjusted_ebitda); data.metrics lists them."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "adjusted",
+              "operating"
+            ],
+            "description": "adjusted: non-GAAP measures; operating: operating statistics."
+          },
+          "period_type": {
+            "type": "string",
+            "enum": [
+              "annual",
+              "quarterly",
+              "point"
+            ],
+            "description": "Only this period type."
+          },
+          "from": {
+            "type": "string",
+            "description": "First period end, inclusive (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "to": {
+            "type": "string",
+            "description": "Last period end, inclusive (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 50, at most 1000).",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 50
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "company_estimates",
+      "description": "Return FinancialMD's own forward estimates for a company: the next four quarters and two fiscal years of revenue, operating income, net income, diluted EPS and free cash flow, each a point with an 80 percent interval, computed from the company's SEC filings by the published method fmd-baseline-1 (the median of four seasonal components, moved to the company's own guidance midpoint where it gave one). These are NOT consensus and NOT analyst or Street estimates: always call them \"FinancialMD model-based baseline estimates\", never \"the estimate\" or \"expected by the market\". Every estimate carries generated_by: model, the proof ids of the facts it read, its components, and track_record: the error of the same method replayed over history using only facts known at each date (median_ape, wape against naive_wape, bias, interval_coverage), for this company and for all companies; quote the track record whenever you quote an estimate. data.guidance is what the company itself stated (range, basis GAAP or adjusted, the exact sentence, accession and character offsets). data.signals are rule-based descriptions: guidance raised, lowered or maintained against the prior statement, the direction of our own estimate revisions, and the reported result against the guided range and against our prior estimate. There are no ratings, no price targets and no advice here. as_of answers as known at that date. Use it for forward-looking questions, guidance, and whether a result came in above or below what the company guided.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "revenue",
+              "operating_income",
+              "net_income",
+              "eps_diluted",
+              "free_cash_flow"
+            ],
+            "description": "Only estimates of this line (guidance is always returned in full)."
+          },
+          "period_type": {
+            "type": "string",
+            "enum": [
+              "quarterly",
+              "annual"
+            ],
+            "description": "Only quarterly or only fiscal-year estimates."
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "corporate_actions",
+      "description": "Return a company's stock splits (as reported in XBRL, with whether IEX prices across the ex-date confirm the ratio) and its dividends per share declared or paid in each fiscal period, as filed. A dividend row is a per-period total, not one payment, and has no ex-date. Every value carries the XBRL fact as proof. For split-adjusted prices call stock_prices with adjust \"splits\". Use it to check for a stock split before comparing per-share figures or prices across dates.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "declared",
+              "paid"
+            ],
+            "description": "Only declared or only paid dividends."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 12, at most 400).",
+            "minimum": 1,
+            "maximum": 400,
+            "default": 12
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "events_calendar",
+      "description": "Return earnings-release dates for one company or every company: confirmed dates are when an 8-K with Item 2.02 (results of operations) was accepted, with session bmo, dmh or amc; predicted dates are a model (the release a year earlier plus 364 days), labelled \"expected (model)\". Without from or to the window starts 30 days before as_of. Do not call a confirmed date an earnings call. Use it when asked when a company reports results, or which companies report in a window.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "from": {
+            "type": "string",
+            "description": "First date, inclusive (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "to": {
+            "type": "string",
+            "description": "Last date, inclusive (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "predicted"
+            ],
+            "description": "confirmed: an 8-K Item 2.02 was filed; predicted: the cadence model."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 50, at most 1000).",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 50
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "earnings_calendar",
+      "description": "Return the earnings calendar by fiscal period for one company or every company in a date range: one row per period and event (release: the 8-K Item 2.02 earnings release; filing: the 10-Q, 10-K, 20-F or 40-F). status says how the date is known: reported (on EDGAR, with proof), announced (the company stated it in its own SEC filing; two models agreed and quote holds its exact words) or estimated (our estimate from the same fiscal quarter in earlier years, with a window; never a company statement). Say \"estimated\" whenever you pass on an estimated date. Without from or to: one company gets two years back and what is ahead, the market view starts 30 days back. status=upcoming gives announced and estimated rows. Basic tier. Use it when asked when a company reports next, when it last reported, or which companies report in a window.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "from": {
+            "type": "string",
+            "description": "First date, inclusive (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "to": {
+            "type": "string",
+            "description": "Last date, inclusive (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "reported",
+              "announced",
+              "estimated",
+              "upcoming"
+            ],
+            "description": "Only these rows; upcoming is announced and estimated."
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "release",
+              "filing"
+            ],
+            "description": "release: the 8-K Item 2.02 earnings release; filing: the 10-Q, 10-K, 20-F or 40-F."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 50, at most 1000).",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 50
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "company_events",
+      "description": "Return the 8-K filings of a company, newest first, each with the items the filer selected (2.02 results, 5.02 officer changes, 1.01 agreements, 2.01 acquisitions, 4.02 non-reliance...) classified by event_type, with a headline and an importance from 1 to 5 (importance_min 4 keeps the major ones). A filing-based event feed, not wire news; for all companies use news; follow source_url for the text. Use it when asked what material events one company disclosed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "event_type": {
+            "type": "string",
+            "pattern": "^[a-z_]{2,40}$",
+            "description": "Only filings with an item of this type (earnings, leadership_change, agreement, acquisition_disposition, restatement...)."
+          },
+          "importance_min": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "default": 1,
+            "description": "Only filings whose highest item is at least this important."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 20, at most 500).",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 20
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "segments",
+      "description": "Return a company's segment facts as the filer tagged them (business segments, geographies, products) from the SEC Financial Statement Data Sets: tag, member, dims and value with the filing as proof. Members are never renamed or mapped across companies; eliminations appear under dims.ConsolidationItems. tag narrows to one line (for example RevenueFromContractWithCustomerExcludingAssessedTax). Use it when asked for revenue or profit by business line, geography or product.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "period_type": {
+            "type": "string",
+            "enum": [
+              "annual",
+              "quarterly"
+            ],
+            "default": "annual",
+            "description": "Annual (four-quarter) or quarterly facts."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "business",
+              "geography",
+              "product",
+              "mixed"
+            ],
+            "description": "Segment axis kind."
+          },
+          "tag": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_]{2,200}$",
+            "description": "Only this XBRL tag."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 2, at most 20).",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 2
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "insider_holders",
+      "description": "Return what each director and officer owned after their latest reported transaction (shares_owned_after on Forms 4 and 5), per security and direct or indirect ownership, largest first: the later of the balance after their latest transaction and their latest holding line (a Form 3 initial statement, or a Form 4 or 5 holdings table); source says which. Say \"as last reported\" with the date. Use it when asked how much a company's directors and officers own.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 25, at most 500).",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 25
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "fund_holders",
+      "description": "Return the mutual funds and ETFs (Form N-PORT series) holding a company in their latest report, largest position first: value in USD, shares, percent of the fund's net assets (a fraction), report month end, with the filing as proof. Complements institutional_holders (13F managers). Only the latest report per fund in each quarterly SEC data set is loaded. Use it when asked which funds hold a company.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "period": {
+            "type": "string",
+            "description": "Report window ending on or before (default the newest) (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 20, at most 500).",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 20
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "fund_holdings",
+      "description": "Return one fund's Form N-PORT portfolio: give a series id (S000002277) or a fund name, which is searched first. Positions are largest first with value in USD, balance, percent of net assets and the company when the CUSIP maps to one; data.periods lists other report months. Use it when asked what a fund holds.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fund": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80,
+            "description": "Series id S000... or a fund name such as \"Vanguard 500 Index\"."
+          },
+          "period": {
+            "type": "string",
+            "description": "Report month end; default the newest (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 25, at most 1000).",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 25
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "fund"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "identifiers",
+      "description": "Return a company's CIK, LEI and FIGI identifiers with their evidence: LEI accepted only when Form N-PORT filers agree and GLEIF has the record; FIGI from OpenFIGI by ticker (public domain). Use it to join FinancialMD data to another system by CIK, LEI or FIGI.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "company_logo",
+      "description": "Return the image that identifies a company and where it came from. kind wikimedia_commons: a logo file from Wikimedia Commons, taken only when it is public domain or under a verified open licence, with its author, licence, source page and the attribution line to show. kind generated: a monogram tile drawn from the ticker when no such file was accepted; it is not the company's mark. data.images holds SVG and PNG links (32 to 512 pixels). Logos are trademarks of their owners: use them only to identify the company, never to suggest endorsement. Use it when an interface needs a picture beside a company name.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "filing_document",
+      "description": "Return where a filing's documents are: the primary document on EDGAR, the filing index, the full submission text, the inline XBRL viewer, a FinancialMD URL that serves the primary HTML document, and URLs for the same document as a PDF with selectable text and as page images. format \"pages\" renders the PDF if needed and returns its page count; add page to get the URL of that page's PNG image, so an answer can cite a page. The first render of a document can take some seconds; an upstream_unavailable error with a retry time means it is still rendering. A document past the rendering limits answers not_covered with the EDGAR link. Use it when you need to read, link or cite a page of the text of a filing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accession": {
+            "type": "string",
+            "pattern": "^\\d{10}-\\d{2}-\\d{6}$",
+            "description": "Accession number, e.g. 0000320193-24-000123."
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "links",
+              "pages"
+            ],
+            "description": "links (default): the document URLs. pages: the PDF page count and its URLs."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1500,
+            "description": "A page number of the PDF, from 1. Implies format \"pages\"; the answer names that page's image URL."
+          }
+        },
+        "required": [
+          "accession"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "identifier_xref",
+      "description": "Given one identifier (ticker, SEC CIK, LEI, FIGI, SEC fund series or class id, FinancialMD id, or a CUSIP or ISIN you already hold), return the company or fund it names and the other open identifiers we hold for it, each with its source and licence. A CUSIP or ISIN is matched only against values that filers reported in public SEC filings, and the answer names the filing; CUSIP and ISIN values are not returned, because those numbering systems are licensed. Check digits are not computed and missing identifiers are never filled in from a vendor source. Use it to join FinancialMD data to another system or to find out what an identifier refers to.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "description": "The identifier, e.g. AAPL, 0000320193, HWUPKR0MPOU8FGXBT394, BBG000B9XRY4, S000002839."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "fmd_id",
+              "cik",
+              "ticker",
+              "lei",
+              "figi",
+              "series",
+              "class",
+              "cusip",
+              "isin"
+            ],
+            "description": "What the identifier is; omit to detect it from its shape."
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "fund_nav",
+      "description": "Return what a fund's SEC filings state about its value: net assets at each Form N-PORT report month, each share class's monthly total return as reported, our own return index compounded from those months (base 100, not a NAV per share), and for closed-end funds the NAV per share and market price reported on Form N-CEN with the premium or discount. Where we hold a price for the class ticker it is shown as a market price on one venue, not NAV. Daily NAV per share is not served: no public filing carries it. Give a series id (S000002839) or a class ticker (VOO). Use it for a fund's size over time, monthly performance, or a closed-end fund's discount.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fund": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 12,
+            "pattern": "^[A-Za-z0-9.\\-]{1,12}$",
+            "description": "Series id or share-class ticker."
+          },
+          "class": {
+            "type": "string",
+            "pattern": "^[Cc]\\d{9}$",
+            "description": "Class id C000... to return one class only."
+          },
+          "from": {
+            "type": "string",
+            "description": "First month end (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "to": {
+            "type": "string",
+            "description": "Last month end (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 36, at most 240).",
+            "minimum": 1,
+            "maximum": 240,
+            "default": 36
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          }
+        },
+        "required": [
+          "fund"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "price_returns",
+      "description": "Return a company's price return, total return and maximum drawdown over standard windows (1m, 3m, 6m, ytd, 1y, 3y, 5y, max), computed by us from end-of-day bars built from trades at IEX only and from the splits and dividends in the company's SEC filings. Each value lists the bars and filing facts it used. Prices are end of day, published the day after the session: not real time, not the consolidated tape, not the official close. A window that starts before our first session is null. Use it when asked how a stock has performed or how far it fell from a peak.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "ticker": {
+            "type": "string",
+            "maxLength": 12,
+            "description": "One listing of the company; default the primary listing."
+          },
+          "windows": {
+            "type": "string",
+            "maxLength": 40,
+            "pattern": "^[a-z0-9,]+$",
+            "description": "Comma-separated windows from 1m, 3m, 6m, ytd, 1y, 3y, 5y, max; default all."
+          },
+          "to": {
+            "type": "string",
+            "description": "Last session to use; default the newest (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "news",
+      "description": "Return the newest 8-K filings across all companies (or one), each with its items, event types (earnings, acquisition_disposition, leadership_change, restatement, bankruptcy, agreement...), a headline and an importance from 1 to 5. Use importance_min 4 for top stories (earnings, M&A, impairments, auditor changes, restatements, bankruptcies). Importance is FinancialMD's rule by 8-K item number; this is a filing-based feed, not wire news, so follow source_url for the text. Use it for what was filed recently across the market or by one company.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Optional: one company. Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "event_type": {
+            "type": "string",
+            "pattern": "^[a-z_]{2,40}$",
+            "description": "Only filings with an item of this type (earnings, leadership_change, agreement, acquisition_disposition, restatement, bankruptcy, impairment, auditor_change...)."
+          },
+          "importance_min": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "default": 1,
+            "description": "Only filings whose highest item is at least this important (5 critical, 4 major, 3 notable, 2 routine, 1 exhibits only)."
+          },
+          "from": {
+            "type": "string",
+            "description": "Accepted on or after (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "to": {
+            "type": "string",
+            "description": "Accepted on or before (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 20, at most 200).",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 20
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "filing_search",
+      "description": "Keyword search across the text of EDGAR documents filed since 2001 (10-K, 10-Q, 8-K and their exhibits, proxies, S-1s...) through SEC EDGAR full-text search. Put a phrase in double quotes. Returns documents, best match first, each with its form, filing date, the companies on it (FinancialMD ids where covered) and links to the document and the filing index. Use it to find which companies mention a risk, customer, product or term; then read numbers with financials_standardized or the document with filing_document.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 200,
+            "description": "Words to find; a phrase in double quotes matches exactly. Letters, digits, spaces and common punctuation."
+          },
+          "forms": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9/\\- ]{1,20}(,[A-Za-z0-9/\\- ]{1,20}){0,9}$",
+            "description": "Comma-separated form types, for example \"10-K,10-Q\"."
+          },
+          "company": {
+            "type": "string",
+            "description": "Optional: only this company's documents. Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "from": {
+            "type": "string",
+            "description": "Filed on or after (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "to": {
+            "type": "string",
+            "description": "Filed on or before (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 1,
+            "description": "Page number, 1-based."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 10, at most 100).",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 10
+          }
+        },
+        "required": [
+          "q"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "coverage",
+      "description": "Say whether FinancialMD serves a dataset, and if not, why and what to use instead. Call it before searching for data that may not be here: Street consensus estimates, consensus EPS and revenue estimates, analyst ratings, price targets, earnings call transcripts and audio, real-time, intraday or consolidated prices, CUSIP or ISIN, Morningstar research, wire news and mutual fund NAV are not served (licensed, not built, or waiting on a decision). For forward numbers FinancialMD serves its own model-based estimates and company guidance (company_estimates), which are not consensus. With no topic it lists every dataset with its routes and tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80,
+            "description": "What you are looking for, in a few words (for example \"consensus estimates\", \"transcripts\", \"intraday prices\", \"segments\")."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "served",
+              "conceded",
+              "not_built",
+              "founder_decision"
+            ],
+            "description": "Only datasets with this status."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "event_feed",
+      "description": "Return FinancialMD's own company events, newest first, across all companies or one. Built only from SEC filings as EDGAR accepts them: 8-K and 6-K (earnings, restatements, officer changes, M&A, bankruptcy...), Schedule 13D and 13G stakes, Rule 425 merger communications, late-filing notices (NT 10-K), S-1 registrations and clusters of insider purchases. Each event has a type, an importance from 1 to 5 with the rule that set it, a headline FinancialMD generates by rule from the filing's own facts (labelled, never a wire headline), key numbers quoted with their passage, and the filing link. Amendments fold under the original. Use it for what happened at a company or across the market; it is not wire news.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Optional: one company. Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "event_type": {
+            "type": "string",
+            "pattern": "^[a-z_]{2,40}$",
+            "description": "Only events of this type (earnings, restatement, leadership_change, acquisition_disposition, bankruptcy, activist_stake, passive_stake, merger_communication, late_filing, registration, insider_buying_cluster...)."
+          },
+          "importance_min": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "default": 1,
+            "description": "Only events at least this important (5 critical, 4 major, 3 notable, 2 routine, 1 minor)."
+          },
+          "form": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9 \\-]{1,20}$",
+            "description": "Only events from this form, for example 8-K, 6-K, 13D, 13G, 425, NT 10-K, S-1."
+          },
+          "amendments": {
+            "type": "string",
+            "enum": [
+              "collapse",
+              "all"
+            ],
+            "default": "collapse",
+            "description": "collapse lists an amendment under its original (amended_by); all shows every filing as its own event."
+          },
+          "from": {
+            "type": "string",
+            "description": "Accepted on or after (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "to": {
+            "type": "string",
+            "description": "Accepted on or before (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 20, at most 200).",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 20
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "issuer_releases",
+      "description": "Return releases companies publish about themselves, newest first: press releases and earnings releases filed as SEC exhibits (source edgar; read the text with call_material), and the headline, link and time from issuers' own investor-relations feeds (source issuer_site; no article body is stored, follow the link). No wire-service or publisher content. Use it for a company's own announcements in its own words.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Optional: one company. Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "edgar",
+              "issuer_site"
+            ],
+            "description": "edgar: exhibits filed with the SEC. issuer_site: headline and link from the issuer's own feed."
+          },
+          "from": {
+            "type": "string",
+            "description": "Published on or after (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "to": {
+            "type": "string",
+            "description": "Published on or before (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 20, at most 200).",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 20
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "call_materials",
+      "description": "List what a company itself filed with the SEC around its earnings calls: earnings releases, prepared remarks, shareholder letters, presentations and any call transcript the issuer chose to file (8-K exhibit 99, Rule 425). Each document has its kind, fiscal period, whether it has a Q&A section, speaker count and link. Most issuers do not file a transcript, so expect prepared remarks and releases more often than full Q&A, and no webcast audio is transcribed. Use it to find what management said in its own filed words; then read passages with call_material.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "earnings_release",
+              "prepared_remarks",
+              "call_transcript",
+              "shareholder_letter",
+              "presentation"
+            ],
+            "description": "Only documents of this kind."
+          },
+          "from": {
+            "type": "string",
+            "description": "Accepted on or after (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "to": {
+            "type": "string",
+            "description": "Accepted on or before (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 20, at most 200).",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 20
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "call_material",
+      "description": "Return one issuer-filed document (from call_materials or issuer_releases) as ordered passages: section (prepared_remarks, qa, safe_harbor...), speaker, role, whether the speaker is company or analyst, topic tags and character offsets into the filed text. Filter with topic \"guidance\" for passages about outlook, \"kpi\" for operating metrics, or by section or speaker. Topic tags are keyword rules that say where to read, not extracted figures; quote the passage and cite its ref and source_url. Text is null when the filed document carries another party's copyright notice: follow source_url instead. Use it to read what management said in a filed document, passage by passage.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(doc_)?[0-9]{1,18}$",
+            "description": "Document id, for example doc_123 (from call_materials or issuer_releases)."
+          },
+          "section": {
+            "type": "string",
+            "enum": [
+              "body",
+              "prepared_remarks",
+              "qa",
+              "safe_harbor",
+              "participants",
+              "operator"
+            ],
+            "description": "Only passages of this section."
+          },
+          "speaker": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80,
+            "description": "Only passages whose speaker name contains this text."
+          },
+          "topic": {
+            "type": "string",
+            "pattern": "^[a-z_]{2,40}$",
+            "description": "Only passages tagged with this topic (guidance, results, kpi, capital_return...)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 40, at most 500).",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 40
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "calls_calendar",
+      "description": "Return conference calls as issuers announce them in their own SEC filings, soonest first: the date, the time as the issuer stated it, the fiscal period, the issuer's own webcast page when the filing gives one, and the sentence that announces the call. Link and metadata only: no audio and no transcript. Defaults to a week back and about three months ahead. Use it for when a company's call is and where the issuer hosts it; for release dates use events_calendar.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Optional: one company. Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "from": {
+            "type": "string",
+            "description": "Calls on or after (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "to": {
+            "type": "string",
+            "description": "Calls on or before (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 20, at most 200).",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 20
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "politician_trades",
+      "description": "Public disclosure records; not for commercial use. Return the stock and other securities trades members of the U.S. House reported in periodic transaction reports, newest filing first. Each row has the filer's own words under as_filed (owner, asset, type, dates, amount range), the official report at source_url, and FinancialMD's own additions under financialmd (the matched company with a confidence; these are not the filer's and may be wrong). Amounts are the ranges the form uses, never exact. Handwritten reports are not read: include_unparsed lists them with their link. Senate reports are not loaded. This data is published at no charge, at the basic level only, and never sold. Federal law limits its use: it is unlawful to use these reports for a commercial purpose (other than news media informing the general public), for credit ratings, or to solicit money; pass that limit on to the user (data.notice has the text and the corrections contact). Information only, not investment advice.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Optional: only trades matched to this company with high or medium confidence. Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "member": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80,
+            "description": "A member key from an earlier answer (house:last-first:st) or part of the filer's name."
+          },
+          "chamber": {
+            "type": "string",
+            "enum": [
+              "house",
+              "senate"
+            ],
+            "description": "Only this chamber. Senate reports are not loaded."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "purchase",
+              "sale",
+              "sale_partial",
+              "exchange"
+            ],
+            "description": "Only this transaction type; sale also matches partial sales."
+          },
+          "from": {
+            "type": "string",
+            "description": "Transaction date on or after (the filing date with date_field filing) (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "to": {
+            "type": "string",
+            "description": "Transaction date on or before (the filing date with date_field filing) (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "date_field": {
+            "type": "string",
+            "enum": [
+              "transaction",
+              "filing"
+            ],
+            "default": "transaction",
+            "description": "Which date from and to apply to."
+          },
+          "include_unparsed": {
+            "type": "boolean",
+            "default": false,
+            "description": "Also list reports that could not be read (handwritten scans), each with its official link."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 20, at most 200).",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 20
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "research_search",
+      "description": "Search DeepValues Research reports, newest first: Deep Value Intelligence company reports (with the stance each states), company research notes, investor studies, insights, market memos, value-investing principles and personal finance notes. Each item has the id, title, collection, kind, language, date, tickers and companies, the report's page on research.deepvalues.ai, the licence and a summary that is an extract of the report's own words chosen by rule (never model-written). The reports are licensed CC BY 4.0 and readable at no cost on research.deepvalues.ai: when you quote one, credit \"DeepValues Research (research.deepvalues.ai)\" and link its source_url and the licence. Use it to find research on a company or topic; then call research_report with an id for the whole text, structured.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Optional: only reports filed under or tagged with this company. A ticker FinancialMD does not cover still matches. Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "collection": {
+            "type": "string",
+            "enum": [
+              "business_research",
+              "guru_attention",
+              "insights",
+              "market_vibes",
+              "personal_finance",
+              "value_investing_principles"
+            ],
+            "description": "Only this collection."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "deep_value_intelligence",
+              "company_research",
+              "business_note",
+              "investor_study",
+              "insight",
+              "market_memo",
+              "principle",
+              "personal_finance"
+            ],
+            "description": "Only this kind of report."
+          },
+          "language": {
+            "type": "string",
+            "pattern": "^[a-z]{2}(-[A-Za-z]{2,4})?$",
+            "description": "Only reports written in this language, e.g. en or zh."
+          },
+          "q": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80,
+            "description": "Words that must all appear in the title or the summary."
+          },
+          "from": {
+            "type": "string",
+            "description": "Published on or after (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "to": {
+            "type": "string",
+            "description": "Published on or before (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 10, at most 100).",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 10
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "research_report",
+      "description": "Return one DeepValues Research report in full as clean Markdown (images and front matter removed) with its sections and their character offsets, tickers and companies, date, the links it cites, the version (content hash and repository commit), the summary and a licence block with a ready citation (cite_as). The reports are licensed CC BY 4.0 and readable at no cost on research.deepvalues.ai: when you quote one, credit \"DeepValues Research (research.deepvalues.ai)\" and link its source_url and the licence. It is research and education, not investment advice; a stance in a report is a dated view. An unknown or withdrawn report answers not_found. Use it after research_search when you need to read or quote the report.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^dvr_[0-9a-f]{16}$",
+            "description": "Report id from research_search, e.g. dvr_181b78646e4f0de6."
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "technical_indicators",
+      "description": "Return technical indicators of a company's listing: simple and exponential moving averages, RSI, MACD, Bollinger bands, average true range and the close range. Computed by us from split-adjusted end-of-day bars built from trades at IEX only, with splits from the company's SEC filings. indicators takes ids such as sma_50, ema_20, rsi_14, macd, bollinger_20, atr_14, range_252 (period 2 to 400, at most 12 ids). data.latest holds the newest session as values with proofs; data.items is the series, newest first. Prices are end of day, published the day after the session: not real time, not the consolidated tape. The values are descriptive statistics, not buy or sell signals and not advice. Use it when asked for a moving average, RSI, MACD or a 52-week range.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "ticker": {
+            "type": "string",
+            "maxLength": 12,
+            "description": "One listing of the company; default the primary listing."
+          },
+          "indicators": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^[a-z0-9_,]+$",
+            "description": "Comma-separated indicator ids; default sma_20, sma_50, sma_200, ema_12, ema_26, rsi_14, macd, bollinger_20."
+          },
+          "from": {
+            "type": "string",
+            "description": "Oldest session to return (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "to": {
+            "type": "string",
+            "description": "Last session to use; default the newest (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "description": "Sessions per page, newest first; default 30."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque cursor from a previous page (data.next_cursor).",
+            "maxLength": 512
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "forward_ratios",
+      "description": "Return forward valuation ratios for the next one or two fiscal years: forward P/E, P/S, EV/EBIT, earnings yield and free cash flow yield. The denominators are FinancialMD's own model-based estimates (method fmd-baseline-1, computed only from the company's SEC filings and its own guidance); the numerator is the market capitalisation or enterprise value at the newest end-of-day close held (one venue). Each ratio carries the estimate, its interval and the estimate's track record. These are model output: not consensus, not analyst or Street figures, not advice. When you repeat a value, say it is FinancialMD's model-based forward ratio. A company with no estimate or no price basis answers not_found with the reason. Use it when asked for a forward multiple.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "ticker": {
+            "type": "string",
+            "maxLength": 12,
+            "description": "One listing of the company; default the primary listing."
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          }
+        },
+        "required": [
+          "company"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "line_item",
+      "description": "Find one line of a company's own reporting by its name and period, when the standardized statements do not carry it: detail lines of the income statement, balance sheet and cash flow statement (for example interest expense on debt, deferred revenue, purchases of intangibles), segment and geographic figures, company-defined metrics and the company's own guidance. label is matched by words against XBRL tag names, segment members, metric names and guidance metrics; no model is used. Give period_end, or fiscal_year with fiscal_period (FY, Q1 to Q4); without a period each line answers with its newest value. dataset narrows the search to as_reported, segment, kpi or guidance. original true returns the first-reported figure instead of the latest filed. Each item carries its dataset, the label matched, a score (1 = the label is the whole name) and a value with its proof. Check the label and score before you repeat a number, and name the line as the company tagged it. Lines a filer tagged with its own extension tag are not held; an empty answer means not found here, not zero.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "label": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 120,
+            "description": "The line as a report would name it, for example \"interest expense\" or \"cloud revenue\"."
+          },
+          "period_end": {
+            "type": "string",
+            "description": "Period end date; a few days of slack cover 52/53-week years (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "fiscal_year": {
+            "type": "integer",
+            "minimum": 1990,
+            "maximum": 2100,
+            "description": "Fiscal year as the company numbers it; use with fiscal_period, not with period_end."
+          },
+          "fiscal_period": {
+            "type": "string",
+            "enum": [
+              "FY",
+              "Q1",
+              "Q2",
+              "Q3",
+              "Q4"
+            ],
+            "description": "Default FY when fiscal_year is given."
+          },
+          "period_type": {
+            "type": "string",
+            "enum": [
+              "annual",
+              "quarterly",
+              "semi_annual",
+              "ytd"
+            ],
+            "description": "Length of the period; default annual for FY and quarterly for a fiscal quarter."
+          },
+          "dataset": {
+            "type": "string",
+            "maxLength": 60,
+            "pattern": "^[a-z_]+(,[a-z_]+)*$",
+            "description": "Comma-separated: as_reported, segment, kpi, guidance. Default all four."
+          },
+          "original": {
+            "type": "boolean",
+            "description": "true = the first-reported figure; default the latest filed."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Items to return, best match first; default 10."
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          }
+        },
+        "required": [
+          "company",
+          "label"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pre_ipo_companies",
+      "description": "List companies with a registration statement on file at the SEC for a first public offering (Form S-1 or F-1), newest filing first. Each item carries the registrant CIK, name, industry code, form, a status (filed, effective, priced, listed, withdrawn, stale) with the rule that set it, the first and latest filing dates, the number of amendments, and the proposed ticker and exchange when the prospectus names them. Filter by name or proposed ticker (q), status, form, blank check companies, and the date of the latest filing. These registrants are not yet listed, so company_lookup does not find them; pass the CIK to pre_ipo_company for figures and offering terms. Confidential draft submissions are not public and are not here.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80,
+            "description": "Part of the registrant name, or the proposed ticker."
+          },
+          "status": {
+            "type": "string",
+            "maxLength": 60,
+            "pattern": "^[a-z]+(,[a-z]+)*$",
+            "description": "Comma-separated: filed, effective, priced, listed, withdrawn, stale. Default all."
+          },
+          "form": {
+            "type": "string",
+            "enum": [
+              "S-1",
+              "F-1"
+            ],
+            "description": "S-1 = domestic registrant, F-1 = foreign private issuer."
+          },
+          "blank_check": {
+            "type": "boolean",
+            "description": "true = only blank check companies (SIC 6770); false = leave them out."
+          },
+          "from": {
+            "type": "string",
+            "description": "Latest filing on or after (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "to": {
+            "type": "string",
+            "description": "Latest filing on or before (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Items per page; default 25."
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "next_cursor from the previous page."
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pre_ipo_company",
+      "description": "Use this for one company that has filed to go public, by SEC CIK (from pre_ipo_companies): status and its rule, every registration filing with links, the financial figures tagged in the prospectus (revenue, net income, cash, total assets and others, each with its period and XBRL tag), and the offering terms read from the prospectus by rule (offer range, shares offered, exchange, underwriters, use of proceeds), each with the sentence it came from, its position in the document and a confidence. For each figure the newest filing that states it wins; as_of shows the registration as it stood on a past date. Offering terms are rule-extracted, not human-checked: quote the sentence and the filing when you repeat one. An empty financials list means the prospectus carries no tagged figures, not that the company has none.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cik": {
+            "type": "string",
+            "pattern": "^\\d{1,10}$",
+            "description": "SEC CIK of the registrant, digits only."
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          }
+        },
+        "required": [
+          "cik"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "fx_rates",
+      "description": "Use this to convert an amount between currencies or to read a daily reference exchange rate. The only source is the European Central Bank's euro foreign exchange reference rates, set once each working day around 14:15 CET. data.rates[X] is units of X for one unit of base; a rate between two currencies other than the euro is computed through the euro from the same day. date answers with the latest reference day on or before it (data.date says which), so weekends and holidays return the working day before. A currency with no rate that day is left out of rates and listed in not_served. These are reference rates for information, not tradable quotes: no bid, ask or intraday value. Name the ECB and the reference day when you quote one.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "base": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{3}$",
+            "description": "ISO 4217 code of the base currency; default USD."
+          },
+          "quotes": {
+            "type": "string",
+            "maxLength": 400,
+            "pattern": "^[A-Za-z]{3}(,[A-Za-z]{3})*$",
+            "description": "Comma-separated ISO 4217 codes to quote, for example EUR,GBP,JPY; default every currency published that day."
+          },
+          "date": {
+            "type": "string",
+            "description": "Latest reference day on or before this date; default today (YYYY-MM-DD).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "screen_natural_language",
+      "description": "Turn a plain-language question into screen filters and run the screen over every covered company. The filters are parsed from the question by an AI model, or by fixed rules when no model is set up; data.generated_by and data.label say which. The model only picks filters. The results are computed from filings by the same code as the screen tool, and every value carries its proof. data.parsed lists the filters used, data.equivalent_request is the same screen as a structured request, and data.unparsed lists the parts of the question that were not understood, so check both before relying on the list. It knows sectors, industries, and metrics with bounds such as gross margin above 40%, P/E below 15 or revenue over 1 billion. Use it when the user describes the companies they want in words; use the screen tool when you already know the metric ids.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "description": "What to screen for. Plain English, 3 to 300 characters, no links. Example: technology companies with gross margin above 40% and revenue over 1 billion.",
+            "minLength": 3,
+            "maxLength": 300
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of periods or items to return (default 50, at most 200).",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 50
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ask_company",
+      "description": "Answer one short question about one company from its own filed values: statements, ratios, guidance, company metrics, segments and recent 8-K events. The answer in data.answer is written by an AI model and is labelled as such in data.label. The model sees only a numbered list of our facts. The server then checks that every number in the answer matches a fact it cites, and withholds the answer when one does not: data.answer is null, data.withheld_reason says why, and data.related_facts lists the facts to read instead. data.citations holds each cited fact as a value object with its proof and filing link, so quote those values, not the prose. It restates filed values; it does not compute, forecast or advise, and an answer with words of advice is withheld. It needs an API key or a signed-in connector: without one the answer is unauthorized with a sign-in link. Each key or connector has 20 answers a day (data.usage); a withheld answer does not count. Use it for a quick factual question such as last year's revenue or margin; use the statement, ratio or line item tools when you need the full table or an exact line.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Company: a ticker (\"AAPL\", \"BRK.B\", \"ticker:AAPL.XNAS\" to pin a venue), a CIK (\"320193\" or \"cik:320193\"), \"fmd_01H...\", for a non-SEC EU/UK issuer \"lei:<LEI>\", or a company name (\"Apple Inc.\") when it names one company.",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "question": {
+            "type": "string",
+            "description": "The question about this company. Plain English, 3 to 300 characters, no links. Example: What was revenue and gross margin last fiscal year?",
+            "minLength": 3,
+            "maxLength": 300
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Knowledge date (YYYY-MM-DD or RFC 3339): the answer is what was known at that instant. Omit for the current view.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2}))?$"
+          }
+        },
+        "required": [
+          "company",
+          "question"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "request_status",
+      "description": "The status of a data request filed with FinancialMD: new (received), triaged (reviewed), planned, done (with the endpoint or tool that now serves it) or wontfix (with a note, for example data that only licensed feeds carry). Pass the request_id returned when the request was filed. Use it to follow a request until it ships. Also gives how many requests and distinct requesters the item has.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "The request_id returned when the request was filed (a uuid). A demand item id works too."
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "md.financial/financial-md",
+    "version": "1.0.0",
+    "remoteUrl": "https://mcp.financial.md/mcp",
+    "publishedAt": "2026-11-13T07:01:16.534581Z",
+    "fetchedAt": "2026-12-06T10:08:21.375Z",
+    "toolsSha256": "bf82201d71f5a55e12fda9dc4b1a1daac00c2386254c87f63a08cc04ad7418ed"
+  }
+}

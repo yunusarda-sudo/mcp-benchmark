@@ -1,0 +1,698 @@
+{
+  "$schema": "../schema.json",
+  "name": "com.gaduin/gaduin",
+  "title": "Gaduin",
+  "category": "Design, UI & 3D Media",
+  "description": "Read-only flight, train, airport and chokepoint status plus prediction markets on transport delays.",
+  "tools": [
+    {
+      "name": "list_markets",
+      "description": "List prediction markets on real-world transport outcomes (flight delays, train punctuality, ship arrivals, weekly ship counts through maritime chokepoints, airport flight counts), filtered by status (OPEN by default; CLOSED, SETTLED or CANCELLED for past ones), category and a free-text query matched against the route, flight number, airline, airport codes and vehicle. Returns total (every market the filters match), returned (how many this page holds: the first limit of them, earliest close time first) and each returned market's id, link, category, question, route, outcomes with current prices, volume, close time and, once settled, the outcome it settled on.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "FLIGHT",
+              "TRAIN",
+              "SHIP"
+            ],
+            "description": "Filter to one transport category. Omit to get all."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "OPEN",
+              "CLOSED",
+              "SETTLED",
+              "CANCELLED"
+            ],
+            "description": "Filter by market status: OPEN (trading), CLOSED (awaiting settlement), SETTLED or CANCELLED. Defaults to OPEN."
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Free text such as AA1, JFK, Paddington or Suez. Omit to match every market the other filters match."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Max number of markets to return (1-100). Defaults to the server's page size."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_market",
+      "description": "One market by id or slug: its question, the rule it settles on, route, outcomes with current prices, volume, close time, status and, once settled, the outcome it settled on, with a link to its page.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Market UUID, or the slug from a gaduin.com/markets/<slug> link."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_market_price_history",
+      "description": "How a market's prices moved: up to 180 timestamped points, oldest first, each with one price per outcome (in outcome order, 0 to 1). Shows how the market's view of an outcome changed over its life, including for closed and settled markets. The history reads a market's most recent 2,000 trades: when it has more, truncated is true and the series starts at starts_at, not at the market's open.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Market UUID, as list_markets and get_market return it."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_flight_status",
+      "description": "Current status of a flight by number (e.g. AA1 or AAL1). Returns the canonical flight number and the leg its gaduin.com flight page answers with (today's leg in its own time zone, else the active leg nearest now, else the latest one; with date, that service date's leg), with its role (current: left and not landed, inside its arrival horizon; next: not yet left; latest: landed on record or observed landing with observed_landing, cancelled, no arrival recorded, unconfirmed or past due with nothing recorded), its status (arrival_not_recorded once it left and no arrival was recorded by its scheduled arrival plus 6 hours, else its recorded departure plus 24 hours; timing is then null), status_basis departure_report_only when the departure airport alone reports that status and no arrival record confirms it (say so: a cancellation is then as reported at departure, not a confirmed outcome; absent otherwise), with it observed_landing (coverage observed) when the aircraft's own position reports place the flight's landing at its arrival airport between earliest_utc and latest_utc (say it was observed landing then; it is no official arrival time and carries no delay or verdict; absent otherwise and once an arrival is on record), whether sources disagree on its outcome, its timing, delay in minutes and on-time or delayed verdict under the late rule, its departure and arrival times in UTC and airport-local time with the time zone (the departure's actual_kind says whether its recorded time is the gate departure, the take-off or unspecified, and scheduled_kind whether its scheduled time is a gate time, a take-off time (the schedule-based estimate of the runway departure time that air traffic management works with, not an airline-published time) or unknown: a departure carries a delay and verdict only when both are of the same kind; a take-off against a gate schedule carries takeoff_gap_minutes instead, which includes taxi time and is never a delay, so say \"took off at\", never late or on time), the leg's own last update time (the later of its last read and its observed landing's latest_utc; null when none), the aircraft type, registration and ICAO 24-bit address recorded for the operating flight's own leg (each null when not on record; always null on a codeshare listing), a link to the flight page and, when one is open, a link to the prediction market that page links (this leg's until it leaves, else the next upcoming leg's, with that leg's service date). on_record is true. It also returns observed: the flights read off positions reported by aircraft transponders under the flight number's broadcast callsign (matched_by callsign, with the callsigns tried; an airline whose callsigns do not follow its flight numbers shows nothing there) whose takeoff, else landing, starts within the leg's service date in its own time zone; each takeoff and landing is a bracket, not a gate time, and never fills or grades any time, delay or verdict above. observed is null when that day has not begun, lies beyond the 89 days observed flights are kept or no airline is known for the number; null with observed_unavailable true when it could not be read. A flight with no operation on record (with date, none on that service date) answers on_record false with airline, url, leg, market and generated_at null and the flights observed under its callsign on date read as a UTC date, else in the last 2 UTC days; with none observed either, it is not found.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "number"
+        ],
+        "properties": {
+          "number": {
+            "type": "string",
+            "description": "Flight number: airline IATA or ICAO code plus number, e.g. AA1."
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "Service date YYYY-MM-DD (the departure's local date) to answer for that day's operation instead of the headlined one; from 400 days back to 3 days ahead. For a flight not on record, the UTC date its observed flights are read for."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_flight_history",
+      "description": "How often a flight has been late over the last 30 days, or the last days days (up to 400, the record's reach). Returns n (arrivals graded against a published arrival schedule) with its on-time and late counts, ungraded_arrivals (landings with no published schedule to grade), cancelled and diverted counts, operations (n + cancelled + diverted, the base for shares), unconfirmed legs left out, the window (shorter when the record limit cut it), the late rule with its minute threshold, and a link to the flight page on gaduin.com.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "number"
+        ],
+        "properties": {
+          "number": {
+            "type": "string",
+            "description": "Flight number: airline IATA or ICAO code plus number, e.g. AA1."
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 400,
+            "description": "History window in days (1-400); defaults to 30. window reports the span actually covered."
+          }
+        }
+      }
+    },
+    {
+      "name": "search_flights",
+      "description": "Today's departures on record from an airport (airport-local day; date picks another local day), optionally only those to one destination (an airport code, or a city matched as whole words) or flown by one airline: finds flights without knowing their number. coverage is on_record: the counts cover the flights on record for this airport today, not its full schedule. Counts over the matching flights: departed_today (a departure is recorded and the flight is not cancelled), past_due_not_reported (not cancelled, no recorded departure, scheduled at or before now_utc), still_to_depart (not cancelled, no recorded departure, scheduled after now_utc) and cancelled_today. flights lists the still-to-depart ones, never a cancelled one (scope day lists every matching flight of the day instead, departed and cancelled ones included; total counts the flights the scope lists, returned how many this answer holds): number, operating flight for codeshares, destination, scheduled, estimated and actual departure in UTC, status, delay in minutes from the scheduled time, verdict (delayed means more than late_threshold_minutes plus the airport's taxi_allowance_minutes; a recorded departure is not_graded with a null allowance or more than 60 minutes before its schedule), a link to its flight page and, when one is open, to its market. Without an airline filter, codeshare listings of one flight count once. The result links the gaduin.com page of the route when the destination is one airport with flights on record today, else the departure airport's page.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "from"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Departure airport. Airport IATA code (e.g. LHR) or ICAO code (e.g. EGLL)."
+          },
+          "to": {
+            "type": "string",
+            "description": "Destination airport IATA or ICAO code, or city name (e.g. JFK, KJFK or New York)."
+          },
+          "airline": {
+            "type": "string",
+            "description": "Airline IATA or ICAO code (e.g. BA or BAW)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Max flights to return (1-50). Defaults to 20."
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "Departure airport-local date YYYY-MM-DD, within the last 400 days or ahead. Defaults to the airport's today."
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "upcoming",
+              "day"
+            ],
+            "description": "upcoming (default) lists the still-to-depart flights; day lists every matching flight scheduled to depart that local day (with no schedule, departed on it), departed and cancelled ones included."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_airline_stats",
+      "description": "An airline's last 30 days of the flights on record that it operates itself (coverage on_record: the flights on record, not its full schedule): arrivals graded against a published schedule, on-time and late counts, the on-time share, median and 90th-percentile arrival delay (all three only from 20 graded arrivals), landings left ungraded, cancellations, diversions, routes flown, up to five most and least delayed flights, the late rule, and a link to its airline page on gaduin.com.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Airline IATA code (e.g. BA) or ICAO code (e.g. BAW)."
+          }
+        }
+      }
+    },
+    {
+      "name": "list_flight_disruptions",
+      "description": "Flights on record leaving, on its local today, an airport whose own departures board GADUIN reads, that are cancelled or late now (coverage on_record: not every flight). Late means departed, or published to depart, more than late_threshold_minutes plus the airport's taxi allowance after the schedule its board shows, and not yet landed; an airport with no measured allowance lists only cancellations. Each physical flight appears once under its operating flight number, with designators listing every number it is sold under, its airports, scheduled departure in UTC, status (cancelled or delayed), delay in minutes and a link to its flight page. Cancellations first, then the longest delay. total counts every such flight; the list holds at most the worst 1,000 (truncated says when total exceeds them) and returned is how many this answer holds (at most limit). partial means some covered airport could not be read, so its flights may be missing from the list and the total.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Max flights to return, worst first (1-1000). Defaults to 100."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_flight_position",
+      "description": "Where a flight is now: finds the aircraft broadcasting the flight number's callsign (the operating airline's ICAO code followed by the number) and returns its latest reported position: latitude, longitude, barometric altitude, ground speed, course, whether it reported being on the ground, its callsign, its ICAO 24-bit address, when it was reported and its age in seconds. The aircraft is named only when exactly one aircraft's latest report (received in the last 15 minutes) carries the callsign; otherwise position is null with a reason (callsign_unknown, not_broadcasting or ambiguous_callsign), never a guess. live is false for a position more than 180 seconds old. Positions are what the aircraft's own transponder broadcast, picked up by ground receivers and relayed to GADUIN with a delay, so reported_at_utc, not the time of the request, is when the aircraft was there; where no receiver hears the aircraft (over oceans and remote land) there is no position for that stretch.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "number"
+        ],
+        "properties": {
+          "number": {
+            "type": "string",
+            "description": "Flight number: airline IATA or ICAO code plus number, e.g. AA1."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_flight_track",
+      "description": "For each operation of a flight number on one service date, every position recorded for the aircraft flying it from its departure until its arrival was recorded, oldest first, each with latitude, longitude, barometric altitude, course and whether it is contested (the aircraft was flying for another operation at the same time as far as GADUIN can tell). Each operation carries its status, with status_basis departure_report_only when the departure airport alone reports it and no arrival record confirms it. GADUIN follows the aircraft of some operations only: the others have track null and reason not_tracked. An operation not yet departed, or departed with no position recorded yet, has an empty points list. Positions are what the aircraft's own transponder broadcast, picked up by ground receivers and relayed to GADUIN with a delay, so reported_at_utc, not the time of the request, is when the aircraft was there; where no receiver hears the aircraft (over oceans and remote land) there is no position for that stretch.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "number",
+          "date"
+        ],
+        "properties": {
+          "number": {
+            "type": "string",
+            "description": "Flight number: airline IATA or ICAO code plus number, e.g. AA1."
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "Service date YYYY-MM-DD, as get_flight_status reports it. Operations from the last 30 days and the next 3 are on record."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_aircraft_position",
+      "description": "The latest position on record for the aircraft with this ICAO 24-bit address, however old: latitude, longitude, barometric altitude, ground speed, course, on-ground state and callsign (both null unless reported in the last 15 minutes), when it was reported and its age in seconds. live is true only when it is at most 180 seconds old, two of GADUIN's 90-second reading intervals; an older position is the latest on record, not where the aircraft is now. Not found when no position of the aircraft was recorded in the last 90 days. Positions are what the aircraft's own transponder broadcast, picked up by ground receivers and relayed to GADUIN with a delay, so reported_at_utc, not the time of the request, is when the aircraft was there; where no receiver hears the aircraft (over oceans and remote land) there is no position for that stretch.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "icao24"
+        ],
+        "properties": {
+          "icao24": {
+            "type": "string",
+            "description": "The aircraft's ICAO 24-bit address as six hex digits, e.g. 4ca7b2 (get_flight_status reports it under aircraft)."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_aircraft_track",
+      "description": "Every position recorded for an aircraft from from to to, both inclusive, oldest first; nothing is cut. The window may span at most 6 hours and must start within the last 90 days; a longer or older window is refused, so read a longer stretch window by window. GADUIN reads every aircraft's position once every 90 seconds and keeps a point only when the reported position time moved, so points are typically 90 seconds apart, with gaps where no receiver heard the aircraft; aircraft of flights GADUIN follows are read every 5 seconds for about 40 minutes either side of their scheduled arrival, so their points are denser there. Nothing is thinned. Positions are what the aircraft's own transponder broadcast, picked up by ground receivers and relayed to GADUIN with a delay, so reported_at_utc, not the time of the request, is when the aircraft was there; where no receiver hears the aircraft (over oceans and remote land) there is no position for that stretch.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "icao24",
+          "from",
+          "to"
+        ],
+        "properties": {
+          "icao24": {
+            "type": "string",
+            "description": "The aircraft's ICAO 24-bit address as six hex digits, e.g. 4ca7b2 (get_flight_status reports it under aircraft)."
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Start of the window: an ISO-8601 time with a UTC offset, e.g. 2026-11-13T12:00:00Z; within the last 90 days."
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time",
+            "description": "End of the window, after from and at most 6 hours later, in the same form."
+          }
+        }
+      }
+    },
+    {
+      "name": "list_aircraft_in_area",
+      "description": "Every aircraft whose latest reported position lies inside a box (edges included) and is at most 180 seconds old (live), each as get_aircraft_position reports it, nearest the box's centre first (ties by icao24, so a limit always keeps the same ones). An aircraft whose latest position is older, or lies outside the box, is not listed. total counts them all; truncated is true when the limit cut the farthest from the centre. Sides are at most 10 degrees of latitude and of longitude; latitudes beyond 85.05112878 degrees north or south are outside the area index, so a box may not reach past them and an aircraft there is never listed. Positions are what the aircraft's own transponder broadcast, picked up by ground receivers and relayed to GADUIN with a delay, so reported_at_utc, not the time of the request, is when the aircraft was there; where no receiver hears the aircraft (over oceans and remote land) there is no position for that stretch.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "bbox"
+        ],
+        "properties": {
+          "bbox": {
+            "type": "string",
+            "description": "The box as minLon,minLat,maxLon,maxLat in decimal degrees, e.g. -0.6,51.3,0.3,51.7: longitudes from -180 to 180, latitudes from -85.05112878 to 85.05112878, minLat below maxLat, each side at most 10 degrees; minLon greater than maxLon crosses the 180th meridian."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "description": "Max aircraft to return, nearest the centre first (1-500). Defaults to 100."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_observed_flights",
+      "description": "The flights of one UTC date read off positions reported by aircraft transponders under the flight number's broadcast callsign: the airline's ICAO designator and the number (matched_by callsign, with the callsigns tried). An airline whose callsigns do not follow its flight numbers returns nothing, and neither does a codeshare number. Each flight is one aircraft's observed takeoff and landing with the airport; each is a bracket (earliest_utc to latest_utc, at most 10 minutes apart), not a gate time, and a side not observed is null with reason not_observed. A flight belongs to the date its takeoff bracket starts in, or its landing's when no takeoff was observed. No schedule, delay or on-time verdict is given; get_flight_status has the recorded times. Airports where no position on the ground is received yield no takeoff or landing. A movement is provisional until the UTC hour of the position that completed it has ended and 20 more minutes have passed (at most 80 minutes): until then a late position can still narrow its bracket, settle or clear its callsign, or withdraw it. complete says whether every movement of the date has settled.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "number"
+        ],
+        "properties": {
+          "number": {
+            "type": "string",
+            "description": "Flight number: airline IATA or ICAO code plus number, e.g. AA1."
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "UTC date YYYY-MM-DD within the last 89 days. Defaults to today in UTC."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_airport_status",
+      "description": "How an airport is running today (airport-local day), with a link to its page on gaduin.com. departures: today's flights on record scheduled in the local day, each counted once, with coverage on_record (the counts cover the flights on record for this airport today, not its full schedule); of those due (scheduled at or before now) each is exactly one of on_time, delayed, cancelled, not_reported (no recorded departure yet) or not_graded (a recorded departure with a null allowance or more than 60 minutes before its schedule); decided = on_time + delayed + cancelled; cancelled_later counts cancellations scheduled after now, and diverted the due flights shown diverted (also counted in their outcome). Delayed means departing more than delay_threshold_minutes plus taxi_allowance_minutes after the scheduled time; the allowance is the airport's usual taxi time where its departure times are take-off times, 0 for gate times, and null when its departures are not graded yet. The on-time, delayed, cancelled and disrupted (delayed + cancelled) shares are over decided; they and the typical delay of the delayed flights (their lower median) are null, and verdict is unknown, below min_decided (20) decided flights or when departures are not graded. arrivals: coverage is airport_list with share_basis scheduled_day (the airport's own arrivals list), else on_record; with share_basis scheduled_day, arrivals scheduled today, landed and cancelled, with cancelled_share = cancelled / scheduled, null below min_scheduled (20); with share_basis not_comparable (US airports), flights landed in the local day and flights scheduled in it and cancelled, two different days, so scheduled and cancelled_share are null and arrivals never rate the airport; arrival delays are not measured. A side GADUIN did not read today is null. status: severe when the departures disrupted share is at least 0.50, disrupted from 0.25, else normal; when departures are not rated, severe or disrupted when the arrivals cancelled share reaches 0.50 or 0.25, else not_rated, or no_data when nothing was read. status_from names the side that set it; disruption_score is the departures disrupted share. observed_utc is the time of the newest recorded departure.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "airport"
+        ],
+        "properties": {
+          "airport": {
+            "type": "string",
+            "description": "Airport IATA code (e.g. LHR) or ICAO code (e.g. EGLL)."
+          }
+        }
+      }
+    },
+    {
+      "name": "list_disrupted_airports",
+      "description": "Today's airports rated disrupted or severe that have a page on gaduin.com, in GADUIN's ranking: those rated on departures first by disrupted share of the departures on record, then those rated on arrival cancellations; each with the same reading as get_airport_status. total_disrupted counts every such airport; returned is how many of them, from the worst, this answer lists (at most limit). Departures are rated only from 20 decided flights, so an empty list means none is rated disrupted or severe, not that every airport runs normally.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Max airports to return (1-50). Defaults to 10."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_airport_departures",
+      "description": "One page of an airport's departures on record for one airport-local day, departed and cancelled flights included (coverage on_record: the flights GADUIN has a record of, not the airport's full schedule). Each physical flight appears once with its codeshares, ordered by scheduled departure (unknown schedules last), with destination, scheduled, estimated and recorded departure in UTC, status, delay in minutes, verdict (delayed means more than late_threshold_minutes plus the airport's taxi_allowance_minutes) and a link to its flight page. Each flight belongs to exactly one date: the airport-local date of its scheduled departure, whenever it actually left (with no scheduled time, the date of its recorded departure), so days add up without double counting; for the airport's current day only, a flight that left before local midnight ahead of a schedule after it is listed once that day has ended. While next_cursor is not null, call again with the same airport and cursor set to it to read the rest of the day. total counts the day's flights at each read, so a flight added between pages can change it.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "airport"
+        ],
+        "properties": {
+          "airport": {
+            "type": "string",
+            "description": "Airport IATA code (e.g. LHR) or ICAO code (e.g. EGLL). An IATA code works for airports with a page on gaduin.com; otherwise give the ICAO code."
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "Airport-local date YYYY-MM-DD, within the last 400 days. Defaults to the airport's today."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "description": "Max flights per page (1-500). Defaults to 100."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "next_cursor from the previous answer, to read the next page; give the same airport (and date, if given) with it. Omit for the first page."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_airport_arrivals",
+      "description": "One page of an airport's arrivals on record for one airport-local day, landed and cancelled flights included (coverage on_record: the flights GADUIN has a record of, not the airport's full schedule). Each physical flight appears once with its codeshares, ordered by scheduled arrival (unknown schedules last), with origin, scheduled departure, scheduled, estimated and recorded arrival in UTC, status and a link to its flight page. The recorded arrival is a landing as the airport shows it, never an estimate. Each flight belongs to exactly one date: the airport-local date of its scheduled arrival, whenever it actually landed (with no scheduled arrival, the date of its recorded landing), so days add up without double counting. While next_cursor is not null, call again with the same airport and cursor set to it to read the rest of the day.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "airport"
+        ],
+        "properties": {
+          "airport": {
+            "type": "string",
+            "description": "Airport IATA code (e.g. LHR) or ICAO code (e.g. EGLL). An IATA code works for airports with a page on gaduin.com; otherwise give the ICAO code."
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "Airport-local date YYYY-MM-DD, within the last 400 days. Defaults to the airport's today."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "description": "Max flights per page (1-500). Defaults to 100."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "next_cursor from the previous answer, to read the next page; give the same airport (and date, if given) with it. Omit for the first page."
+          }
+        }
+      }
+    },
+    {
+      "name": "list_airport_movements",
+      "description": "The landings (type arrivals) or takeoffs (type departures) of airline flights at an airport in one airport-local day, read off positions reported by aircraft transponders, not from any airline or airport record. A movement belongs to the day its bracket starts in. Each movement is a bracket, not an instant: it happened between earliest_utc and latest_utc, the last position certainly in the air (at least 300 m above the airport) and the first on the ground for a landing, the reverse for a takeoff, at most 10 minutes apart; each comes with its callsign, the aircraft's ICAO 24-bit address and, when observed, the same flight's other movement (paired). These are not gate times, and no schedule, delay or on-time verdict is given. Only aircraft broadcasting an airline callsign are listed. An airport where no position on the ground is received yields nothing, and at one within a few km of another airport, movements that cannot be told apart from the other airport's are not listed. A movement is provisional until the UTC hour of the position that completed it has ended and 20 more minutes have passed (at most 80 minutes): until then a late position can still narrow its bracket, settle or clear its callsign, or withdraw it. complete says whether every movement of the day has settled. Pages are ordered by earliest_utc, then icao24; total counts every movement of the day: while next_cursor is not null, call again with the same airport, type and date and cursor set to it.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "airport",
+          "type"
+        ],
+        "properties": {
+          "airport": {
+            "type": "string",
+            "description": "Airport IATA code (e.g. LHR) or ICAO code (e.g. EGLL)."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "arrivals",
+              "departures"
+            ],
+            "description": "arrivals for landings, departures for takeoffs."
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "Airport-local date YYYY-MM-DD within the last 89 days. Defaults to today at the airport."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Max movements per page (1-100). Defaults to 50."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "next_cursor from the previous answer, to read the next page; give the same airport, type and date with it. Omit for the first page."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_station_board",
+      "description": "Departures and arrivals at a railway station found by name or station code: the trains still to come by default, or every train of a station-local day with window day (the default when date is given). For each train, the other end of its journey, scheduled and recorded times in UTC, expected times and platforms where the railway publishes them, status, delay, operator and, when one is open, a link to its market; whether the board is live (expected times) and how fresh its source is; the coming hour's departures and cancellations, with the late count only on a live, fresh board (null otherwise); and a link to the station page on gaduin.com. Finds stations with a page on gaduin.com first, then any other station a stored train calls at (search_stations lists them).",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "station"
+        ],
+        "properties": {
+          "station": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Station name or code, e.g. London Paddington, PAD or Zürich HB."
+          },
+          "network": {
+            "type": "string",
+            "description": "The railway's country code to narrow the match, e.g. GB, US or CH."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30,
+            "description": "Max trains per direction (1-30). Defaults to 10; with window day, omit it to list the whole day."
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "Station-local date YYYY-MM-DD. Defaults to today at the station."
+          },
+          "window": {
+            "type": "string",
+            "enum": [
+              "upcoming",
+              "day"
+            ],
+            "description": "upcoming (trains from now on) or day (every train of the date). Defaults to day when date is given, else upcoming."
+          }
+        }
+      }
+    },
+    {
+      "name": "search_stations",
+      "description": "Finds railway stations by name or public code among every station a stored train calls at, on every network GADUIN reads, whether or not it has a page on gaduin.com: name, public code (null where the railway has only an internal identifier: then pass the name with network to get_station_board), network, country, coordinates, time zone and how it matched. Matches rank by public code (or the railway's own station number), whole name, start of name, then any part of it; accents and case are ignored. total counts every match; returned is how many this answer holds, the first limit of them. coverage_days: the catalogue holds every station a train scheduled from that many days ago onward calls at.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "q"
+        ],
+        "properties": {
+          "q": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Station name, part of it, or its code, e.g. Zurich."
+          },
+          "network": {
+            "type": "string",
+            "description": "The railway's country code to narrow the match, e.g. GB, US or CH."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Max stations to return (1-50). Defaults to 20."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_train_status",
+      "description": "Every run of a train number on one service date with every calling point: scheduled, expected and recorded arrival and departure in UTC, platform where stated, cancellations, per-stop delay, and the railway's stated reason for a delay or cancellation in its own words. Expected times appear only on networks whose operator publishes live expected times, and only while the run is not stale (updated in the last 15 minutes); elsewhere a run is the timetable plus recorded times and cancellations. A number can run more than once a day or under several operators: runs are never merged, each is listed, and number_identity says how far the number names one run on its network. total counts every matching run; returned holds the first 10 by scheduled departure: narrow with network, operator or origin when total is larger. Runs are kept for about 45 days; timetables are held up to about 36 hours ahead.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "number",
+          "date"
+        ],
+        "properties": {
+          "number": {
+            "type": "string",
+            "description": "Train number as published, e.g. 1A23, 171 or RJX 860."
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "Service date YYYY-MM-DD: the date the run starts on in its railway's time zone."
+          },
+          "network": {
+            "type": "string",
+            "description": "The railway's country code, e.g. GB, US or CH."
+          },
+          "operator": {
+            "type": "string",
+            "description": "Operator code, e.g. VT or SBB."
+          },
+          "origin": {
+            "type": "string",
+            "description": "Origin station: its public code or its whole name."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_rail_punctuality",
+      "description": "Arrival punctuality of one operator, station or route (origin and destination station codes, one row per operator running it, counting only arrivals at its final destination), summed over the calendar days ending at the newest settled service date: calls (arrival calls with a recorded outcome, arrived or cancelled), on_time (less than 5 minutes late), within_15 (less than 15 minutes late, on_time included) and cancelled. Covers Great Britain's national rail network only: any other network is not found. A day counts only once all its arrivals are settled, so to_date trails today; days_counted says how many dates of the window are in the sums. Give exactly one of operator, station or route.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network": {
+            "type": "string",
+            "description": "Rail network country code; only GB is recorded."
+          },
+          "operator": {
+            "type": "string",
+            "description": "Operator code, e.g. GW."
+          },
+          "station": {
+            "type": "string",
+            "description": "Three-letter station code, e.g. PAD."
+          },
+          "route": {
+            "type": "string",
+            "description": "Origin and destination station codes, e.g. PAD-BRI."
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 90,
+            "description": "Calendar days in the window (1-90), ending at the newest settled date. Defaults to 28."
+          }
+        }
+      }
+    },
+    {
+      "name": "list_chokepoints",
+      "description": "Every maritime chokepoint with a published daily ship count (Suez, Panama, Hormuz, Malacca and more), lowest share of normal first, then those unknown or not rated: slug, name, the unit counted, status (open, elevated, disrupted, closed, not_rated when too few ships a day to judge, or unknown), the mean of the last 7 calendar days to latest_date as a share of normal, normal and the newest day behind it, and a link to its page on gaduin.com. Counts are published in batches several days in arrears (weekly; Panama monthly): latest_date is the newest day counted, not today.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "get_chokepoint_status",
+      "description": "Ship traffic through one maritime chokepoint as of its latest published count: status, the mean of the last 7 calendar days to latest_date against normal and how many of those days are published, the newest daily count, how many final weeks it has been under 85% of normal, since when and against which normal, the last 8 weeks with their share of normal (figures only once a week is final), the last 14 published daily counts, the rule behind the status, and a link to its page on gaduin.com; with days, also every published daily count of that window (history). Counts are published in batches several days in arrears (weekly; Panama monthly): latest_date is the newest day counted, not today.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "slug"
+        ],
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "Chokepoint slug from list_chokepoints, e.g. suez or panama."
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1130,
+            "description": "Also return history: every published daily count in this many calendar days ending on latest_date, with the weeks holding them (1-1130, the depth of the record kept). Omit for the reading alone."
+          }
+        }
+      }
+    },
+    {
+      "name": "list_ports",
+      "description": "Every port whose own published list of vessel arrivals and departures GADUIN reads, by UN/LOCODE, with its name, country, coordinates, time zone, when its list was last read and found up to date, and whether that is current (within current_within_minutes). Only these ports have a board (get_port_board) or appear in vessel port calls (get_vessel_port_calls); a port missing here is one GADUIN does not read, not one without traffic. The list is never cut.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "get_port_board",
+      "description": "One port-local day of a port's own movement list: every vessel arrival and departure as the port lists it, with vessel name, IMO, MMSI and call sign as listed, status, and expected and recorded times in UTC. An arrival is placed by its recorded arrival (else the arrival the list expects), a departure by its recorded departure. What a recorded arrival means differs by port: instant_kind says whether it is the port entry or the berthing. A vessel absent from the day is not listed by the port; read_that_day false means the list was not read that day at all, so an absence says nothing. total counts every movement of the day: while next_cursor is not null, call again with the same locode and cursor set to it. A movement the port revises between pages can move across a page boundary: re-read from the first page for one consistent snapshot. Ports come from list_ports.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "locode"
+        ],
+        "properties": {
+          "locode": {
+            "type": "string",
+            "description": "UN/LOCODE of the port from list_ports, e.g. SEGOT; a dock code answers for its port."
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "Port-local day YYYY-MM-DD. Defaults to today at the port, or to the cursor's day."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "Max movements per page (1-200). Defaults to 100."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "next_cursor from the previous answer, to read the next page; give the same locode with it. Omit for the first page."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_vessel_port_calls",
+      "description": "One vessel's calls, by IMO number, as the movement lists of the ports GADUIN reads recorded them, newest first: port, vessel name, MMSI and call sign as listed, status, expected and recorded arrival (instant_kind says whether it is the port entry or the berthing) and recorded departure in UTC, each call as the port's newest word on it that still names this IMO. Only the ports list_ports lists appear, so a voyage elsewhere is absent; no vessel positions are given. total counts every call in the window: while next_cursor is not null, call again with the same imo and days and cursor set to it.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "imo"
+        ],
+        "properties": {
+          "imo": {
+            "type": "string",
+            "description": "Seven-digit IMO ship number with a valid check digit, e.g. 9212163."
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365,
+            "description": "Look-back in days (1-365): calls with any instant in this many days before now or later. Defaults to 30."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Max calls per page (1-100). Defaults to 50."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "next_cursor from the previous answer, to read the next page; give the same imo and days with it. Omit for the first page."
+          }
+        }
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "com.gaduin/gaduin",
+    "version": "0.3.0",
+    "remoteUrl": "https://gaduin.com/mcp",
+    "publishedAt": "2026-11-13T10:47:25.370653Z",
+    "fetchedAt": "2026-12-06T10:08:21.375Z",
+    "toolsSha256": "f9e8f4ed9c8f22c1f456811031919d3d9cb4b281a0c2f6e5f478ae455d79ce56"
+  }
+}

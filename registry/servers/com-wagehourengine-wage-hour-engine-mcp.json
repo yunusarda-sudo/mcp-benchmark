@@ -1,0 +1,1054 @@
+{
+  "$schema": "../schema.json",
+  "name": "com.wagehourengine/wage-hour-engine-mcp",
+  "title": "WageHourEngine — Deterministic U.S. Wage & Hour Compliance MCP",
+  "category": "Security & Identity",
+  "description": "Deterministic zero-PII US wage & hour compliance engine (CA, MN, NY, FLSA) with audit receipts.",
+  "tools": [
+    {
+      "name": "resolve_jurisdiction",
+      "description": "Return full US statutory wage-and-hour rules (minimum wage, exempt salary floor, daily/weekly OT triggers, meal/rest break rules, 2027 transitions, and agency URLs) for one worksite address or lat/lon on effective_date. USE THIS TOOL WHEN you need rule metadata without shift punches; DO NOT use for shift pay (`evaluate_timesheet`), rate-card checks (`audit_minimum_wage_floor`), or catalog browsing (`list_supported_jurisdictions`). Read-only, stateless, zero-PII; returns isError=true on invalid inputs or PII.",
+      "inputSchema": {
+        "$defs": {
+          "IndustryCode": {
+            "description": "Statutory industry override classifications.",
+            "enum": [
+              "general",
+              "fast_food_chain_60plus",
+              "healthcare_sb525",
+              "hospitality",
+              "agriculture"
+            ],
+            "title": "IndustryCode",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Validated query parameters for GET /v1/jurisdictions/resolve.",
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 5,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Commercial worksite street address as a US postal string (5-256 chars, e.g., '200 N Spring St, Los Angeles, CA 90012'). Required if lat and lon are omitted; must never contain employee names, SSNs, or email addresses.",
+            "examples": [
+              "200 N Spring St, Los Angeles, CA 90012"
+            ],
+            "title": "Address"
+          },
+          "lat": {
+            "anyOf": [
+              {
+                "ge": "-90",
+                "le": "90",
+                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "WGS84 decimal-degree latitude as a base-10 string in [-90, 90] (e.g., '34.0537'). Required together with lon when address is omitted; rejected if supplied alone.",
+            "examples": [
+              "34.0537"
+            ],
+            "title": "Lat"
+          },
+          "lon": {
+            "anyOf": [
+              {
+                "ge": "-180",
+                "le": "180",
+                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "WGS84 decimal-degree longitude as a base-10 string in [-180, 180] ('-118.2427'). Required together with lat when address is omitted; rejected if supplied alone.",
+            "examples": [
+              "-118.2427"
+            ],
+            "title": "Lon"
+          },
+          "effective_date": {
+            "description": "ISO-8601 calendar date (YYYY-MM-DD) evaluated against half-open [start, end) statutory intervals (2025-2027 verified). Determines active minimum wage, exempt salary floor, and whether an upcoming scheduled transition is returned.",
+            "examples": [
+              "2026-11-23"
+            ],
+            "format": "date",
+            "title": "Effective Date",
+            "type": "string"
+          },
+          "employer_headcount": {
+            "description": "Positive integer (>= 1) representing total company-wide employees. Drives tiered local schedules such as Saint Paul MN (<=5 micro, 6-100 small, 101+ macro/large).",
+            "examples": [
+              45
+            ],
+            "minimum": 1,
+            "title": "Employer Headcount",
+            "type": "integer"
+          },
+          "industry_code": {
+            "$ref": "#/$defs/IndustryCode",
+            "default": "general",
+            "description": "Enumerated sector override ('general', 'fast_food_chain_60plus', 'healthcare_sb525', 'hospitality', 'agriculture'). Defaults to 'general'. Triggers CA AB 1228 ($20/hr), SB 525 ($25/hr), NY Part 146 zero-offset spread pay, or agricultural UPL review.",
+            "examples": [
+              "general"
+            ]
+          }
+        },
+        "required": [
+          "effective_date",
+          "employer_headcount"
+        ],
+        "title": "JurisdictionResolveQuery",
+        "type": "object"
+      }
+    },
+    {
+      "name": "evaluate_timesheet",
+      "description": "Calculate exact Decimal statutory pay for an anonymized workweek: regular rate (CA Alvarado bonuses), daily/weekly/7th-day OT/DT, CA Donohue/Ferra & MN 2026 2x break penalties, NY Spread of Hours, FLSA variance, citations, and an RFC 8785 (+ Ed25519) audit receipt. USE THIS TOOL WHEN you have concrete shift timestamps (`shifts[]`); DO NOT use for rate checks (`audit_minimum_wage_floor`) or rule lookups (`resolve_jurisdiction`). Read-only, stateless, opaque worker_ref only; returns isError=true on invalid/PII.",
+      "inputSchema": {
+        "$defs": {
+          "BonusEntry": {
+            "additionalProperties": false,
+            "description": "Nondiscretionary bonus entry included in regular-rate computation.",
+            "properties": {
+              "bonus_type": {
+                "$ref": "#/$defs/BonusType",
+                "description": "Enumerated regular-rate divisor rule: 'flat_sum' (fixed attendance/shift bonus divided by non-OT hours under CA Alvarado) or 'production' (piece/commission bonus divided by total hours under 29 C.F.R. § 778.209).",
+                "examples": [
+                  "flat_sum"
+                ]
+              },
+              "amount_usd": {
+                "description": "Non-negative USD bonus amount as a base-10 decimal string without '$' (e.g., '100.00'; binary floats and negative values rejected).",
+                "examples": [
+                  "100.00"
+                ],
+                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                "title": "Amount Usd",
+                "type": "string"
+              },
+              "description": {
+                "anyOf": [
+                  {
+                    "maxLength": 120,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Optional short non-PII accounting memo (<= 120 chars, e.g., 'Weekly attendance bonus'). Never include employee names or emails.",
+                "examples": [
+                  "Weekly attendance bonus"
+                ],
+                "title": "Description"
+              }
+            },
+            "required": [
+              "bonus_type",
+              "amount_usd"
+            ],
+            "title": "BonusEntry",
+            "type": "object"
+          },
+          "BonusType": {
+            "description": "Classification of nondiscretionary bonus for regular-rate divisor selection.",
+            "enum": [
+              "flat_sum",
+              "production"
+            ],
+            "title": "BonusType",
+            "type": "string"
+          },
+          "BreakInterval": {
+            "additionalProperties": false,
+            "description": "Exact-minute meal or rest break interval within a shift (zero-rounding).",
+            "properties": {
+              "start_utc": {
+                "description": "RFC 3339 / ISO-8601 timestamp with UTC 'Z' or explicit offset marking exact-minute break start (must fall within the enclosing shift's start_utc..end_utc bounds).",
+                "examples": [
+                  "2026-11-23T21:05:00Z"
+                ],
+                "format": "date-time",
+                "title": "Start Utc",
+                "type": "string"
+              },
+              "end_utc": {
+                "description": "RFC 3339 / ISO-8601 timestamp strictly after start_utc marking exact-minute break end (zero rounding; intervals must not overlap other breaks in the same shift).",
+                "examples": [
+                  "2026-11-23T21:35:00Z"
+                ],
+                "format": "date-time",
+                "title": "End Utc",
+                "type": "string"
+              },
+              "paid": {
+                "default": false,
+                "description": "Defaults to false (unpaid duty-free meal period deducted from worked time). Set true for compensable paid rest periods. In MN, unpaid breaks < 20 min remain paid time.",
+                "examples": [
+                  false
+                ],
+                "title": "Paid",
+                "type": "boolean"
+              },
+              "waived": {
+                "default": false,
+                "description": "Defaults to false. Set true only when a valid statutory mutual waiver covers this meal period (e.g., CA shifts <= 6h for 1st meal or <= 12h for 2nd meal).",
+                "examples": [
+                  false
+                ],
+                "title": "Waived",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "start_utc",
+              "end_utc"
+            ],
+            "title": "BreakInterval",
+            "type": "object"
+          },
+          "IndustryCode": {
+            "description": "Statutory industry override classifications.",
+            "enum": [
+              "general",
+              "fast_food_chain_60plus",
+              "healthcare_sb525",
+              "hospitality",
+              "agriculture"
+            ],
+            "title": "IndustryCode",
+            "type": "string"
+          },
+          "ShiftEntry": {
+            "additionalProperties": false,
+            "description": "Single hourly shift punch record with exact-minute breaks and Decimal hourly rate.",
+            "properties": {
+              "work_date": {
+                "description": "ISO-8601 calendar date (YYYY-MM-DD) assigning this shift to an employer workday for daily OT/DT, 7th-consecutive-day, and spread-of-hours grouping.",
+                "examples": [
+                  "2026-11-23"
+                ],
+                "format": "date",
+                "title": "Work Date",
+                "type": "string"
+              },
+              "start_utc": {
+                "description": "RFC 3339 / ISO-8601 UTC or offset-aware clock-in instant. Overnight shifts crossing local midnight split automatically across effective-date rate changes.",
+                "examples": [
+                  "2026-11-23T16:00:00Z"
+                ],
+                "format": "date-time",
+                "title": "Start Utc",
+                "type": "string"
+              },
+              "end_utc": {
+                "description": "RFC 3339 / ISO-8601 UTC or offset-aware clock-out instant strictly after start_utc (maximum single-entry span is 24 hours / 86,400 seconds).",
+                "examples": [
+                  "2026-11-24T02:30:00Z"
+                ],
+                "format": "date-time",
+                "title": "End Utc",
+                "type": "string"
+              },
+              "hourly_rate_usd": {
+                "description": "Base straight-time wage in USD/hr as a positive base-10 string without '$' (e.g., '20.00'; floats and <= 0 rejected). Clamped up to statutory floor if low.",
+                "examples": [
+                  "20.00"
+                ],
+                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                "title": "Hourly Rate Usd",
+                "type": "string"
+              },
+              "breaks": {
+                "description": "Chronological, non-overlapping list of unpaid meal and paid rest intervals occurring within this shift (defaults to empty list when no breaks were punched).",
+                "items": {
+                  "$ref": "#/$defs/BreakInterval"
+                },
+                "title": "Breaks",
+                "type": "array"
+              },
+              "first_meal_waiver_signed": {
+                "default": false,
+                "description": "Signed mutual waiver for 1st CA meal period (valid only when worked <= 6.0h).",
+                "title": "First Meal Waiver Signed",
+                "type": "boolean"
+              },
+              "second_meal_waiver_signed": {
+                "default": false,
+                "description": "Signed mutual waiver for 2nd CA meal period (valid only when worked <= 12.0h and 1st meal was compliant and not waived).",
+                "title": "Second Meal Waiver Signed",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "work_date",
+              "start_utc",
+              "end_utc",
+              "hourly_rate_usd"
+            ],
+            "title": "ShiftEntry",
+            "type": "object"
+          },
+          "WorksiteLocation": {
+            "additionalProperties": false,
+            "description": "Worksite location resolved via PostGIS 2026 TIGER/Line Incorporated Places.",
+            "properties": {
+              "address": {
+                "anyOf": [
+                  {
+                    "maxLength": 256,
+                    "minLength": 5,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Commercial worksite street address as a single US postal string (5-256 chars, e.g., '200 N Spring St, Los Angeles, CA 90012'). Must be a business location, never an employee's home address. Optional if both lat and lon, state_code, or fips_place_code are supplied.",
+                "examples": [
+                  "200 N Spring St, Los Angeles, CA 90012"
+                ],
+                "title": "Address"
+              },
+              "lat": {
+                "anyOf": [
+                  {
+                    "ge": "-90",
+                    "le": "90",
+                    "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "WGS84 decimal-degree latitude encoded as a base-10 string in [-90, 90] (binary JSON floats rejected). Must be paired with lon; omitted when address, state_code, or fips_place_code is supplied.",
+                "examples": [
+                  "34.0537"
+                ],
+                "title": "Lat"
+              },
+              "lon": {
+                "anyOf": [
+                  {
+                    "ge": "-180",
+                    "le": "180",
+                    "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "WGS84 decimal-degree longitude as a base-10 string in [-180, 180] (binary JSON floats rejected). Must pair with lat; negative values denote western hemisphere.",
+                "examples": [
+                  "-118.2427"
+                ],
+                "title": "Lon"
+              },
+              "state_code": {
+                "anyOf": [
+                  {
+                    "pattern": "^[A-Z]{2}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Uppercase 2-letter US postal state abbreviation matching ^[A-Z]{2}$ (e.g., 'CA', 'MN', 'NY'). Routes directly to the state engine when address/coords are omitted; unsupported states fall back to Federal FLSA.",
+                "examples": [
+                  "CA"
+                ],
+                "title": "State Code"
+              },
+              "fips_place_code": {
+                "anyOf": [
+                  {
+                    "pattern": "^\\d{7}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Zero-padded 7-digit US Census Incorporated Place or County FIPS code matching ^\\d{7}$ (e.g., '0644000' for City of Los Angeles, '2743000' for Minneapolis, '3651000' for NYC). Takes precedence over street-address keyword matching.",
+                "examples": [
+                  "0644000"
+                ],
+                "title": "Fips Place Code"
+              }
+            },
+            "title": "WorksiteLocation",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Stateless, zero-PII workweek evaluation request for POST /v1/timesheets/evaluate.",
+        "examples": [
+          {
+            "bonuses": [
+              {
+                "amount_usd": "100.00",
+                "bonus_type": "flat_sum"
+              }
+            ],
+            "employer_headcount": 45,
+            "industry_code": "general",
+            "shifts": [
+              {
+                "breaks": [
+                  {
+                    "end_utc": "2026-11-23T21:35:00Z",
+                    "paid": false,
+                    "start_utc": "2026-11-23T21:05:00Z",
+                    "waived": false
+                  }
+                ],
+                "end_utc": "2026-11-24T02:30:00Z",
+                "hourly_rate_usd": "20.00",
+                "start_utc": "2026-11-23T16:00:00Z",
+                "work_date": "2026-11-23"
+              },
+              {
+                "breaks": [
+                  {
+                    "end_utc": "2026-11-24T20:30:00Z",
+                    "paid": false,
+                    "start_utc": "2026-11-24T20:00:00Z",
+                    "waived": false
+                  }
+                ],
+                "end_utc": "2026-11-25T00:30:00Z",
+                "hourly_rate_usd": "20.00",
+                "start_utc": "2026-11-24T16:00:00Z",
+                "work_date": "2026-11-24"
+              },
+              {
+                "breaks": [
+                  {
+                    "end_utc": "2026-11-25T20:00:00Z",
+                    "paid": false,
+                    "start_utc": "2026-11-25T19:30:00Z",
+                    "waived": false
+                  }
+                ],
+                "end_utc": "2026-11-26T04:00:00Z",
+                "hourly_rate_usd": "20.00",
+                "start_utc": "2026-11-25T15:00:00Z",
+                "work_date": "2026-11-25"
+              },
+              {
+                "breaks": [
+                  {
+                    "end_utc": "2026-11-26T20:30:00Z",
+                    "paid": false,
+                    "start_utc": "2026-11-26T20:00:00Z",
+                    "waived": false
+                  }
+                ],
+                "end_utc": "2026-11-27T00:30:00Z",
+                "hourly_rate_usd": "20.00",
+                "start_utc": "2026-11-26T16:00:00Z",
+                "work_date": "2026-11-26"
+              },
+              {
+                "breaks": [
+                  {
+                    "end_utc": "2026-11-27T20:30:00Z",
+                    "paid": false,
+                    "start_utc": "2026-11-27T20:00:00Z",
+                    "waived": false
+                  }
+                ],
+                "end_utc": "2026-11-28T00:30:00Z",
+                "hourly_rate_usd": "20.00",
+                "start_utc": "2026-11-27T16:00:00Z",
+                "work_date": "2026-11-27"
+              }
+            ],
+            "timezone": "America/Los_Angeles",
+            "worker_ref": "wrk_la_demo_001",
+            "worksite": {
+              "address": "200 N Spring St, Los Angeles, CA 90012",
+              "fips_place_code": "0644000",
+              "state_code": "CA"
+            },
+            "workweek_start_date": "2026-11-23"
+          }
+        ],
+        "properties": {
+          "worker_ref": {
+            "description": "Opaque pseudonymous worker ID (3-64 alphanumeric/underscore/hyphen chars matching ^[A-Za-z0-9_-]{3,64}$, e.g., 'wrk_la_demo_001'). Never pass names, SSNs, or emails (triggers HTTP 422 PII_PAYLOAD_REJECTED).",
+            "examples": [
+              "wrk_la_demo_001"
+            ],
+            "pattern": "^[A-Za-z0-9_-]{3,64}$",
+            "title": "Worker Ref",
+            "type": "string"
+          },
+          "workweek_start_date": {
+            "description": "ISO-8601 calendar date (YYYY-MM-DD) marking Day 1 of the employer's fixed 7-day workweek. Controls CA 7th-consecutive-day OT/DT and weekly 40-hour windows.",
+            "examples": [
+              "2026-11-23"
+            ],
+            "format": "date",
+            "title": "Workweek Start Date",
+            "type": "string"
+          },
+          "timezone": {
+            "description": "Valid IANA tzdb identifier (e.g., 'America/Los_Angeles', 'America/Chicago', 'America/New_York', 'UTC'). Used for DST-safe local midnight rate-change splits.",
+            "examples": [
+              "America/Los_Angeles"
+            ],
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Timezone",
+            "type": "string"
+          },
+          "worksite": {
+            "$ref": "#/$defs/WorksiteLocation",
+            "description": "Non-PII business location object identifying the controlling jurisdiction via street address, (lat, lon), state_code, or 7-digit fips_place_code."
+          },
+          "employer_headcount": {
+            "description": "Positive integer (>= 1) representing total company-wide employees. Selects local headcount tiers (e.g., Saint Paul MN <=5 micro, 6-100 small, 101+ large).",
+            "examples": [
+              45
+            ],
+            "minimum": 1,
+            "title": "Employer Headcount",
+            "type": "integer"
+          },
+          "industry_code": {
+            "$ref": "#/$defs/IndustryCode",
+            "default": "general",
+            "description": "Enumerated sector override ('general', 'fast_food_chain_60plus', 'healthcare_sb525', 'hospitality', 'agriculture'; defaults to 'general'). Governs CA AB 1228/SB 525 floors, NY Part 146 hospitality spread-of-hours, and agricultural UPL flags.",
+            "examples": [
+              "general"
+            ]
+          },
+          "has_union_cba": {
+            "default": false,
+            "description": "Defaults to false. Set true if a collective bargaining agreement covers this worker; sets review_required=true with UNION_CBA_EXEMPTION for manual counsel review.",
+            "examples": [
+              false
+            ],
+            "title": "Has Union Cba",
+            "type": "boolean"
+          },
+          "is_piece_rate": {
+            "default": false,
+            "description": "Defaults to false. Set true if compensation includes piece-rate units; sets review_required=true with PIECE_RATE_COMPENSATION (Cal. Lab. Code § 226.2).",
+            "examples": [
+              false
+            ],
+            "title": "Is Piece Rate",
+            "type": "boolean"
+          },
+          "uses_tip_credit": {
+            "default": false,
+            "description": "Defaults to false. Set true if employer claims a tip credit; flags prohibition in CA/MN ($0 permitted) and sets review_required=true with TIPPED_CREDIT_EDGE_CASE.",
+            "examples": [
+              false
+            ],
+            "title": "Uses Tip Credit",
+            "type": "boolean"
+          },
+          "audit_rest_breaks": {
+            "default": false,
+            "description": "Defaults to false (only audits CA paid rest breaks when paid breaks are punched). Set true to enforce CA Brinker 10-min rest-break counts even when unpunched.",
+            "examples": [
+              false
+            ],
+            "title": "Audit Rest Breaks",
+            "type": "boolean"
+          },
+          "shifts": {
+            "description": "Non-empty array of 1 to 21 shift punch records worked during this workweek (ordered or unordered; grouped automatically by work_date and split at local midnight).",
+            "items": {
+              "$ref": "#/$defs/ShiftEntry"
+            },
+            "maxItems": 21,
+            "minItems": 1,
+            "title": "Shifts",
+            "type": "array"
+          },
+          "bonuses": {
+            "description": "Optional array of nondiscretionary bonuses earned during the workweek (defaults to empty). Flat-sum bonuses use CA Alvarado non-OT divisor; production uses FLSA divisor.",
+            "items": {
+              "$ref": "#/$defs/BonusEntry"
+            },
+            "title": "Bonuses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "worker_ref",
+          "workweek_start_date",
+          "timezone",
+          "worksite",
+          "employer_headcount",
+          "shifts"
+        ],
+        "title": "TimesheetEvaluateRequest",
+        "type": "object"
+      }
+    },
+    {
+      "name": "list_supported_jurisdictions",
+      "description": "List the complete unpaginated catalog (~19 entries: Federal FLSA, CA/MN/NY baselines, Top-10 CA cities, MN Twin Cities tiers, and NY regions) with active floors, FIPS, and 2027 transitions in a single response (no pagination; as_of_date defaults to 2026-12-05). USE THIS TOOL WHEN browsing covered regions or comparing multiple floors; DO NOT use to geocode a street address (`resolve_jurisdiction`). Read-only, stateless, zero-PII; returns isError=true on invalid filter values.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Filter criteria for listing supported U.S. wage-and-hour jurisdictions and rate schedules.",
+        "properties": {
+          "state_code": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional uppercase 2-letter US postal filter matching ^[A-Z]{2}$ ('CA', 'MN', 'NY', or 'US' for Federal FLSA). Omit (null) to return the entire ~19-entry catalog in one unpaginated response.",
+            "examples": [
+              "CA",
+              "MN",
+              "NY"
+            ],
+            "title": "State Code"
+          },
+          "as_of_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional ISO-8601 calendar date (YYYY-MM-DD) evaluated against 2025-2027 half-open intervals to compute each entry's active floor and next scheduled transition. Defaults to 2026-12-05 when omitted.",
+            "examples": [
+              "2026-11-23",
+              "2027-01-01"
+            ],
+            "title": "As Of Date"
+          }
+        },
+        "title": "ListJurisdictionsInput",
+        "type": "object"
+      }
+    },
+    {
+      "name": "verify_audit_receipt",
+      "description": "Recompute the RFC 8785 canonical SHA-256 digest and verify any Ed25519 signature (using the active server key or caller-supplied JWKS public_key_x_b64url) for an anonymized payload and audit_receipt from `evaluate_timesheet`. USE THIS TOOL WHEN proving zero tampering on an existing receipt; DO NOT use to run payroll math (`evaluate_timesheet`). Read-only, stateless, zero-PII; returns verified=false on mismatch without throwing.",
+      "inputSchema": {
+        "$defs": {
+          "AuditReceipt": {
+            "additionalProperties": false,
+            "description": "Cryptographic audit receipt supporting periodic payroll compliance documentation.",
+            "properties": {
+              "receipt_id": {
+                "description": "Unique deterministic audit receipt identifier.",
+                "examples": [
+                  "aud_20261205_ab12cd34ef56"
+                ],
+                "maxLength": 64,
+                "minLength": 8,
+                "title": "Receipt Id",
+                "type": "string"
+              },
+              "evaluated_at_utc": {
+                "description": "UTC timestamp when the deterministic evaluation ran.",
+                "examples": [
+                  "2026-12-05T17:00:00Z"
+                ],
+                "format": "date-time",
+                "title": "Evaluated At Utc",
+                "type": "string"
+              },
+              "ruleset_version": {
+                "description": "Controlling statutory ruleset version identifier.",
+                "examples": [
+                  "us-ca-la-2026.07.01"
+                ],
+                "title": "Ruleset Version",
+                "type": "string"
+              },
+              "input_sha256": {
+                "description": "RFC 8785 canonical JSON SHA-256 hex digest of the evaluated input payload.",
+                "examples": [
+                  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                ],
+                "pattern": "^[a-f0-9]{64}$",
+                "title": "Input Sha256",
+                "type": "string"
+              },
+              "signature_alg": {
+                "anyOf": [
+                  {
+                    "const": "Ed25519",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Signature algorithm ('Ed25519') when receipt signing is enabled.",
+                "examples": [
+                  "Ed25519"
+                ],
+                "title": "Signature Alg"
+              },
+              "key_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Public key ID (`kid`) published at /.well-known/jwks.json when signed.",
+                "examples": [
+                  "whe-ed25519-a1b2c3d4e5f6"
+                ],
+                "title": "Key Id"
+              },
+              "signature_b64url": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Base64url Ed25519 signature over `{receipt_id}.{ruleset_version}.{input_sha256}`.",
+                "examples": [
+                  null
+                ],
+                "title": "Signature B64Url"
+              },
+              "disclaimer": {
+                "const": "Deterministic statutory calculation for audit assistance only; not legal advice.",
+                "default": "Deterministic statutory calculation for audit assistance only; not legal advice.",
+                "description": "Mandatory verbatim non-legal-advice UPL disclaimer.",
+                "title": "Disclaimer",
+                "type": "string"
+              }
+            },
+            "required": [
+              "receipt_id",
+              "evaluated_at_utc",
+              "ruleset_version",
+              "input_sha256"
+            ],
+            "title": "AuditReceipt",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Inputs for deterministic RFC 8785 SHA-256 (and optional Ed25519) receipt verification.",
+        "properties": {
+          "payload": {
+            "additionalProperties": true,
+            "description": "Exact anonymized JSON request object previously submitted to evaluate_timesheet (key order and UTC offset format may vary; canonicalized via RFC 8785 JCS). Must contain zero employee PII (triggers PII_PAYLOAD_REJECTED otherwise).",
+            "examples": [
+              {
+                "timezone": "America/Los_Angeles",
+                "worker_ref": "wrk_la_demo_001",
+                "workweek_start_date": "2026-11-23"
+              }
+            ],
+            "title": "Payload",
+            "type": "object"
+          },
+          "audit_receipt": {
+            "$ref": "#/$defs/AuditReceipt",
+            "description": "Receipt object returned by evaluate_timesheet containing receipt_id, evaluated_at_utc, ruleset_version, 64-char hex input_sha256, and optional Ed25519 signature fields (signature_alg, key_id, signature_b64url)."
+          },
+          "public_key_x_b64url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional unpadded base64url-encoded 32-byte Ed25519 public key (the 'x' field from GET /.well-known/jwks.json). Required only for offline signature checks when the server has no active signing key configured; ignored for unsigned receipts.",
+            "examples": [
+              null
+            ],
+            "title": "Public Key X B64Url"
+          }
+        },
+        "required": [
+          "payload",
+          "audit_receipt"
+        ],
+        "title": "VerifyAuditReceiptInput",
+        "type": "object"
+      }
+    },
+    {
+      "name": "audit_minimum_wage_floor",
+      "description": "Self-contained rate-card check: resolves the controlling jurisdiction internally (no prior `resolve_jurisdiction` call needed) and compares optional proposed hourly wage and/or annual exempt salary against effective_date floors (incl. AB 1228 / SB 525), returning exact USD shortfalls (or null for omitted rates). USE THIS TOOL WHEN auditing job offers or pay bands without shifts; DO NOT use for multi-shift payroll (`evaluate_timesheet`). Read-only, stateless, zero-PII; returns isError=true on invalid inputs or PII.",
+      "inputSchema": {
+        "$defs": {
+          "IndustryCode": {
+            "description": "Statutory industry override classifications.",
+            "enum": [
+              "general",
+              "fast_food_chain_60plus",
+              "healthcare_sb525",
+              "hospitality",
+              "agriculture"
+            ],
+            "title": "IndustryCode",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Lightweight single-rate minimum-wage and exempt-salary floor check (no full shift log).",
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 5,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Commercial worksite street address as a US postal string (5-256 chars, e.g., '200 N Spring St, Los Angeles, CA 90012'). Required if lat and lon are omitted; jurisdiction resolution runs automatically inside this tool.",
+            "examples": [
+              "200 N Spring St, Los Angeles, CA 90012"
+            ],
+            "title": "Address"
+          },
+          "lat": {
+            "anyOf": [
+              {
+                "ge": "-90",
+                "le": "90",
+                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "WGS84 decimal-degree latitude as a base-10 string in [-90, 90] (binary floats rejected). Required together with lon when address is omitted.",
+            "examples": [
+              "34.0537"
+            ],
+            "title": "Lat"
+          },
+          "lon": {
+            "anyOf": [
+              {
+                "ge": "-180",
+                "le": "180",
+                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "WGS84 decimal-degree longitude as a base-10 string in [-180, 180] (binary floats rejected). Required together with lat when address is omitted.",
+            "examples": [
+              "-118.2427"
+            ],
+            "title": "Lon"
+          },
+          "effective_date": {
+            "description": "ISO-8601 calendar date (YYYY-MM-DD) evaluated against 2025-2027 half-open statutory rate intervals to select the controlling hourly and exempt-salary floors.",
+            "examples": [
+              "2026-11-23"
+            ],
+            "format": "date",
+            "title": "Effective Date",
+            "type": "string"
+          },
+          "employer_headcount": {
+            "description": "Positive integer (>= 1) representing total company-wide employees. Controls headcount-tiered floors such as Saint Paul MN (<=5 micro, 6-100 small, 101+ large).",
+            "examples": [
+              45
+            ],
+            "minimum": 1,
+            "title": "Employer Headcount",
+            "type": "integer"
+          },
+          "industry_code": {
+            "$ref": "#/$defs/IndustryCode",
+            "default": "general",
+            "description": "Enumerated sector override ('general', 'fast_food_chain_60plus', 'healthcare_sb525', 'hospitality', 'agriculture'; defaults to 'general'). Applies CA AB 1228 ($20/hr, $83,200 exempt) and SB 525 ($25/hr) floors automatically.",
+            "examples": [
+              "general"
+            ]
+          },
+          "proposed_hourly_rate_usd": {
+            "anyOf": [
+              {
+                "gt": "0",
+                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional hourly wage in USD/hr as a strictly positive base-10 string without '$' (e.g., '18.00'). When omitted (null), hourly_status and hourly_gap_usd return null while controlling_min_wage_usd is still returned.",
+            "examples": [
+              "18.00"
+            ],
+            "title": "Proposed Hourly Rate Usd"
+          },
+          "proposed_annual_salary_usd": {
+            "anyOf": [
+              {
+                "gt": "0",
+                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional annual white-collar exempt salary in USD/year as a strictly positive base-10 string without '$' (e.g., '75000.00'). When omitted (null), exempt_salary_status and exempt_salary_gap_usd return null.",
+            "examples": [
+              "75000.00"
+            ],
+            "title": "Proposed Annual Salary Usd"
+          }
+        },
+        "required": [
+          "effective_date",
+          "employer_headcount"
+        ],
+        "title": "AuditMinWageFloorInput",
+        "type": "object"
+      }
+    },
+    {
+      "name": "get_upcoming_rate_changes",
+      "description": "Return chronologically ordered upcoming confirmed statutory/local minimum-wage and exempt-salary transitions plus CPI-pending publication alerts (including binding state-floor preemption, e.g., CA $17.40 preempting Oakland $17.34 on 2027-01-01) within horizon_days (1-730, default 90). USE THIS TOOL WHEN planning ahead for Jan 1 / Jul 1 rate hikes or building automated pre-payroll compliance alerts; DO NOT use to evaluate shifts (`evaluate_timesheet`) or geocode one street address (`resolve_jurisdiction`). Read-only, stateless, zero-PII; returns isError=true on invalid inputs or PII.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Filter inputs for querying upcoming confirmed and CPI-pending statutory rate changes.",
+        "properties": {
+          "as_of_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional ISO-8601 reference date (YYYY-MM-DD) for evaluating upcoming statutory transitions within [as_of_date, as_of_date + horizon_days]. Defaults to today's UTC date when omitted so live polling stays current automatically.",
+            "examples": [
+              "2026-12-05"
+            ],
+            "title": "As Of Date"
+          },
+          "horizon_days": {
+            "default": 90,
+            "description": "Look-ahead window in calendar days (integer 1 to 730, default 90). Use 90 for quarterly pre-payroll alerting or 365 to capture both January 1 and July 1 municipal and state minimum-wage resets across CA, MN, and NY.",
+            "examples": [
+              90,
+              365
+            ],
+            "maximum": 730,
+            "minimum": 1,
+            "title": "Horizon Days",
+            "type": "integer"
+          },
+          "state_code": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional uppercase 2-letter US postal filter matching ^[A-Z]{2}$ ('CA', 'MN', 'NY', or 'US' for Federal FLSA). Omit (null) to return upcoming statutory transitions across all supported jurisdictions in one response.",
+            "examples": [
+              "CA",
+              "MN",
+              "NY"
+            ],
+            "title": "State Code"
+          },
+          "include_cpi_pending": {
+            "default": true,
+            "description": "Whether to include CPI-indexed jurisdictions whose next effective date falls inside horizon_days while their exact dollar rate is still pending official agency publication (true by default; set false for confirmed rate figures only).",
+            "examples": [
+              true,
+              false
+            ],
+            "title": "Include Cpi Pending",
+            "type": "boolean"
+          }
+        },
+        "title": "UpcomingRateChangesInput",
+        "type": "object"
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "com.wagehourengine/wage-hour-engine-mcp",
+    "version": "1.0.0",
+    "remoteUrl": "https://api.wagehourengine.com/mcp",
+    "publishedAt": "2026-12-05T19:00:27.389438Z",
+    "fetchedAt": "2026-12-06T10:08:21.375Z",
+    "toolsSha256": "47679989d609717c85278d3bd57850765e2fef55c8aaea9b7f4a408179f1987c"
+  }
+}
