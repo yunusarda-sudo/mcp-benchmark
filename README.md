@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-8054_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-8655_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -197,16 +197,16 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-12-06 | [**Forge Quantum Agents**](https://github.com/allinono/forge-lab) · `io.github.allinono/forge-quantum-agents` | `A` | 93 | 28 | [json](registry/servers/io-github-allinono-forge-quantum-agents.json) |
-| 2026-12-06 | [**SurfacedBy AI Visibility &amp; GEO Audit**](https://github.com/surfacedby/ai-visibility-mcp) · `com.surfacedby/ai-visibility` | `B` | 84 | 5 | [json](registry/servers/com-surfacedby-ai-visibility.json) |
-| 2026-12-06 | [**Primer Market Systems \(MSD\) &amp; DCED Engine**](https://github.com/saihanlinn/primer-msd-mcp) · `io.github.saihanlinn/primer-msd-mcp` | `A+` | 97 | 7 | [json](registry/servers/io-github-saihanlinn-primer-msd-mcp.json) |
-| 2026-12-06 | **VantaSpec UK PC Parts Prices** · `io.github.SaolGhra/vantaspec-uk-pc-prices` | `A+` | 97 | 4 | [json](registry/servers/io-github-saolghra-vantaspec-uk-pc-prices.json) |
-| 2026-12-06 | [**Text Moderation &amp; AI Text Detector: Toxicity, Hate, Spam**](https://github.com/pomexplica/text-moderation-ai-detector) · `dev.workers.pomlabs.pom-data-api/text-moderation-ai-detector` | `B` | 85 | 6 | [json](registry/servers/dev-workers-pomlabs-pom-data-api-text-moderation-ai-detector.json) |
-| 2026-12-06 | **ClevSec EU compliance tools** · `one.clevsec/eu-compliance` | `A` | 88 | 21 | [json](registry/servers/one-clevsec-eu-compliance.json) |
-| 2026-12-06 | [**ChinaMedVisit — China Tier-3A Hospital Guide &amp; Medical Cost Estimator**](https://github.com/ChinaMedVisit/chinamedvisit-mcp) · `com.chinamedvisit/mcp` | `A+` | 96 | 6 | [json](registry/servers/com-chinamedvisit-mcp.json) |
-| 2026-12-06 | [**openradar**](https://github.com/MikhailSagalaev/openradar) · `io.github.MikhailSagalaev/openradar` | `A+` | 95 | 11 | [json](registry/servers/io-github-mikhailsagalaev-openradar.json) |
-| 2026-12-06 | [**NoBrainer Tech Flow**](https://github.com/nobrainer-tech/nobrainer-tech-flow) · `io.github.nobrainer-tech/nobrainer-tech-flow` | `B` | 87 | 6 | [json](registry/servers/io-github-nobrainer-tech-nobrainer-tech-flow.json) |
-| 2026-12-06 | **Ágape — Consigue tu paz mental \(conferencia de Alba Ramírez\)** · `es.negociosdigitalesonline/agape` | `A` | 93 | 3 | [json](registry/servers/es-negociosdigitalesonline-agape.json) |
+| 2026-12-07 | [**rundata.re · La Réunion 974 en direct**](https://github.com/rundata-re/rundata) · `re.rundata/temps-reel` | `B` | 83 | 32 | [json](registry/servers/re-rundata-temps-reel.json) |
+| 2026-12-07 | [**Iron Atoms &amp; Hypergraph Quantitative x402 MCP**](https://github.com/pjrpjr/iron-atoms) · `io.github.pjrpjr/iron-atoms` | `A` | 93 | 5 | [json](registry/servers/io-github-pjrpjr-iron-atoms.json) |
+| 2026-12-07 | **Open Welfare Foundation** · `org.openwelfare/board` | `A` | 93 | 21 | [json](registry/servers/org-openwelfare-board.json) |
+| 2026-12-07 | [**Dados Abertos Senado BR MCP**](https://github.com/SidneyBissoli/senado-br-mcp-cloudflare) · `io.github.SidneyBissoli/senado-br-mcp-cloudflare` | `B` | 86 | 69 | [json](registry/servers/io-github-sidneybissoli-senado-br-mcp-cloudflare.json) |
+| 2026-12-07 | [**Spicrawl**](https://github.com/OfficialSpicrawl/mcp) · `io.github.OfficialSpicrawl/mcp` | `A` | 89 | 30 | [json](registry/servers/io-github-officialspicrawl-mcp.json) |
+| 2026-12-07 | [**智选达人 ZXKOL — Social &amp; Creator Data MCP**](https://github.com/kvalen-code/zxkol-skill) · `io.github.kvalen-code/zxkol-mcp` | `A` | 92 | 6 | [json](registry/servers/io-github-kvalen-code-zxkol-mcp.json) |
+| 2026-12-07 | **Titanward** · `eu.titanward/titanward` | `A` | 91 | 6 | [json](registry/servers/eu-titanward-titanward.json) |
+| 2026-12-07 | **Pay-per-call data feeds** · `io.github.wdhens/paid-data-feeds` | `B` | 87 | 6 | [json](registry/servers/io-github-wdhens-paid-data-feeds.json) |
+| 2026-12-07 | [**EchelonGraph CVE &amp; Exposure**](https://github.com/echelongraph/echelongraph-mcp) · `io.echelongraph/echelongraph-mcp` | `C` | 76 | 16 | [json](registry/servers/io-echelongraph-echelongraph-mcp.json) |
+| 2026-12-07 | **Dugout Nightly** · `com.dugoutnightly/dugout-nightly` | `A` | 94 | 9 | [json](registry/servers/com-dugoutnightly-dugout-nightly.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top Synced Servers
@@ -215,25 +215,25 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 | # | Server | Grade | TQI | Tools | Tokens/tool | Data |
 |---:|:---|:---:|---:|---:|---:|:---:|
 | 1 | **EdgeVault** · `ai.edgevault/edgevault` | `A+` | 100 | 3 | 490 | [json](registry/servers/ai-edgevault-edgevault.json) |
-| 2 | **Sidetrip GitHub** · `ai.sidetrip.connect/github` | `A+` | 100 | 6 | 163 | [json](registry/servers/ai-sidetrip-connect-github.json) |
-| 3 | **Sidetrip Hacker News** · `ai.sidetrip.connect/hackernews` | `A+` | 100 | 5 | 142 | [json](registry/servers/ai-sidetrip-connect-hackernews.json) |
-| 4 | **Sidetrip demo: Less Annoying CRM** · `ai.sidetrip.connect/lacrm` | `A+` | 100 | 2 | 189 | [json](registry/servers/ai-sidetrip-connect-lacrm.json) |
-| 5 | **GoLive Software** · `co.golivesoftware/golivesoftware` | `A+` | 100 | 5 | 131 | [json](registry/servers/co-golivesoftware-golivesoftware.json) |
-| 6 | **DropFlow** · `co.stylecloud.dropflow/mcp` | `A+` | 100 | 5 | 124 | [json](registry/servers/co-stylecloud-dropflow-mcp.json) |
-| 7 | **AI ReFounder Shopping** · `com.airefounder/shopping` | `A+` | 100 | 1 | 286 | [json](registry/servers/com-airefounder-shopping.json) |
-| 8 | **com.bedtimecoach/baby-sleep-schedule** | `A+` | 100 | 1 | 126 | [json](registry/servers/com-bedtimecoach-baby-sleep-schedule.json) |
-| 9 | **Bioleader Procurement** · `com.bioleaderpack/procurement` | `A+` | 100 | 7 | 371 | [json](registry/servers/com-bioleaderpack-procurement.json) |
-| 10 | **CentsPerPage** · `com.centsperpage/printer-cartridges` | `A+` | 100 | 4 | 133 | [json](registry/servers/com-centsperpage-printer-cartridges.json) |
-| 11 | **디지털자산기부연구회\(DADA\) 지식** · `com.dadaforum/dada-knowledge` | `A+` | 100 | 6 | 120 | [json](registry/servers/com-dadaforum-dada-knowledge.json) |
-| 12 | **DipDose** · `com.dipdose/dipdose` | `A+` | 100 | 4 | 333 | [json](registry/servers/com-dipdose-dipdose.json) |
-| 13 | **Firstline Restoration Tools** · `com.firstlinerestoration/tools` | `A+` | 100 | 12 | 219 | [json](registry/servers/com-firstlinerestoration-tools.json) |
-| 14 | **Game Chronica** · `com.gamechronica/gamechronica` | `A+` | 100 | 3 | 146 | [json](registry/servers/com-gamechronica-gamechronica.json) |
-| 15 | [**Wigoo**](https://github.com/youssbim/wigoo-mcp) · `com.getwigoo/wigoo` | `A+` | 100 | 4 | 222 | [json](registry/servers/com-getwigoo-wigoo.json) |
+| 2 | [**Process Scout**](https://github.com/gamilab-ai/process-scout) · `ai.gamilab/process-scout` | `A+` | 100 | 5 | 264 | [json](registry/servers/ai-gamilab-process-scout.json) |
+| 3 | **Sidetrip GitHub** · `ai.sidetrip.connect/github` | `A+` | 100 | 6 | 163 | [json](registry/servers/ai-sidetrip-connect-github.json) |
+| 4 | **Sidetrip Hacker News** · `ai.sidetrip.connect/hackernews` | `A+` | 100 | 5 | 142 | [json](registry/servers/ai-sidetrip-connect-hackernews.json) |
+| 5 | **Sidetrip demo: Less Annoying CRM** · `ai.sidetrip.connect/lacrm` | `A+` | 100 | 2 | 189 | [json](registry/servers/ai-sidetrip-connect-lacrm.json) |
+| 6 | [**APICK 전자세금계산서 발급사실 확인**](https://github.com/lead788/apick-mcp-servers) · `app.apick/tax-invoice-third-party-check` | `A+` | 100 | 1 | 221 | [json](registry/servers/app-apick-tax-invoice-third-party-check.json) |
+| 7 | [**APICK 차량 적용부품 조회**](https://github.com/lead788/apick-mcp-servers) · `app.apick/vehicle-parts` | `A+` | 100 | 1 | 273 | [json](registry/servers/app-apick-vehicle-parts.json) |
+| 8 | **Lortu community apps** · `app.lortu/comunidad` | `A+` | 100 | 3 | 147 | [json](registry/servers/app-lortu-comunidad.json) |
+| 9 | **GoLive Software** · `co.golivesoftware/golivesoftware` | `A+` | 100 | 5 | 131 | [json](registry/servers/co-golivesoftware-golivesoftware.json) |
+| 10 | **DropFlow** · `co.stylecloud.dropflow/mcp` | `A+` | 100 | 5 | 124 | [json](registry/servers/co-stylecloud-dropflow-mcp.json) |
+| 11 | **AI ReFounder Shopping** · `com.airefounder/shopping` | `A+` | 100 | 1 | 286 | [json](registry/servers/com-airefounder-shopping.json) |
+| 12 | **com.bedtimecoach/baby-sleep-schedule** | `A+` | 100 | 1 | 126 | [json](registry/servers/com-bedtimecoach-baby-sleep-schedule.json) |
+| 13 | **Bioleader Procurement** · `com.bioleaderpack/procurement` | `A+` | 100 | 7 | 371 | [json](registry/servers/com-bioleaderpack-procurement.json) |
+| 14 | **CentsPerPage** · `com.centsperpage/printer-cartridges` | `A+` | 100 | 4 | 133 | [json](registry/servers/com-centsperpage-printer-cartridges.json) |
+| 15 | **디지털자산기부연구회\(DADA\) 지식** · `com.dadaforum/dada-knowledge` | `A+` | 100 | 6 | 120 | [json](registry/servers/com-dadaforum-dada-knowledge.json) |
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**8054 servers · 107160 tools · last sync 2026-12-06.**
-Last run: 84136 registry entries scanned, 51633 auth-free remote candidates, 863 returned tools, 600 required authentication, 37 failed (probe cap reached).
+**8655 servers · 114737 tools · last sync 2026-12-07.**
+Last run: 84944 registry entries scanned, 52410 auth-free remote candidates, 917 returned tools, 555 required authentication, 28 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 

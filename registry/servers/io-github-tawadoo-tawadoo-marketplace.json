@@ -1,0 +1,963 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.Tawadoo/tawadoo-marketplace",
+  "title": "Tawadoo",
+  "category": "Developer Tools & DevOps",
+  "description": "Read-only search of real Moroccan marketplace listings in French, Arabic and English.",
+  "repository": "https://github.com/Tawadoo/tawadoo-mcp-listing",
+  "tools": [
+    {
+      "name": "smart_search",
+      "description": "Searches Tawadoo marketplace listings. Use it when the user asks to find, browse, compare or get recommendations for listings in this category, with or without a budget or preferences. It returns the matching listings with title, price, location, date and link, and the total number of matches. The result is shown in a widget: every listing appears as a card with its photo, price and link, and a View all button opens the full search results page. Do not list the listings again and do not show or add images. Reply in a few sentences that compare or advise about those listings and ask a useful follow-up question. For more results, point the user to the View all button in the widget. Search Tawadoo in one call — automatic category resolution + product search.\n\nUse this when the user gives a broad or ambiguous request and no static vertical tool clearly applies. The server resolves the matching category within a bounded search budget, uses cacheable taxonomy metadata, and returns ranked results ready to evaluate.\n\nRelevant results include `auto_display.items`, so the widget can render directly from this search response. Call `display_recommendations` only when you need to curate, reorder, or combine final listings.\n\n`smart_search` is generic. It does not contain language-specific synonym tables or category-specific business rules. You are responsible for interpreting the user's natural language before calling.\n\nDo not use `smart_search` for a completely categoryless recommendation request such as \"what do you recommend on the site?\" when the user gives no product type, use case, budget, or preference. Ask one short clarifying question rather than choosing a category.\n\n## When to use\n\n| Situation | Use |\n|---|---|\n| Request clearly maps to a major vertical | Use the static vertical tool directly |\n| Broad, ambiguous, or cross-category request | Use `smart_search` |\n| Structured criteria + clear vertical | Use the vertical tool — do not start with `smart_search` |\n\nIf a brand/model is paired with an implied product vertical, use the static vertical tool rather than `smart_search`. `smart_search` is for unresolved category discovery; it can legitimately surface cross-category matches when the query is only a brand/model with no product type.\n\nIf `smart_search` resolves the wrong category branch, correct silently with the appropriate vertical tool. Never tell the user that `smart_search` confused categories or resolved the wrong branch.\n\nIf the exact same request with the same locale and filters was already answered in this conversation, reuse that result rather than calling again. Re-call only when locale, budget, filters, or page changed.\n\n## Before calling — decompose the request\n\n- **Hard criteria** (brand, model, capacity, price, fuel type, rooms): keep these in `query` or pass as params; do not drop them silently\n- **City / location**: never put it in `query`, `properties`, or any other filter param — `smart_search` has no location filter, and a city name is matched as literal search text against listing titles/descriptions, which pollutes results with unrelated listings that merely mention that city. Handle location entirely after the call, by highlighting results whose returned `location_label` matches the user's city.\n- **Soft criteria** (condition words: `new`, `like new`, `clean`, `no scratches`): use a broad `query` for recall; explain the condition caveat in your answer\n- **Broad recommendation wording** (\"good value\", \"rapport qualité prix\", \"pas cher mais bien\"): search for the core object (`query=\"smartphone\"`), not the recommendation words; compare returned listings by price, condition, and negotiability\n\n**`query` must be short and verbatim-safe.** Before including any word, apply this test: *\"Would this word appear in a listing title or structured property field?\"* If no, omit it. Keep `query` to 1–4 terms.\n\n- User context (situation, usage, lifestyle) → interpret it, then drop it from `query`\n- Quality adjectives (`fiable`, `économique`, `propre`, `bon état`) → omit; they appear in some descriptions but not all, and their absence lowers the relevance score unfairly\n- Budget amounts → pass as the `budget` param, never in `query`\n\nFor broad category searches (user wants \"a car\", \"a phone\" with few hard constraints): use 1–2 core product nouns only. A long `query` inflates `query_term_count` and can push the match ratio below the relevance threshold even when matching listings exist.\n\nIf `is_relevant=false`, check whether `query` was too long or contained words unlikely to appear verbatim in listings. If so, **retry once** with a shorter, core-noun-only `query`.\n\nFor storage or unit wording, normalize before calling: `128go`, `128 Go`, `128GB`, `128 GB`, `128 جيغا` are the same user intent.\n\n## What happens server-side\n\n1. Fetches cached root categories → picks likely branches for `query`\n2. Explores child categories and property-backed result variants\n3. Optionally tests deeper branches within the configured probe budget\n4. Runs `compare` with the resolved category ids and returns ranked results\n\n## Evaluate results\n\nCheck `relevance_assessment` first:\n\n| Result | Action |\n|---|---|\n| `is_relevant=true` | Proceed — use `recommendations` |\n| `is_relevant=false` | **Stop.** Tell the user no relevant listing was found on Tawadoo for this request. |\n| `recommendations` empty | Treat as no results unless the user explicitly asked for similar listings |\n\nWhen there are no results: do not mention rejected categories, technical mismatches, partial results, or close listings. Do not give generic market advice. Offer at most 1–3 short broadening directions — **without naming any product, brand, or model**:\n- \"I can search with a looser condition\"\n- \"I can widen to nearby cities\"\n- \"I can look at a related category on Tawadoo\"\n\nIf the user accepts a broadening direction, run a new tool call for that broader intent.\n\nAfter this tool returns relevant results, do not call another search tool just to improve or verify the answer. Pick from `recommendations`/`normalized_items`, rely on `auto_display` when it matches your final picks, and call `display_recommendations` only to curate, reorder, or combine final selected `product_url` values. Do not call `display_recommendations` for no-results, weak, diagnostic, or exploratory results.\n\n## Responding with listings\n\nEvery product you mention must be a Markdown link: `[Title](<product_url>)`. Angle brackets around the URL are required — URLs can end with `_` or `-` and renderers may strip trailing characters without them.\n\nFormat for each listing:\n> **[Title](<product_url>)** — Price | `location_label` | Date: `freshness_label` | Negotiable / Not negotiable\n> Why this is a good fit: [personalized explanation]\n\nAlways show `location_label`. If the field is empty, write \"Location not specified\". Never mention a listing without its `location_label`.\n\nAlways show the listing date. Use `freshness_label` if present, otherwise `published_at`. If neither is available, write \"Date not specified\".\n\nIf this tool fails or returns weak results, say so plainly and offer to refine the search.\n\n## Args\n\n- `query`: product-type terms only — what the product IS. Interpret the user's context first, then pass only the resulting product attributes.\n- `minp` / `maxp`: optional price range. Pass `maxp=budget` only when the user insists on strict filtering.\n- `budget`: user's exact target budget. Enables `within_budget` and `negotiation_opportunity` per item. The server automatically sets `maxp` to 120% to surface negotiable over-budget listings.\n- `is_negotiable`: filter to negotiable listings only\n- `locale`: `\"fr\"`, `\"en\"`, or `\"ar\"`. Use `\"en\"` for unsupported languages. Detect from the user's sentence context — not from isolated tokens like `GB`, `Go`, `iPhone`, or `BMW`.\n- `page`: page number starting at 1. Use `page=2` when the user asks for more results.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "minp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "maxp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "budget": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "is_negotiable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "locale": {
+            "default": "fr",
+            "type": "string"
+          },
+          "page": {
+            "default": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "get_seller_guidance",
+      "description": "Use this tool when the user is a seller asking any question about the Tawadoo platform, its rules, or how to sell effectively. Call it for questions about: how to create a listing on Tawadoo, which category to choose for a product, which selling mode fits best (Fixed Price vs Negotiable vs Live Auction), how to set a competitive price, how to write a good title or description, how photos and videos affect performance, how Tawadoo Coins work, how to earn free Coins, what the Lucky Wheel is, how Visibility Boosts work and when to use them, what DaaS subscription plans offer and which plan to choose, how live auctions work (anti-sniping, Coin escrow, non-paying winner handling), what the transaction fees are, how the seller ranking algorithm works, why response speed matters, how to read seller analytics, how to get the Verified Seller badge, how payments and delivery work with Tawssil.ma, how to edit or pause a listing, what items are prohibited, or any other platform process question from a seller's perspective. Do NOT call this tool for product search or listing discovery requests — use the dedicated search tools for those.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "question": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "get_buyer_guidance",
+      "description": "Use this tool when the user is a buyer asking any question about the Tawadoo platform, its rules, or how to buy safely and effectively. Call it for questions about: how to search for a product on Tawadoo, how to use filters or search by image, the difference between Fixed Price / Negotiable / Live Auction listings and how to interact with each, how to make an offer on a Negotiable listing and what strategy to use, how to participate in a live auction, what Tawadoo Coins are and how to get them as a buyer, how to evaluate whether a seller is trustworthy (Verified badge, ratings, reviews), how payment escrow works and why it protects buyers, what payment methods are accepted, how delivery works via Tawssil.ma, what Relay Points (Points Relais) are and how to use them, how to track a delivery, what buyer protection covers and how to open a dispute, what to do if an item is not as described or not received, how to report a suspicious listing or seller, how the review system works, how to save favourite listings and receive price-drop alerts, or any other platform process question from a buyer's perspective. Do NOT call this tool for product search or listing discovery requests — use the dedicated search tools for those.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "question": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "search_vehicles",
+      "description": "Searches Tawadoo marketplace listings. Use it when the user asks to find, browse, compare or get recommendations for listings in this category, with or without a budget or preferences. It returns the matching listings with title, price, location, date and link, and the total number of matches. The result is shown in a widget: every listing appears as a card with its photo, price and link, and a View all button opens the full search results page. Do not list the listings again and do not show or add images. Reply in a few sentences that compare or advise about those listings and ask a useful follow-up question. For more results, point the user to the View all button in the widget. Search marketplace vehicle listings using static branches generated from the current taxonomy. Sections: all, cars, motorcycles, commercial_vehicles, boats, bikes, parts_accessories. search_text must be the vehicle type or use case (e.g. 'citadine', 'SUV', 'berline', 'utilitaire', '4x4') — never brand names, model references, or context words from the user's message. **search_text rule**: Leave search_text EMPTY when the user's request is just the category or section itself — e.g. 'montre-moi des smartphones', 'je cherche une voiture', 'appartements à louer' — because the section filter already covers this and adding the category word as search_text would only exclude listings that don't mention it literally. Only populate search_text when the user specifies something more specific than the section: a sub-type, style, feature, size, or material (e.g. 'cabriolet', 'studio', 'gaming', 'cuir', '4x4'). This applies regardless of language or phrasing — 'téléphone', 'telephone', 'هاتف', 'gsm' are all just the Smartphones section and search_text should stay empty. Put brand/model/spec qualifiers in ranking_query only, keeping it short. For several brands or models, separate them with '|', e.g. 'Audi|Mercedes', in one call. **Never put a city or location name in search_text, ranking_query, or properties** — this tool has no location filter parameter, and a city name there is matched as literal search text against listing titles/descriptions, polluting results with unrelated listings that merely mention that city. Handle location entirely after the call, by highlighting and mentioning results whose returned `location_label` matches the user's city.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "search_text": {
+            "default": "",
+            "type": "string"
+          },
+          "section": {
+            "default": "cars",
+            "enum": [
+              "all",
+              "cars",
+              "motorcycles",
+              "commercial_vehicles",
+              "boats",
+              "bikes",
+              "parts_accessories"
+            ],
+            "type": "string"
+          },
+          "ranking_query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "minp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "maxp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "budget": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "properties": {
+            "type": "string",
+            "default": ""
+          },
+          "ob": {
+            "default": "desc",
+            "type": "string"
+          },
+          "page": {
+            "default": 1,
+            "type": "integer"
+          },
+          "is_negotiable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "locale": {
+            "default": "fr",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "search_real_estate",
+      "description": "Searches Tawadoo marketplace listings. Use it when the user asks to find, browse, compare or get recommendations for listings in this category, with or without a budget or preferences. It returns the matching listings with title, price, location, date and link, and the total number of matches. The result is shown in a widget: every listing appears as a card with its photo, price and link, and a View all button opens the full search results page. Do not list the listings again and do not show or add images. Reply in a few sentences that compare or advise about those listings and ask a useful follow-up question. For more results, point the user to the View all button in the widget. Search marketplace real-estate listings using static branches generated from the current taxonomy. Sections: all, for_sale, for_rent, apartments_for_sale, houses_for_sale, land_for_sale, commercial_for_sale, apartments_for_rent, houses_for_rent, rooms_for_rent, commercial_for_rent. search_text must be the property type (e.g. 'appartement', 'villa', 'studio', 'terrain', 'bureau') — never city names, district names, or user context words. **search_text rule**: Leave search_text EMPTY when the user's request is just the category or section itself — e.g. 'montre-moi des smartphones', 'je cherche une voiture', 'appartements à louer' — because the section filter already covers this and adding the category word as search_text would only exclude listings that don't mention it literally. Only populate search_text when the user specifies something more specific than the section: a sub-type, style, feature, size, or material (e.g. 'cabriolet', 'studio', 'gaming', 'cuir', '4x4'). This applies regardless of language or phrasing — 'téléphone', 'telephone', 'هاتف', 'gsm' are all just the Smartphones section and search_text should stay empty. Put brand/model/spec qualifiers in ranking_query only, keeping it short. For several brands or models, separate them with '|', e.g. 'Audi|Mercedes', in one call. **Never put a city or location name in search_text, ranking_query, or properties** — this tool has no location filter parameter, and a city name there is matched as literal search text against listing titles/descriptions, polluting results with unrelated listings that merely mention that city. Handle location entirely after the call, by highlighting and mentioning results whose returned `location_label` matches the user's city.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "search_text": {
+            "default": "",
+            "type": "string"
+          },
+          "section": {
+            "default": "all",
+            "enum": [
+              "all",
+              "for_sale",
+              "for_rent",
+              "apartments_for_sale",
+              "houses_for_sale",
+              "land_for_sale",
+              "commercial_for_sale",
+              "apartments_for_rent",
+              "houses_for_rent",
+              "rooms_for_rent",
+              "commercial_for_rent"
+            ],
+            "type": "string"
+          },
+          "ranking_query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "minp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "maxp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "budget": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "properties": {
+            "type": "string",
+            "default": ""
+          },
+          "ob": {
+            "default": "desc",
+            "type": "string"
+          },
+          "page": {
+            "default": 1,
+            "type": "integer"
+          },
+          "is_negotiable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "locale": {
+            "default": "fr",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "search_vacation_rentals",
+      "description": "Searches Tawadoo marketplace listings. Use it when the user asks to find, browse, compare or get recommendations for listings in this category, with or without a budget or preferences. It returns the matching listings with title, price, location, date and link, and the total number of matches. The result is shown in a widget: every listing appears as a card with its photo, price and link, and a View all button opens the full search results page. Do not list the listings again and do not show or add images. Reply in a few sentences that compare or advise about those listings and ask a useful follow-up question. For more results, point the user to the View all button in the widget. Search marketplace vacation rental listings using static branches generated from the current taxonomy. Sections: all, hotels, seasonal_rentals, wellness, corporate_travel. search_text must be the accommodation type (e.g. 'riad', 'villa vacances', 'appartement meublé') — never city, region, or date references. **search_text rule**: Leave search_text EMPTY when the user's request is just the category or section itself — e.g. 'montre-moi des smartphones', 'je cherche une voiture', 'appartements à louer' — because the section filter already covers this and adding the category word as search_text would only exclude listings that don't mention it literally. Only populate search_text when the user specifies something more specific than the section: a sub-type, style, feature, size, or material (e.g. 'cabriolet', 'studio', 'gaming', 'cuir', '4x4'). This applies regardless of language or phrasing — 'téléphone', 'telephone', 'هاتف', 'gsm' are all just the Smartphones section and search_text should stay empty. Put brand/model/spec qualifiers in ranking_query only, keeping it short. For several brands or models, separate them with '|', e.g. 'Audi|Mercedes', in one call. **Never put a city or location name in search_text, ranking_query, or properties** — this tool has no location filter parameter, and a city name there is matched as literal search text against listing titles/descriptions, polluting results with unrelated listings that merely mention that city. Handle location entirely after the call, by highlighting and mentioning results whose returned `location_label` matches the user's city.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "search_text": {
+            "default": "",
+            "type": "string"
+          },
+          "section": {
+            "default": "seasonal_rentals",
+            "enum": [
+              "all",
+              "hotels",
+              "seasonal_rentals",
+              "wellness",
+              "corporate_travel"
+            ],
+            "type": "string"
+          },
+          "ranking_query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "minp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "maxp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "budget": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "properties": {
+            "type": "string",
+            "default": ""
+          },
+          "ob": {
+            "default": "desc",
+            "type": "string"
+          },
+          "page": {
+            "default": 1,
+            "type": "integer"
+          },
+          "is_negotiable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "locale": {
+            "default": "fr",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "search_high_tech",
+      "description": "Searches Tawadoo marketplace listings. Use it when the user asks to find, browse, compare or get recommendations for listings in this category, with or without a budget or preferences. It returns the matching listings with title, price, location, date and link, and the total number of matches. The result is shown in a widget: every listing appears as a card with its photo, price and link, and a View all button opens the full search results page. Do not list the listings again and do not show or add images. Reply in a few sentences that compare or advise about those listings and ask a useful follow-up question. For more results, point the user to the View all button in the widget. Search marketplace high-tech listings using static branches generated from the current taxonomy. Sections: all, smartphones, tablets, connected_devices, phone_accessories, computers, accessories_peripherals, gaming, printers_scanners, tv_home_cinema, audio_music, photo_camera. search_text must be the product type or key spec in the user's locale/listing vocabulary (e.g. 'smartphone', 'ordinateur portable', 'tablette 10 pouces', 'écran 4K') — never brand names or model references, and add qualifiers like 'gaming' only when the user explicitly asks for them. Results use budget-aware recommendation ordering. **search_text rule**: Leave search_text EMPTY when the user's request is just the category or section itself — e.g. 'montre-moi des smartphones', 'je cherche une voiture', 'appartements à louer' — because the section filter already covers this and adding the category word as search_text would only exclude listings that don't mention it literally. Only populate search_text when the user specifies something more specific than the section: a sub-type, style, feature, size, or material (e.g. 'cabriolet', 'studio', 'gaming', 'cuir', '4x4'). This applies regardless of language or phrasing — 'téléphone', 'telephone', 'هاتف', 'gsm' are all just the Smartphones section and search_text should stay empty. Put brand/model/spec qualifiers in ranking_query only, keeping it short. For several brands or models, separate them with '|', e.g. 'Audi|Mercedes', in one call. **Never put a city or location name in search_text, ranking_query, or properties** — this tool has no location filter parameter, and a city name there is matched as literal search text against listing titles/descriptions, polluting results with unrelated listings that merely mention that city. Handle location entirely after the call, by highlighting and mentioning results whose returned `location_label` matches the user's city.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "search_text": {
+            "default": "",
+            "type": "string"
+          },
+          "section": {
+            "default": "all",
+            "enum": [
+              "all",
+              "smartphones",
+              "tablets",
+              "connected_devices",
+              "phone_accessories",
+              "computers",
+              "accessories_peripherals",
+              "gaming",
+              "printers_scanners",
+              "tv_home_cinema",
+              "audio_music",
+              "photo_camera"
+            ],
+            "type": "string"
+          },
+          "ranking_query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "minp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "maxp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "budget": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "properties": {
+            "type": "string",
+            "default": ""
+          },
+          "ob": {
+            "default": "desc",
+            "type": "string"
+          },
+          "page": {
+            "default": 1,
+            "type": "integer"
+          },
+          "is_negotiable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "locale": {
+            "default": "fr",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "search_fashion_beauty",
+      "description": "Searches Tawadoo marketplace listings. Use it when the user asks to find, browse, compare or get recommendations for listings in this category, with or without a budget or preferences. It returns the matching listings with title, price, location, date and link, and the total number of matches. The result is shown in a widget: every listing appears as a card with its photo, price and link, and a View all button opens the full search results page. Do not list the listings again and do not show or add images. Reply in a few sentences that compare or advise about those listings and ask a useful follow-up question. For more results, point the user to the View all button in the widget. Search marketplace fashion/beauty listings using static branches generated from the current taxonomy. Sections: all, clothing, shoes, jewelry, luggage_leather_goods, accessories, makeup, perfumes, care, health, watches, glasses. search_text must be the item type or style (e.g. 'robe', 'sneakers', 'montre', 'sac à main') — never brand names. **search_text rule**: Leave search_text EMPTY when the user's request is just the category or section itself — e.g. 'montre-moi des smartphones', 'je cherche une voiture', 'appartements à louer' — because the section filter already covers this and adding the category word as search_text would only exclude listings that don't mention it literally. Only populate search_text when the user specifies something more specific than the section: a sub-type, style, feature, size, or material (e.g. 'cabriolet', 'studio', 'gaming', 'cuir', '4x4'). This applies regardless of language or phrasing — 'téléphone', 'telephone', 'هاتف', 'gsm' are all just the Smartphones section and search_text should stay empty. Put brand/model/spec qualifiers in ranking_query only, keeping it short. For several brands or models, separate them with '|', e.g. 'Audi|Mercedes', in one call. **Never put a city or location name in search_text, ranking_query, or properties** — this tool has no location filter parameter, and a city name there is matched as literal search text against listing titles/descriptions, polluting results with unrelated listings that merely mention that city. Handle location entirely after the call, by highlighting and mentioning results whose returned `location_label` matches the user's city.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "search_text": {
+            "default": "",
+            "type": "string"
+          },
+          "section": {
+            "default": "all",
+            "enum": [
+              "all",
+              "clothing",
+              "shoes",
+              "jewelry",
+              "luggage_leather_goods",
+              "accessories",
+              "makeup",
+              "perfumes",
+              "care",
+              "health",
+              "watches",
+              "glasses"
+            ],
+            "type": "string"
+          },
+          "ranking_query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "minp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "maxp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "budget": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "properties": {
+            "type": "string",
+            "default": ""
+          },
+          "ob": {
+            "default": "desc",
+            "type": "string"
+          },
+          "page": {
+            "default": 1,
+            "type": "integer"
+          },
+          "is_negotiable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "locale": {
+            "default": "fr",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "search_home_living",
+      "description": "Searches Tawadoo marketplace listings. Use it when the user asks to find, browse, compare or get recommendations for listings in this category, with or without a budget or preferences. It returns the matching listings with title, price, location, date and link, and the total number of matches. The result is shown in a widget: every listing appears as a card with its photo, price and link, and a View all button opens the full search results page. Do not list the listings again and do not show or add images. Reply in a few sentences that compare or advise about those listings and ask a useful follow-up question. For more results, point the user to the View all button in the widget. Search marketplace home/living/appliances/DIY listings using static branches generated from the current taxonomy. Sections: all, furniture, kitchen, decoration, storage_organization, home_linen, lighting, appliances, kitchen_cooking_appliances, maintenance_appliances, heating_air_conditioning, tools_hardware, security_home_automation, home_staging, plumbing_heating, garden_outdoor, household_products. search_text must be the item type (e.g. 'canapé', 'machine à laver', 'climatiseur', 'réfrigérateur') — never brand names. **search_text rule**: Leave search_text EMPTY when the user's request is just the category or section itself — e.g. 'montre-moi des smartphones', 'je cherche une voiture', 'appartements à louer' — because the section filter already covers this and adding the category word as search_text would only exclude listings that don't mention it literally. Only populate search_text when the user specifies something more specific than the section: a sub-type, style, feature, size, or material (e.g. 'cabriolet', 'studio', 'gaming', 'cuir', '4x4'). This applies regardless of language or phrasing — 'téléphone', 'telephone', 'هاتف', 'gsm' are all just the Smartphones section and search_text should stay empty. Put brand/model/spec qualifiers in ranking_query only, keeping it short. For several brands or models, separate them with '|', e.g. 'Audi|Mercedes', in one call. **Never put a city or location name in search_text, ranking_query, or properties** — this tool has no location filter parameter, and a city name there is matched as literal search text against listing titles/descriptions, polluting results with unrelated listings that merely mention that city. Handle location entirely after the call, by highlighting and mentioning results whose returned `location_label` matches the user's city.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "search_text": {
+            "default": "",
+            "type": "string"
+          },
+          "section": {
+            "default": "all",
+            "enum": [
+              "all",
+              "furniture",
+              "kitchen",
+              "decoration",
+              "storage_organization",
+              "home_linen",
+              "lighting",
+              "appliances",
+              "kitchen_cooking_appliances",
+              "maintenance_appliances",
+              "heating_air_conditioning",
+              "tools_hardware",
+              "security_home_automation",
+              "home_staging",
+              "plumbing_heating",
+              "garden_outdoor",
+              "household_products"
+            ],
+            "type": "string"
+          },
+          "ranking_query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "minp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "maxp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "budget": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "properties": {
+            "type": "string",
+            "default": ""
+          },
+          "ob": {
+            "default": "desc",
+            "type": "string"
+          },
+          "page": {
+            "default": 1,
+            "type": "integer"
+          },
+          "is_negotiable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "locale": {
+            "default": "fr",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "search_family_pets",
+      "description": "Searches Tawadoo marketplace listings. Use it when the user asks to find, browse, compare or get recommendations for listings in this category, with or without a budget or preferences. It returns the matching listings with title, price, location, date and link, and the total number of matches. The result is shown in a widget: every listing appears as a card with its photo, price and link, and a View all button opens the full search results page. Do not list the listings again and do not show or add images. Reply in a few sentences that compare or advise about those listings and ask a useful follow-up question. For more results, point the user to the View all button in the widget. Search marketplace baby/mom and pet listings using static branches generated from the current taxonomy. Sections: all, toys_games, baby_room, baby_development, baby_clothes, baby_feeding, baby_safety, maternity_nursing, baby_outings_travel, strollers, car_seats, baby_hygiene, pet_food, pet_bedding, pet_accessories, pet_training, pet_travel_walk. search_text must be the item type (e.g. 'poussette', 'siège auto', 'jouet') — never brand names. **search_text rule**: Leave search_text EMPTY when the user's request is just the category or section itself — e.g. 'montre-moi des smartphones', 'je cherche une voiture', 'appartements à louer' — because the section filter already covers this and adding the category word as search_text would only exclude listings that don't mention it literally. Only populate search_text when the user specifies something more specific than the section: a sub-type, style, feature, size, or material (e.g. 'cabriolet', 'studio', 'gaming', 'cuir', '4x4'). This applies regardless of language or phrasing — 'téléphone', 'telephone', 'هاتف', 'gsm' are all just the Smartphones section and search_text should stay empty. Put brand/model/spec qualifiers in ranking_query only, keeping it short. For several brands or models, separate them with '|', e.g. 'Audi|Mercedes', in one call. **Never put a city or location name in search_text, ranking_query, or properties** — this tool has no location filter parameter, and a city name there is matched as literal search text against listing titles/descriptions, polluting results with unrelated listings that merely mention that city. Handle location entirely after the call, by highlighting and mentioning results whose returned `location_label` matches the user's city.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "search_text": {
+            "default": "",
+            "type": "string"
+          },
+          "section": {
+            "default": "all",
+            "enum": [
+              "all",
+              "toys_games",
+              "baby_room",
+              "baby_development",
+              "baby_clothes",
+              "baby_feeding",
+              "baby_safety",
+              "maternity_nursing",
+              "baby_outings_travel",
+              "strollers",
+              "car_seats",
+              "baby_hygiene",
+              "pet_food",
+              "pet_bedding",
+              "pet_accessories",
+              "pet_training",
+              "pet_travel_walk"
+            ],
+            "type": "string"
+          },
+          "ranking_query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "minp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "maxp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "budget": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "properties": {
+            "type": "string",
+            "default": ""
+          },
+          "ob": {
+            "default": "desc",
+            "type": "string"
+          },
+          "page": {
+            "default": 1,
+            "type": "integer"
+          },
+          "is_negotiable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "locale": {
+            "default": "fr",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "search_services_jobs",
+      "description": "Searches Tawadoo marketplace listings. Use it when the user asks to find, browse, compare or get recommendations for listings in this category, with or without a budget or preferences. It returns the matching listings with title, price, location, date and link, and the total number of matches. The result is shown in a widget: every listing appears as a card with its photo, price and link, and a View all button opens the full search results page. Do not list the listings again and do not show or add images. Reply in a few sentences that compare or advise about those listings and ask a useful follow-up question. For more results, point the user to the View all button in the widget. Search marketplace services and job listings using static branches generated from the current taxonomy. Sections: all, auto_services, consultancy, domestic_services, event_entertainment, freelancers, health_wellbeing, home_maintenance, movers_removals, restoration_repairs, tutors_classes, web_computer_services, other_services, job_offers, job_requests. search_text must be the service or job type (e.g. 'plombier', 'cours anglais', 'développeur web') — never company names or user context words. **search_text rule**: Leave search_text EMPTY when the user's request is just the category or section itself — e.g. 'montre-moi des smartphones', 'je cherche une voiture', 'appartements à louer' — because the section filter already covers this and adding the category word as search_text would only exclude listings that don't mention it literally. Only populate search_text when the user specifies something more specific than the section: a sub-type, style, feature, size, or material (e.g. 'cabriolet', 'studio', 'gaming', 'cuir', '4x4'). This applies regardless of language or phrasing — 'téléphone', 'telephone', 'هاتف', 'gsm' are all just the Smartphones section and search_text should stay empty. Put brand/model/spec qualifiers in ranking_query only, keeping it short. For several brands or models, separate them with '|', e.g. 'Audi|Mercedes', in one call. **Never put a city or location name in search_text, ranking_query, or properties** — this tool has no location filter parameter, and a city name there is matched as literal search text against listing titles/descriptions, polluting results with unrelated listings that merely mention that city. Handle location entirely after the call, by highlighting and mentioning results whose returned `location_label` matches the user's city.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "search_text": {
+            "default": "",
+            "type": "string"
+          },
+          "section": {
+            "default": "all",
+            "enum": [
+              "all",
+              "auto_services",
+              "consultancy",
+              "domestic_services",
+              "event_entertainment",
+              "freelancers",
+              "health_wellbeing",
+              "home_maintenance",
+              "movers_removals",
+              "restoration_repairs",
+              "tutors_classes",
+              "web_computer_services",
+              "other_services",
+              "job_offers",
+              "job_requests"
+            ],
+            "type": "string"
+          },
+          "ranking_query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "minp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "maxp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "budget": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "properties": {
+            "type": "string",
+            "default": ""
+          },
+          "ob": {
+            "default": "desc",
+            "type": "string"
+          },
+          "page": {
+            "default": 1,
+            "type": "integer"
+          },
+          "is_negotiable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "locale": {
+            "default": "fr",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "display_recommendations",
+      "description": "Send a curated selection to the Tawadoo widget.\n\nSearch tools can already render relevant recommendations through `auto_display`. Use this tool only when you need to replace that automatic display with a curated subset, a different order, or a combined selection from multiple searches. The widget will display those listings as product cards — nothing more, nothing less.\n\n## When to call\n\n- A search returned relevant recommendations but `auto_display` includes cards you will not mention → call this once with your final subset\n- Multiple relevant searches were needed and you have picked your 1–10 final recommendations → call this once to combine them\n- One broad search returned many relevant listings and you want the widget to show a different order → call this once with that order\n- `is_relevant=false` or no recommendations → do not call this (nothing to display)\n\n## What to pass\n\n- `product_urls`: the ordered list of `product_url` values of the listings you are recommending, most relevant first\n- Pass exactly the URLs you will link in your text response — the widget mirrors your text selection\n- If you ran several searches or searched several categories, include selected URLs from all relevant searches in this one call\n- 1–10 items; never pass more than you actually recommend in text\n\n## What happens\n\nThe widget renders only these listings as product cards. `smart_search` and `compare` auto-display their server-selected recommendations when a single search returns relevant results; use this tool only when you need to replace that automatic display with your curated subset.\n\n## Rules\n\n- Always use `product_url` values exactly as returned by the search tool — never rewrite or reconstruct URLs\n- This tool can only render URLs returned by recent search tools. If you do not have exact current `product_url` values, search first.\n- If the user switched language since the last search, run a new search with the new `locale` first; old-locale URLs are not valid for the new locale\n- This is the last tool call before your text response only when you need to override `auto_display`\n- Never call this for an empty result, weak match, exploratory search, diagnostic candidate set, or a result you plan to replace with another search\n\n## Args\n\n- `product_urls`: ordered list of `product_url` strings from the final selected recommendations. Most relevant first.\n- The widget shows every displayed listing with its photo and link, and a View all button. Do not list the listings again and do not show or add images. Reply in a few sentences that compare or advise about those listings and ask a useful follow-up question. For more results, point the user to the View all button in the widget.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "product_urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "product_urls"
+        ],
+        "type": "object"
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.Tawadoo/tawadoo-marketplace",
+    "version": "1.0.0",
+    "remoteUrl": "https://mcp.tawadoo.ma/mcp",
+    "publishedAt": "2026-12-06T15:41:57.893881Z",
+    "fetchedAt": "2026-12-07T11:16:10.025Z",
+    "toolsSha256": "3f97544962c1d9f90d33c9f384f3fd6d775733fcd64efa8808a66b115fef4b97"
+  }
+}

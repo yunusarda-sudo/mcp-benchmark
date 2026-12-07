@@ -1,0 +1,698 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.phall1/leonida-atlas",
+  "title": "Leonida Atlas",
+  "category": "Vector DBs & AI Search",
+  "description": "GTA VI data with sources: places, vehicles, robberies, missions, chapters, garages. Read-only.",
+  "repository": "https://github.com/phall1/leonida-atlas",
+  "tools": [
+    {
+      "name": "plan_player_state",
+      "description": "Evaluate a goal against player progress, inventory and sourced requirements. Use chapter-plan for the chapter-limited hypercar, truck, storage and payout comparison. Unknown access or metrics cannot establish an obtainable winner.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "goal": {
+            "type": "string",
+            "enum": [
+              "fastest-car",
+              "money-per-hour",
+              "collectibles",
+              "availability",
+              "chapter-plan"
+            ]
+          },
+          "state": {
+            "type": "object",
+            "properties": {
+              "chapter": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+              },
+              "completedMissions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "maxItems": 32000,
+                "description": "Completed mission IDs or exact names; use 'No Flusher investigation' for that activity. An omitted list means unknown."
+              },
+              "equipment": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "maxItems": 32000
+              },
+              "ownedVehicles": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "maxItems": 32000
+              },
+              "ownedProperties": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "maxItems": 32000
+              },
+              "collected": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "maxItems": 32000,
+                "description": "Collected place IDs, with or without the place: prefix."
+              },
+              "position": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "z": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": true
+              },
+              "cash": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": true
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "available",
+              "completed",
+              "blocked",
+              "unknown"
+            ],
+            "description": "Only candidates with this evaluated access verdict. Applied before ranking or paging; unknown does not count as available."
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "Exact entity ID or name. For collectibles, restrict to this set."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "description": "Availability page offset (default 0)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "description": "Maximum candidates per section (default 3)."
+          }
+        },
+        "required": [
+          "goal"
+        ],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "plan_tour",
+      "description": "Order a bounded set of mapped stops from a starting position by shortest total road distance. Driving times are estimates. Supply found collectibles to skip them.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "z": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": true
+          },
+          "stopIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "maxItems": 8,
+            "description": "Up to eight atlas place IDs, optionally prefixed with place:. Repeated IDs are visited once."
+          },
+          "foundIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "maxItems": 32000,
+            "description": "Already found place IDs to skip."
+          },
+          "roundTrip": {
+            "type": "boolean",
+            "description": "Return to the starting point (default false)."
+          }
+        },
+        "required": [
+          "from",
+          "stopIds"
+        ],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "list_entity_types",
+      "description": "The knowledge layer's entity types (vehicle, robbery, mission, chapter, property, character, weapon, reward, collectible, business, species, region, equipment, mechanic), the facts each can carry, and how many records actually know each fact. Call this first to see what can be answered and what is unknown.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "find_entities",
+      "description": "Filter, sort and page entities with provenance. Every fact has a status (confirmed, community-reported, estimated, speculative, unknown) and a source; unknown facts are null, never guessed. `coverage` tells you how many matches know the sort/filter key. Examples: {type:'vehicle', where:'mapGroups=Hyper', chapter:3}; {type:'property', sort:'vehicleCapacity'}; {type:'robbery', sort:'payoutMax'}; {type:'mission', inChapter:3, sort:'order', order:'asc'} (the missions of Chapter 3; chapter:3 means available by Chapter 3); {completedMission:'mission:credit-check', type:'vehicle'}; add fields:'payoutMax,securityLevel' to keep results small.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "vehicle",
+              "weapon",
+              "species",
+              "character",
+              "robbery",
+              "property",
+              "business",
+              "collectible",
+              "chapter",
+              "mission",
+              "equipment",
+              "mechanic",
+              "reward",
+              "region"
+            ]
+          },
+          "q": {
+            "type": "string",
+            "description": "Words to match in name, summary and facts, e.g. 'Emerus', 'jewelry', 'truck'"
+          },
+          "chapter": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "description": "Only what is available by this story chapter. Records whose chapter is unknown are kept and flagged unless strictChapter is true."
+          },
+          "strictChapter": {
+            "type": "boolean",
+            "description": "Drop records whose chapter is unknown"
+          },
+          "inChapter": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "description": "Only records that belong to exactly this chapter, e.g. the missions of Chapter 3 (chapter=3 means 'available by Chapter 3', which includes Chapters 1 and 2)."
+          },
+          "completedMission": {
+            "type": "string",
+            "description": "A mission id or name the player has just completed, e.g. 'mission:credit-check'. Sets `chapter` to that mission's chapter."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "community-reported",
+              "estimated",
+              "speculative",
+              "unknown"
+            ],
+            "description": "Only records with at least one fact of this status"
+          },
+          "has": {
+            "type": "string",
+            "description": "Only records where this fact key is known, e.g. 'payoutMax'"
+          },
+          "where": {
+            "type": "string",
+            "description": "Exact fact filter, key=value, e.g. 'mapGroup=Hyper' or 'securityLevel=high'"
+          },
+          "sort": {
+            "type": "string",
+            "description": "Fact key to sort by, e.g. 'payoutMax', 'swankness', 'topSpeed'. Unknown values sort last."
+          },
+          "order": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "fields": {
+            "type": "string",
+            "description": "Comma-separated fact keys to return, e.g. 'payoutMax,securityLevel'; drops other facts and relations to keep results small. Use get_entity for the full record."
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "get_entity",
+      "description": "One entity by id (e.g. 'vehicle:thrax', 'chapter:3', 'mission:the-cartel-heist', 'robbery:native_big_bank_4e0ef11d') or canonical URL, with all facts (unknown ones listed), relations resolved to names and URLs, reverse relations and citations. Cite the entity's `url`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "suggest",
+      "description": "Turn a player's goal into concrete options on the map. Use this first for open requests such as 'I want a car', 'I need to do a robbery', 'lose the cops', 'make money', 'something fun nearby'. Returns ranked categories with the nearest places and matching vehicles.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "goal": {
+            "type": "string",
+            "description": "What the player wants to do, in their words: 'I want a fast car', 'I need to do a robbery', 'lose the cops', 'make money'"
+          },
+          "near": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World x in metres (east positive)"
+              },
+              "y": {
+                "type": "number",
+                "description": "World y in metres (north positive)"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": true
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          }
+        },
+        "required": [
+          "goal"
+        ],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "search_places",
+      "description": "Full-text search over every place in Leonida: names, categories, areas, vehicle models, codes and real-world counterparts. Optionally restrict by layer or category and rank by distance from a point.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "What to look for, in plain words: 'gun store', 'Bravado Buffalo', 'safe code', 'Starfish Island'"
+          },
+          "layer": {
+            "type": "string",
+            "description": "Restrict to a layer id, e.g. 'collectibles'"
+          },
+          "category": {
+            "type": "string",
+            "description": "Restrict to a category id, e.g. 'gun-stores'"
+          },
+          "near": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World x in metres (east positive)"
+              },
+              "y": {
+                "type": "number",
+                "description": "World y in metres (north positive)"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": true
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": [
+          "q"
+        ],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "nearby",
+      "description": "List places within a radius of a point (game metres), nearest first, optionally filtered by layer or category.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "number",
+            "description": "Game world metres"
+          },
+          "y": {
+            "type": "number",
+            "description": "Game world metres"
+          },
+          "radius": {
+            "type": "number",
+            "description": "Search radius in metres (default 1500)"
+          },
+          "layer": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": [
+          "x",
+          "y"
+        ],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "get_place",
+      "description": "Full detail for one place by id: description, hint, codes, challenges, linked vehicle, sources, and what else is nearby.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "find_vehicles",
+      "description": "Look up vehicles by name, make, model or class and see where each one spawns (game-file spawn points), nearest first when a point is given.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Name, make or model, e.g. 'Buffalo', 'Pegassi', 'helicopter'"
+          },
+          "vehicleClass": {
+            "type": "string",
+            "description": "Class such as Super, Sports, SUV, Motorcycle, Boat, Helicopter, Plane"
+          },
+          "minSwankness": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5,
+            "description": "1 (beater) to 5 (exotic)"
+          },
+          "onlySpawnable": {
+            "type": "boolean",
+            "description": "Only vehicles with known spawn points"
+          },
+          "near": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World x in metres (east positive)"
+              },
+              "y": {
+                "type": "number",
+                "description": "World y in metres (north positive)"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": true
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "find_weapons",
+      "description": "List GTA VI weapons by name, manufacturer or class, with the nearest gun stores and ranges.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string"
+          },
+          "weaponClass": {
+            "type": "string",
+            "description": "e.g. Pistols, Shotguns, Rifles, SMGs, Melee"
+          },
+          "near": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World x in metres (east positive)"
+              },
+              "y": {
+                "type": "number",
+                "description": "World y in metres (north positive)"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "find_wildlife",
+      "description": "Find animal species (hunting, fishing, photography, legendary animals) and the habitats where they spawn.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Animal name, e.g. 'deer', 'alligator', 'legendary panther'"
+          },
+          "near": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World x in metres (east positive)"
+              },
+              "y": {
+                "type": "number",
+                "description": "World y in metres (north positive)"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": true
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "describe_area",
+      "description": "What is around a point: the area's name, nearby regions, counts of every kind of place and the notable ones.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "number",
+            "description": "Game world metres"
+          },
+          "y": {
+            "type": "number",
+            "description": "Game world metres"
+          },
+          "radius": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y"
+        ],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "find_regions",
+      "description": "Find counties, cities, districts, neighbourhoods and islands of Leonida by name, with their coordinates.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "plan_route",
+      "description": "Driving route between two points over the game's road network: distance, drive time, path and the areas it passes through.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World x in metres (east positive)"
+              },
+              "y": {
+                "type": "number",
+                "description": "World y in metres (north positive)"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": true
+          },
+          "to": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World x in metres (east positive)"
+              },
+              "y": {
+                "type": "number",
+                "description": "World y in metres (north positive)"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "overview",
+      "description": "What this atlas contains: counts per layer, data sources and licences.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_categories",
+      "description": "Every layer and category id (with counts), for filtering other tools.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.phall1/leonida-atlas",
+    "version": "1.1.0",
+    "remoteUrl": "https://gta.phall.io/mcp",
+    "publishedAt": "2026-12-06T22:43:28.299407Z",
+    "fetchedAt": "2026-12-07T11:16:10.025Z",
+    "toolsSha256": "04c8f76964c90d880342ffb879ada67c071221108086a1c29d4901b10af60442"
+  }
+}

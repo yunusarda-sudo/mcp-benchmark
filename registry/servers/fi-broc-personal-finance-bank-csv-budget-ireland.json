@@ -1,0 +1,689 @@
+{
+  "$schema": "../schema.json",
+  "name": "fi.broc/personal-finance-bank-csv-budget-ireland",
+  "title": "Broc — Personal Finance, Bank CSV, Budget & Savings (Clara & Clive)",
+  "category": "Developer Tools & DevOps",
+  "description": "Audit bank CSVs, map Sankey cash flows, compare Irish bills & run 8 Broc Data Lab calculators.",
+  "repository": "https://github.com/broc-fi/broc-mcp",
+  "tools": [
+    {
+      "name": "analyze_bank_csv",
+      "description": "Parses and audits bank CSV statements (Revolut, AIB, Bank of Ireland, PTSB, N26, Bunq, Monzo, Nationwide, generic CSVs), cleaning merchant names, stripping internal own-account transfers, netting refunds, computing 50/30/20 splits, detecting subscription overlaps and savings tier cliffs, and rendering Clara’s interactive dashboard. For large statements (>120 rows), accepts a monthly-grouped 5-column `Date,Description,Amount,Count,Type` CSV (keeping original \"To \"/\"Transfer to \"/\"Payment from \" prefixes and single items >=1000 as Count=1) paired with `statementStartDate`, `statementEndDate`, `closingBalanceEur`, and optional `accountHolderName`. Preserves external employer/SEPA credits (+Amount, including Revolut Type=\"TOPUP\" payroll) while excluding reverted/pending rows, FX exchanges, crypto trades, Pocket/Vault moves, and self top-ups.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "csvText": {
+            "description": "CSV statement text. Supports raw bank exports or monthly-grouped 5-column \"Date,Description,Amount,Count,Type\" (or 4-column \"Date,Description,Amount,Count\") rows preserving \"To \"/\"Transfer to \"/\"Payment from \" prefixes.",
+            "type": "string"
+          },
+          "statementStartDate": {
+            "description": "Earliest transaction date (YYYY-MM-DD) in the statement. Provide when passing grouped CSV rows so monthly spend normalizes across the exact statement window.",
+            "type": "string"
+          },
+          "statementEndDate": {
+            "description": "Latest transaction date (YYYY-MM-DD) in the statement. Provide when passing grouped CSV rows so monthly spend normalizes across the exact statement window.",
+            "type": "string"
+          },
+          "accountHolderName": {
+            "description": "Optional account holder first or full name (if known from user context or statement header) so transfers to the user’s own external accounts (e.g. \"To <OwnName>\") are automatically excluded from expenses.",
+            "type": "string"
+          },
+          "closingBalanceEur": {
+            "description": "Optional latest closing account balance in EUR (use when emitting compact/grouped CSV rows without a Balance column).",
+            "type": "number"
+          },
+          "csvBase64": {
+            "description": "Optional base64-encoded CSV file bytes (handles UTF-8, UTF-16, and Windows-1252 bank exports).",
+            "type": "string"
+          },
+          "csvUrl": {
+            "description": "Optional HTTPS URL to a CSV attachment or signed download link.",
+            "type": "string"
+          },
+          "fileName": {
+            "description": "Optional filename hint (e.g. \"revolut_oct2026.csv\" or \"aib_current.csv\").",
+            "type": "string"
+          },
+          "csvFiles": {
+            "description": "Optional array of multiple CSV statements (e.g. Current Account + Credit Card) to merge and analyze together.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fileName": {
+                  "type": "string"
+                },
+                "csvText": {
+                  "type": "string"
+                },
+                "csvBase64": {
+                  "type": "string"
+                },
+                "csvUrl": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "sessionId": {
+            "description": "Optional label within your isolated connection session (defaults to \"default\") for follow-up ledger queries or Sankey diagrams.",
+            "type": "string"
+          },
+          "appendToExistingSession": {
+            "description": "Set true to combine this CSV (or CSV chunk) with statements already loaded in your current session.",
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "name": "get_sample_spending_analysis",
+      "description": "Returns Clara’s realistic sample Irish household bank statement audit (Revolut EUR statement with category drilldowns, 50/30/20 split, overlapping streaming audit, and €2,880/yr in savings levers) plus an explanation of Broc’s purpose and interactive dashboard widget.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "get_cash_flow_sankey",
+      "description": "Generates Clara’s normalized monthly Sankey Cash Flow Map (Income Sources -> Account Hub -> Expense Categories & Net Surplus), returning both an interactive MCP App UI widget (`ui://broc/sankey-cashflow.html`) and structured `nodes`/`links` flow data (`structuredContent.sankey`) for native chart/SVG rendering. When called after `analyze_bank_csv`, pass `{}` or `sessionId` to reuse the active session without re-sending `csvText`.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "description": "Session ID from a previous analyze_bank_csv call on this connection (defaults to \"default\"; falls back to sample data if none loaded).",
+            "type": "string"
+          },
+          "csvText": {
+            "description": "Optional CSV text ONLY when calling get_cash_flow_sankey standalone without analyze_bank_csv. Omit whenever analyze_bank_csv was called.",
+            "type": "string"
+          },
+          "csvBase64": {
+            "description": "Optional base64-encoded CSV file content.",
+            "type": "string"
+          },
+          "csvUrl": {
+            "description": "Optional HTTPS URL to a CSV attachment.",
+            "type": "string"
+          },
+          "fileName": {
+            "description": "Optional filename hint when passing CSV data directly.",
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "query_imported_transactions",
+      "description": "Queries individual cleaned transactions from your isolated bank CSV session by category (e.g. dining, utilities, subscriptions, groceries), merchant name, free-text search, amount range, or ISO date range.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "description": "Session ID within your connection (defaults to \"default\").",
+            "type": "string"
+          },
+          "type": {
+            "description": "Filter by expense, income, or all (default).",
+            "type": "string",
+            "enum": [
+              "expense",
+              "income",
+              "all"
+            ]
+          },
+          "category": {
+            "description": "Category key or name (e.g. \"dining\", \"utilities\", \"subscriptions\", \"groceries\", \"shopping\").",
+            "type": "string"
+          },
+          "merchant": {
+            "description": "Merchant substring filter (e.g. \"Deliveroo\", \"Tesco\", \"Electric Ireland\").",
+            "type": "string"
+          },
+          "search": {
+            "description": "Free-text search across merchant, raw bank narrative, and category.",
+            "type": "string"
+          },
+          "minAmount": {
+            "description": "Minimum transaction amount in EUR.",
+            "type": "number"
+          },
+          "maxAmount": {
+            "description": "Maximum transaction amount in EUR.",
+            "type": "number"
+          },
+          "startDate": {
+            "description": "Start date inclusive in YYYY-MM-DD format.",
+            "type": "string"
+          },
+          "endDate": {
+            "description": "End date inclusive in YYYY-MM-DD format.",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Max rows to return (default 50, max 250).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 250
+          }
+        }
+      }
+    },
+    {
+      "name": "clear_statement_session",
+      "description": "Immediately wipes cached CSV transactions and audit state for your session from memory.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "description": "Session ID to clear (defaults to \"default\").",
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "compare_prices",
+      "description": "Benchmarks Irish household bills, financial products, and subscriptions across Broadband, Electricity, Natural Gas, Dual-Fuel Energy, Mobile SIM-Only, High-Yield Savings Accounts (incl. 33% Irish DIRT net yield math), Insurance, and Streaming — calculating monthly/annual EUR savings, Top Pick rationale, switching checklist, and rendering Clive’s interactive comparison widget.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "What to compare (e.g. \"1Gb fibre broadband\", \"electricity EV night rate\", \"SIM-only 5G\", \"instant access savings for €15,000\", \"home insurance\", \"streaming overlap\")."
+          },
+          "category": {
+            "description": "Optional explicit category override.",
+            "type": "string",
+            "enum": [
+              "broadband",
+              "electricity",
+              "gas",
+              "dual-fuel",
+              "mobile",
+              "savings",
+              "insurance",
+              "streaming"
+            ]
+          },
+          "currentProvider": {
+            "description": "Optional user’s current provider (e.g. \"Virgin Media\", \"Electric Ireland\", \"AIB\") so Clive prioritises new-customer switchers.",
+            "type": "string"
+          },
+          "currentMonthlySpend": {
+            "description": "Optional user’s current monthly spend in EUR (e.g. from analyze_bank_csv) to calculate exact euro savings.",
+            "type": "number"
+          },
+          "depositBalanceEur": {
+            "description": "For category=\"savings\": deposit balance in EUR to model gross & post-DIRT interest (default €10,000).",
+            "type": "number"
+          },
+          "currentAerPct": {
+            "description": "For category=\"savings\": current gross AER % earned on the user’s cash (default 0.25%).",
+            "type": "number"
+          },
+          "preferences": {
+            "description": "Optional preferences such as \"no contract\", \"EV night boost\", \"1Gb SIRO\", \"instant access\", \"Vodafone network\".",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "list_price_compare_categories",
+      "description": "Lists all Irish bill, utility, deposit, insurance, and subscription categories supported by Clive’s Help Me Shop engine alongside typical out-of-contract monthly benchmarks.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "analyze_dublin_housing",
+      "description": "Evaluates 2012–2026 Irish rental and mortgage affordability across Dublin (28 zones), Cork (25 zones: Douglas, Blackrock, Ballincollig, Midleton, Cobh, Docklands, UCC, Glanmire, etc.), and Galway (24 zones: Salthill, Knocknacarra, Oranmore, Barna, Athenry, Eyre Sq, Parkmore, NUIG, etc.) using official RTB/ESRI Q1 2026 rents, CSO RPPI house/apartment medians, Central Bank of Ireland 4.0x/3.5x LTI caps (+0.5x lender exemption), €35,000 Help to Buy, the \"Rent Trap Paradox\", and 2026 Irish PAYE/USC/4.2% PRSI net pay (rentmap.datalab.broc.fi & mortgagemap.datalab.broc.fi).",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "city": {
+            "description": "Irish city map to analyze: \"dublin\" (28 zones), \"cork\" (25 zones), or \"galway\" (24 zones). Auto-inferred if postcodeOrArea names a Cork/Galway neighbourhood or Eircode.",
+            "type": "string",
+            "enum": [
+              "dublin",
+              "cork",
+              "galway"
+            ]
+          },
+          "mode": {
+            "description": "Focus mode: \"rent\", \"mortgage\", or \"both\" (default \"both\").",
+            "type": "string",
+            "enum": [
+              "rent",
+              "mortgage",
+              "both"
+            ]
+          },
+          "grossAnnualSalary": {
+            "description": "Single or combined couple gross annual salary in EUR (e.g. 55000 or 110000).",
+            "type": "number"
+          },
+          "filingStatus": {
+            "description": "Irish tax filing status: \"single\" or \"couple_dual\" (Joint Assessment).",
+            "type": "string",
+            "enum": [
+              "single",
+              "couple_dual"
+            ]
+          },
+          "postcodeOrArea": {
+            "description": "Optional Dublin/Cork/Galway postcode, Eircode key, or neighbourhood to spotlight (e.g. \"D8\", \"D04\", \"Douglas\", \"Ballincollig\", \"T12\", \"Salthill\", \"Knocknacarra\", \"Oranmore\", \"H91\").",
+            "type": "string"
+          },
+          "livingSetup": {
+            "description": "Rental setup: room share in 2-bed, solo 1-bed, or couple 2-bed.",
+            "type": "string",
+            "enum": [
+              "share_2bed",
+              "solo_1bed",
+              "couple_2bed"
+            ]
+          },
+          "tenancyType": {
+            "description": "RTB \"new\" market tenancy vs \"existing\" sitting tenancy.",
+            "type": "string",
+            "enum": [
+              "new",
+              "existing"
+            ]
+          },
+          "buyerType": {
+            "description": "Central Bank buyer type: \"ftb\" (4.0x LTI) or \"mover\" (3.5x LTI).",
+            "type": "string",
+            "enum": [
+              "ftb",
+              "mover"
+            ]
+          },
+          "propertyType": {
+            "description": "CSO property type: \"median_all\", \"house_3bed\", or \"apt_2bed\".",
+            "type": "string",
+            "enum": [
+              "median_all",
+              "house_3bed",
+              "apt_2bed"
+            ]
+          },
+          "interestRatePct": {
+            "description": "Annual mortgage interest rate % (default 3.55% CBI average; Green ~3.15%).",
+            "type": "number"
+          },
+          "termYears": {
+            "description": "Mortgage term in years (default 30).",
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 35
+          },
+          "useCbiException": {
+            "description": "Apply +0.5x Central Bank 15% lender LTI exemption (4.5x FTB / 4.0x Mover).",
+            "type": "boolean"
+          },
+          "useHelpToBuy": {
+            "description": "Apply Revenue Help to Buy grant (up to €35,000 for FTB new builds <= €500,000).",
+            "type": "boolean"
+          },
+          "cashSavedEur": {
+            "description": "Optional custom cash savings in EUR toward deposit, Stamp Duty, and legal fees.",
+            "type": "number"
+          },
+          "year": {
+            "description": "Benchmark year from 2012 to 2026 (default 2026).",
+            "type": "integer",
+            "minimum": 2012,
+            "maximum": 2026
+          }
+        }
+      }
+    },
+    {
+      "name": "compare_dublin_commuter_towns",
+      "description": "Compares commuter towns around Dublin (16 Leinster towns), Cork (Ballincollig, Carrigaline, Cobh, Midleton, Kinsale, Mallow, Fermoy, Bandon), and Galway (Oranmore, Barna, Clarinbridge, Athenry, Moycullen, Claregalway, Tuam, Loughrea) against inner-suburb baselines once CSO 3-bed mortgage repayments, M50/M1/M3/M4/M6/M8 tolls, EV vs petrol/diesel fuel, 52% TaxSaver rail/bus relief, hybrid WFH office days, and annual commute hours are included (commutemap.datalab.broc.fi).",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "city": {
+            "description": "Hub city: \"dublin\" (16 Leinster towns), \"cork\" (8 Munster towns), or \"galway\" (8 Connacht towns). Auto-inferred from focusTown if omitted.",
+            "type": "string",
+            "enum": [
+              "dublin",
+              "cork",
+              "galway"
+            ]
+          },
+          "officeDaysPerWeek": {
+            "description": "Days commuting to the city office per week (1–5, default 3).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "commuteMode": {
+            "description": "Transport mode: \"petrol\", \"ev\" (home night-rate charging), or \"public_taxsaver\" (rail/bus pass).",
+            "type": "string",
+            "enum": [
+              "petrol",
+              "ev",
+              "public_taxsaver"
+            ]
+          },
+          "interestRatePct": {
+            "description": "Mortgage interest rate % on 90% LTV 30-year loan (default 3.55%).",
+            "type": "number"
+          },
+          "hourlyTimeValueEur": {
+            "description": "Personal value of 1 hour spent commuting in EUR (default €20/hr Dublin, €18/hr Cork/Galway; set 0 for pure cash).",
+            "type": "number"
+          },
+          "taxSaverMarginalRate": {
+            "description": "TaxSaver relief rate: 0.52 (higher band) or 0.285 (standard band).",
+            "type": "number"
+          },
+          "youngAdultLeap": {
+            "description": "Apply TFI Young Adult (19–25) / Student 50% Leap discount to PAYG fares and 7-day caps/zonal tickets.",
+            "type": "boolean"
+          },
+          "focusTown": {
+            "description": "Optional town or county to spotlight (e.g. \"Naas\", \"Maynooth\", \"Midleton\", \"Cobh\", \"Mallow\", \"Kinsale\", \"Oranmore\", \"Athenry\", \"Tuam\").",
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "simulate_ireland_emigration",
+      "description": "Compares Irish net take-home pay, rent, employer pension/superannuation, 3-year cash savings, and time required to save a €50,000 home deposit across 8 cities (Dublin, Cork, Galway, Sydney, London, Dubai, Toronto, Amsterdam) for Irish careers (Nurse, Teacher, Software Engineer, Accountant, Electrician) — powered by emigrate.datalab.broc.fi.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "city": {
+            "description": "Irish home city baseline to compare against (\"dublin\", \"cork\", or \"galway\"; default \"dublin\").",
+            "type": "string",
+            "enum": [
+              "dublin",
+              "cork",
+              "galway"
+            ]
+          },
+          "career": {
+            "description": "Irish career preset benchmark (default \"software\").",
+            "type": "string",
+            "enum": [
+              "nurse",
+              "teacher",
+              "software",
+              "accountant",
+              "electrician"
+            ]
+          },
+          "housingStyle": {
+            "description": "Living setup: \"roomshare\" or solo \"one_bed\" apartment (default \"one_bed\").",
+            "type": "string",
+            "enum": [
+              "roomshare",
+              "one_bed"
+            ]
+          },
+          "seniorityMultiplier": {
+            "description": "Pay scale multiplier across all cities (0.75 junior to 1.5 senior, default 1.0).",
+            "type": "number"
+          },
+          "customDublinSalaryEur": {
+            "description": "Optional custom Irish home-city gross salary in EUR to scale international peer salaries proportionally.",
+            "type": "number"
+          }
+        }
+      }
+    },
+    {
+      "name": "calculate_ireland_childcare_and_tax",
+      "description": "Calculates the true net household surplus and effective hourly wage of a second earner in Ireland (Dublin, Cork, Galway & regional benchmarks) after 2026 Revenue Joint Assessment (PAYE, USC & 4.2% PRSI), Home Carer Tax Credit (€1,950) taper, Pobal county creche fees, National Childcare Scheme (NCS €2.14–€5.10/hr) subsidies, and free ECCE preschool hours (childcare.datalab.broc.fi).",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "city": {
+            "description": "City context (\"dublin\", \"cork\" €1,180/mo benchmark, or \"galway\" €1,120/mo benchmark).",
+            "type": "string",
+            "enum": [
+              "dublin",
+              "cork",
+              "galway"
+            ]
+          },
+          "partner1GrossEur": {
+            "description": "Partner 1 gross annual salary in EUR (default €72,000 Dublin / €66,000 Cork & Galway).",
+            "type": "number"
+          },
+          "partner2GrossEur": {
+            "description": "Partner 2 returning/second gross annual salary in EUR (default €44,000 Dublin / €42,000 Cork & Galway).",
+            "type": "number"
+          },
+          "partner2HoursPerWeek": {
+            "description": "Partner 2 weekly working hours (default 37).",
+            "type": "number"
+          },
+          "region": {
+            "description": "Irish county/city creche fee benchmark.",
+            "type": "string",
+            "enum": [
+              "dublin_south",
+              "dublin_north_west",
+              "commuter",
+              "cork",
+              "galway",
+              "cork_galway",
+              "regional"
+            ]
+          },
+          "monthlyCrecheFeePerChildEur": {
+            "description": "Optional custom monthly full-time creche fee per child before NCS/ECCE.",
+            "type": "number"
+          },
+          "childrenInFullCreche": {
+            "description": "Number of children in full-time creche (default 1).",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "childrenInEcce": {
+            "description": "Number of children in ECCE preschool + wraparound care (default 1).",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "monthlyCommuteAndWorkCostsEur": {
+            "description": "Partner 2 monthly commuting/work expenses in EUR (default €220).",
+            "type": "number"
+          },
+          "useNcsSubsidy": {
+            "description": "Apply National Childcare Scheme (NCS) universal/income-assessed subsidy (default true).",
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "name": "calculate_everyday_wealth_leaks",
+      "description": "Quantifies three classic everyday Irish money leaks across Dublin, Cork & Galway calibrated to 2026 PAYE/USC/4.2% PRSI & 33% DIRT: (1) Irish Bank Inertia Tax (AIB/BOI/PTSB demand deposits vs EU high-yield banks, Money Market Funds & 100% DIRT-free NTMA State Savings — savings.datalab.broc.fi), (2) Takeaway Coffee pre-tax salary cost & 10-yr Pension AVC compounding (coffee.datalab.broc.fi), and (3) Office Lunch salary-calibrated daily budget & 0–5 day packed-lunch savings ladder (lunch.datalab.broc.fi).",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "city": {
+            "description": "Irish city benchmark (\"dublin\", \"cork\", or \"galway\") for local salary, café, and lunch prices.",
+            "type": "string",
+            "enum": [
+              "dublin",
+              "cork",
+              "galway"
+            ]
+          },
+          "focus": {
+            "description": "Calculator focus: \"bank_inertia\", \"coffee\", \"lunch\", or \"all\" (default \"all\").",
+            "type": "string",
+            "enum": [
+              "bank_inertia",
+              "coffee",
+              "lunch",
+              "all"
+            ]
+          },
+          "savingsBalanceEur": {
+            "description": "Cash sitting in savings in EUR for Bank Inertia Tax (default €35,000).",
+            "type": "number"
+          },
+          "horizonYears": {
+            "description": "Compounding horizon in years for savings comparison (default 5).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          },
+          "currentDemandAerPct": {
+            "description": "Current Irish bank demand AER % (default 0.15%).",
+            "type": "number"
+          },
+          "inflationCpiPct": {
+            "description": "Expected annual Irish CPI inflation % (default 2.2%).",
+            "type": "number"
+          },
+          "grossAnnualSalaryEur": {
+            "description": "Gross annual Irish salary in EUR for pre-tax coffee & lunch calculations.",
+            "type": "number"
+          },
+          "coffeeRegion": {
+            "description": "Irish regional café price benchmark.",
+            "type": "string",
+            "enum": [
+              "dublin_city",
+              "dublin_suburbs",
+              "cork",
+              "galway",
+              "cork_galway",
+              "regional"
+            ]
+          },
+          "coffeePriceEur": {
+            "description": "Takeaway coffee price per cup in EUR (default €4.30 Dublin / €4.10 Cork & Galway flat white).",
+            "type": "number"
+          },
+          "coffeesPerDay": {
+            "description": "Takeaway coffees bought per day (default 1).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 6
+          },
+          "coffeeDaysPerWeek": {
+            "description": "Days per week buying takeaway coffee (default 5).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 7
+          },
+          "officeDaysPerWeek": {
+            "description": "Days in the office per week for lunch budgeting (default 4).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "boughtLunchCostEur": {
+            "description": "Average bought office lunch cost in EUR (default €11.50 Dublin / €12.90 Cork / €12.60 Galway).",
+            "type": "number"
+          },
+          "packedLunchCostEur": {
+            "description": "Average home-packed lunch cost in EUR (default €3.00–€3.50).",
+            "type": "number"
+          },
+          "packedDaysPerWeek": {
+            "description": "Days per week bringing a packed lunch (default 2).",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          }
+        }
+      }
+    },
+    {
+      "name": "list_blog_posts",
+      "description": "Lists published articles from the Broc Blog (blog.broc.fi) covering Irish consumer rights, eliminating loyalty penalties on broadband & energy, utility switching, DIRT & savings yields, and how Clara & Clive work.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "query": {
+            "description": "Optional keyword search across article titles, summaries, and full text.",
+            "type": "string"
+          },
+          "tag": {
+            "description": "Optional category/tag filter (e.g. \"Consumer Rights\", \"Energy Savings\", \"AI Architecture\", \"Productivity\").",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Maximum number of posts to return (default 10).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 25
+          }
+        }
+      }
+    },
+    {
+      "name": "get_blog_post",
+      "description": "Retrieves the full Markdown article content for a specific Broc Blog post by slug or title.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "slugOrTitle": {
+            "type": "string",
+            "description": "Article slug (from list_blog_posts) or title substring."
+          }
+        },
+        "required": [
+          "slugOrTitle"
+        ]
+      }
+    },
+    {
+      "name": "get_broc_docs",
+      "description": "Retrieves Broc platform documentation explaining Broc’s purpose (\"Where financial noise becomes peace\"), Clara & Clive AI capabilities, Open Banking security (Yapily) & EU GDPR privacy policy, Terms of Service, Financial Disclaimer, founders, and verified platform links.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "topic": {
+            "description": "Topic ID or search query: \"overview\", \"ai-team\", \"pricing\", \"security-gdpr\", \"terms-disclaimer\", \"team-links\", \"llms-full\", \"all\", or any free-text question (e.g. \"what is Broc\", \"Yapily security\", \"GDPR data residency\", \"who founded Broc\").",
+            "type": "string"
+          }
+        }
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "fi.broc/personal-finance-bank-csv-budget-ireland",
+    "version": "1.3.4",
+    "remoteUrl": "https://mcp.broc.fi/mcp",
+    "publishedAt": "2026-12-06T23:38:58.486922Z",
+    "fetchedAt": "2026-12-07T11:16:10.025Z",
+    "toolsSha256": "2be1c8151dfe64e986de07ed58de14a526499f73c4ce1f8d907f8674fa0781a4"
+  }
+}

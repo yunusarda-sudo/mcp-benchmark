@@ -1,0 +1,572 @@
+{
+  "$schema": "../schema.json",
+  "name": "com.pyai/compliance",
+  "title": "PyAI Compliance & Recap",
+  "category": "Security & Identity",
+  "description": "Trace call-compliance monitoring, rule packs, violations, findings, and Recap summaries via OAuth.",
+  "repository": "https://github.com/atomsai/pyai-plugin",
+  "tools": [
+    {
+      "name": "get_project_info",
+      "description": "Read the connected PyAI organization, project ID, environment (test or live), granted OAuth scopes, rate limits, and credit posture before inspecting or changing Trace or Recap configuration. Read-only; no usage charge.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "verbose": {
+            "type": "boolean",
+            "description": "Include authorized identity details in text. Credentials are always omitted.",
+            "default": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_trace_config",
+      "description": "Read Trace call-compliance configuration for a specific agent_id, or omit agent_id for the organization-wide default (when unconfigured, returns enabled=false, mode=warn, fail_open=true with etag and nested config). Read-only; requires trace:configure.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "Agent to read config for; omit for the org default."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "update_trace_config",
+      "description": "Upsert Trace compliance monitoring for one agent_id or the organization-wide default (omit body.agent_id). Enabling rule_packs or guardrails alters live call handling according to guardrails.mode (warn, modify, block, human_handoff; always fail-open). Read current settings with get_trace_config first. Returns stored config and content etag. Requires trace:configure.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "description": "Per-agent Trace config (spec §5.1). May be wrapped as { agent_id, config } or sent raw.",
+            "properties": {
+              "agent_id": {
+                "type": "string",
+                "description": "Agent to configure; omit for the org-wide default."
+              },
+              "enabled": {
+                "type": "boolean",
+                "default": false,
+                "description": "Enable or disable inline Trace compliance monitoring for this scope."
+              },
+              "channels": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "voice",
+                    "text"
+                  ]
+                },
+                "default": [
+                  "voice"
+                ],
+                "description": "Interaction channels to monitor: voice, text, or both."
+              },
+              "rule_packs": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean",
+                      "description": "Whether this rule pack is enabled for this Trace configuration."
+                    },
+                    "version": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "Pin the rule pack to this version. Omit or set to null to leave it unpinned."
+                    }
+                  }
+                },
+                "description": "Map of pack_id → { enabled, version }, e.g. { tcpa: { enabled: true } }."
+              },
+              "guardrails": {
+                "type": "object",
+                "description": "Inline guardrails compiled into a synthesized rule pack (spec §5.1).",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "warn",
+                      "modify",
+                      "block",
+                      "human_handoff"
+                    ],
+                    "default": "warn",
+                    "description": "warn = log only (never blocks); modify = redact/inject; block = suppress; human_handoff = escalate."
+                  },
+                  "block_pii": {
+                    "type": "object",
+                    "description": "Select the kinds of personally identifiable information Trace checks inline.",
+                    "properties": {
+                      "patterns": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "ssn",
+                            "credit_card",
+                            "email",
+                            "us_phone"
+                          ]
+                        },
+                        "description": "Deterministically-redactable PII (context-dependent PII like DOB is Tier-2, not inline)."
+                      }
+                    }
+                  },
+                  "mandatory_disclosures": {
+                    "type": "array",
+                    "description": "Disclosures the agent must say, with optional timing requirements for each.",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "text"
+                      ],
+                      "properties": {
+                        "text": {
+                          "type": "string",
+                          "description": "Phrase the agent must speak, e.g. an AI / recording disclosure."
+                        },
+                        "trigger": {
+                          "type": "string",
+                          "enum": [
+                            "call_start",
+                            "any"
+                          ],
+                          "description": "call_start = must appear on the first agent turn."
+                        },
+                        "required_within_seconds": {
+                          "type": "number",
+                          "description": "Deadline in seconds; otherwise a 2-turn default applies."
+                        }
+                      }
+                    }
+                  },
+                  "blocked_phrases": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Phrases the agent must never say."
+                  },
+                  "fail_open": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Trace down must never make a call worse, log 'unavailable' instead of blocking."
+                  },
+                  "inline_timeout_ms": {
+                    "type": "number",
+                    "default": 10,
+                    "description": "Inline budget; the in-process gate is ~14µs p99, far under this."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_trace_rule_packs",
+      "description": "List built-in Trace compliance rule packs (TCPA, HIPAA, PII, brand-voice) and custom workspace packs before enabling monitoring. Read-only; requires trace:configure.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_trace_rule_pack",
+      "description": "Read one Trace compliance rule pack and its authored DSL rules by pack_id (for example, tcpa), optionally pinned to a specific version. Read-only; requires trace:configure.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The pack_id, e.g. `tcpa`."
+          },
+          "version": {
+            "type": "string",
+            "description": "Pin a specific version; omit for the latest active."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_trace_rule_pack",
+      "description": "Create a custom workspace Trace compliance rule pack with pack_id, version, and Trace DSL rules. Persists tenant configuration; never modifies built-in global packs. Requires trace:configure.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "required": [
+              "pack_id",
+              "version",
+              "rules"
+            ],
+            "description": "An authored rule pack in the Trace DSL (rule_pack_schema.json).",
+            "properties": {
+              "pack_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9_]+$",
+                "description": "Stable identifier for the rule pack or Recap summary pack."
+              },
+              "version": {
+                "type": "string",
+                "description": "Semantic or explicit version string for the rule pack."
+              },
+              "jurisdiction": {
+                "type": "string",
+                "description": "Applicable regulatory jurisdiction metadata for the rule pack (for example, US-Federal)."
+              },
+              "legal_status": {
+                "type": "string",
+                "description": "Provenance / attorney-curation status."
+              },
+              "rules": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object"
+                },
+                "description": "Non-empty list of authored Trace compliance rules in the Trace DSL."
+              }
+            }
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_trace_interactions",
+      "description": "List monitored call compliance scorecards (Tier-0 deterministic evaluations), newest first with cursor pagination (default limit 20, max 100; pass next_cursor while has_more is true). Filter by verdict (PASS, WARN, FAIL) or agent_id. Read-only; requires trace:read.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "PASS",
+              "WARN",
+              "FAIL"
+            ],
+            "description": "Filter scorecards by overall compliance verdict: PASS, WARN, or FAIL."
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Filter scorecards to a single PyAI Agent ID."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20,
+            "description": "Maximum number of interaction scorecards to return per page (1 to 100, default 20)."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque next_cursor from the previous page to fetch older interactions."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_trace_interaction",
+      "description": "Read one monitored interaction's complete compliance scorecard, cited regulations, redactions, tamper-evident audit_hash, and timeline metrics by ID. Read-only; requires trace:read.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The call_id."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_trace_findings",
+      "description": "List async Tier-2 semantic compliance findings (advisory model-judged signals such as hallucination, brand tone, or indirect opt-out), newest first with cursor pagination (default limit 20, max 100). Filter by check_id, action, severity, or interaction_id. Distinct from deterministic rule violations in list_trace_violations. Signals are for review, not legal determinations. Read-only; requires trace:read.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "description": "Filter by semantic check identifier (for example, hallucination, brand_tone, or indirect_opt_out)."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "flag",
+              "preempt_next",
+              "escalate"
+            ],
+            "description": "Filter by recommended review action: flag, preempt_next, or escalate."
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ],
+            "description": "Filter findings by severity level: low, medium, high, or critical."
+          },
+          "interaction_id": {
+            "type": "string",
+            "description": "Filter findings to one monitored interaction or call ID."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20,
+            "description": "Maximum number of finding records to return per page (1 to 100, default 20)."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque next_cursor from the previous page for keyset pagination."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_trace_violations",
+      "description": "List fired deterministic Tier-0 compliance rule violations across monitored scorecards, newest first with cursor pagination (default limit 20, max 100). Filter by rule_id, severity, or interaction_id. Distinct from async semantic findings in list_trace_findings. Read-only; requires trace:read.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Filter by deterministic compliance rule ID (for example, tcpa_recording_disclosure)."
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ],
+            "description": "Filter violations by severity level: low, medium, high, or critical."
+          },
+          "interaction_id": {
+            "type": "string",
+            "description": "Filter violations to one monitored interaction or call ID."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20,
+            "description": "Maximum number of violation records to return per page (1 to 100, default 20)."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque next_cursor from the previous page for keyset pagination."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_trace_exposure",
+      "description": "Read aggregate workspace compliance exposure over a trailing window_days period (default 30, 1 to 365): scanned count, gap rate, per-rule exposure ranking, and verdict mix. Read-only; requires trace:read.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "window_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365,
+            "default": 30,
+            "description": "Trailing window in days."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_recap_config",
+      "description": "Read the organization's current PyAI Recap post-call summarization settings (enabled state, webhook_url, default_pack_id) before making changes with update_recap_config. Read-only; requires recap:configure.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "update_recap_config",
+      "description": "Enable or update PyAI Recap post-call summarization settings (enabled, webhook_url for recap.complete events, default_pack_id) for this organization. Read current settings with get_recap_config first. Requires recap:configure.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Defaults to true."
+          },
+          "webhook_url": {
+            "type": "string",
+            "description": "https URL for recap.complete events."
+          },
+          "default_pack_id": {
+            "type": "string",
+            "description": "Defaults to sales_outbound."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_recap",
+      "description": "Submit timed speaker-labelled call utterances under a stable call_id to generate a structured recap.record.v1 summary (tldr, action_items, disposition, next_steps). Poll completion with get_recap. Requires recap:create and Recap enabled.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Stable id you will read back."
+          },
+          "utterances": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "speaker_role": {
+                  "type": "string",
+                  "enum": [
+                    "agent",
+                    "customer"
+                  ],
+                  "description": "Speaker role for the utterance: agent or customer."
+                },
+                "text": {
+                  "type": "string",
+                  "description": "Spoken text content for this line or script."
+                },
+                "offset_s": {
+                  "type": "number",
+                  "description": "Utterance start offset in seconds from call start."
+                },
+                "duration_s": {
+                  "type": "number",
+                  "description": "Utterance duration in seconds."
+                }
+              },
+              "required": [
+                "speaker_role",
+                "text",
+                "offset_s",
+                "duration_s"
+              ]
+            },
+            "description": "Ordered speaker-labelled conversation utterances to summarize."
+          },
+          "pack_id": {
+            "type": "string",
+            "description": "Stable identifier for the rule pack or Recap summary pack."
+          },
+          "call_direction": {
+            "type": "string",
+            "enum": [
+              "inbound",
+              "outbound"
+            ],
+            "description": "Optional call direction metadata: inbound or outbound."
+          },
+          "customer_name": {
+            "type": "string",
+            "description": "Optional customer display name associated with the call."
+          }
+        },
+        "required": [
+          "call_id",
+          "utterances"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_recap",
+      "description": "Read one PyAI Recap structured post-call summary record (tldr, summary, action_items, disposition, next_steps, talk_ratio, signals) by call_id. Read-only; requires recap:lookup and Recap enabled.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "The call_id passed to create_recap or the Hear job."
+          }
+        },
+        "required": [
+          "call_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_recap_calls",
+      "description": "List existing PyAI Recap post-call summary records in this organization, optionally filtered by processing status (pending, processing, complete, failed) and limit (1 to 100). Read-only; requires recap:lookup and Recap enabled.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "number",
+            "description": "Max results (1-100, default 20)."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "processing",
+              "complete",
+              "failed"
+            ],
+            "description": "Optional Recap processing status filter."
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "com.pyai/compliance",
+    "version": "0.5.32",
+    "remoteUrl": "https://api.pyai.com/mcp/compliance",
+    "publishedAt": "2026-12-07T09:45:40.559891Z",
+    "fetchedAt": "2026-12-07T11:16:10.025Z",
+    "toolsSha256": "6936b7f40128a340d512f4c80a6004b49a68996cb8d1e7f81dca69aaeb746631"
+  }
+}
