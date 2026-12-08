@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-8655_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-9195_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -197,16 +197,16 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-12-07 | [**rundata.re · La Réunion 974 en direct**](https://github.com/rundata-re/rundata) · `re.rundata/temps-reel` | `B` | 83 | 32 | [json](registry/servers/re-rundata-temps-reel.json) |
-| 2026-12-07 | [**Iron Atoms &amp; Hypergraph Quantitative x402 MCP**](https://github.com/pjrpjr/iron-atoms) · `io.github.pjrpjr/iron-atoms` | `A` | 93 | 5 | [json](registry/servers/io-github-pjrpjr-iron-atoms.json) |
-| 2026-12-07 | **Open Welfare Foundation** · `org.openwelfare/board` | `A` | 93 | 21 | [json](registry/servers/org-openwelfare-board.json) |
-| 2026-12-07 | [**Dados Abertos Senado BR MCP**](https://github.com/SidneyBissoli/senado-br-mcp-cloudflare) · `io.github.SidneyBissoli/senado-br-mcp-cloudflare` | `B` | 86 | 69 | [json](registry/servers/io-github-sidneybissoli-senado-br-mcp-cloudflare.json) |
-| 2026-12-07 | [**Spicrawl**](https://github.com/OfficialSpicrawl/mcp) · `io.github.OfficialSpicrawl/mcp` | `A` | 89 | 30 | [json](registry/servers/io-github-officialspicrawl-mcp.json) |
-| 2026-12-07 | [**智选达人 ZXKOL — Social &amp; Creator Data MCP**](https://github.com/kvalen-code/zxkol-skill) · `io.github.kvalen-code/zxkol-mcp` | `A` | 92 | 6 | [json](registry/servers/io-github-kvalen-code-zxkol-mcp.json) |
-| 2026-12-07 | **Titanward** · `eu.titanward/titanward` | `A` | 91 | 6 | [json](registry/servers/eu-titanward-titanward.json) |
-| 2026-12-07 | **Pay-per-call data feeds** · `io.github.wdhens/paid-data-feeds` | `B` | 87 | 6 | [json](registry/servers/io-github-wdhens-paid-data-feeds.json) |
-| 2026-12-07 | [**EchelonGraph CVE &amp; Exposure**](https://github.com/echelongraph/echelongraph-mcp) · `io.echelongraph/echelongraph-mcp` | `C` | 76 | 16 | [json](registry/servers/io-echelongraph-echelongraph-mcp.json) |
-| 2026-12-07 | **Dugout Nightly** · `com.dugoutnightly/dugout-nightly` | `A` | 94 | 9 | [json](registry/servers/com-dugoutnightly-dugout-nightly.json) |
+| 2026-12-08 | [**OrcaLayer MCP**](https://github.com/orcalayer/orcalayer-mcp) · `io.github.orcalayer/orcalayer-mcp` | `B` | 81 | 5 | [json](registry/servers/io-github-orcalayer-orcalayer-mcp.json) |
+| 2026-12-08 | [**StellarEpic**](https://github.com/sylvia92yow-arch/stellarepic-mcp) · `com.stellarepic/stellarepic` | `A` | 91 | 9 | [json](registry/servers/com-stellarepic-stellarepic.json) |
+| 2026-12-08 | [**PeopleSearch.im**](https://github.com/founden-bot/peoplesearch-mcp) · `im.peoplesearch/email-finder` | `B` | 85 | 17 | [json](registry/servers/im-peoplesearch-email-finder.json) |
+| 2026-12-08 | [**x402 tools**](https://github.com/SCULabs/x402-tools) · `io.github.SCULabs/x402-tools` | `A` | 91 | 17 | [json](registry/servers/io-github-sculabs-x402-tools.json) |
+| 2026-12-08 | [**App Intelligence**](https://github.com/gustavo-em/app-intelligence) · `io.github.gustavo-em/app-intelligence` | `B` | 83 | 3 | [json](registry/servers/io-github-gustavo-em-app-intelligence.json) |
+| 2026-12-08 | [**Plugin Soko-kun**](https://github.com/AllegroMoltoV/plugin-soko-kun) · `io.github.AllegroMoltoV/plugin-soko-kun` | `B` | 87 | 2 | [json](registry/servers/io-github-allegromoltov-plugin-soko-kun.json) |
+| 2026-12-08 | **Bonadeed — domain names** · `com.bonadeed/domains` | `A+` | 95 | 4 | [json](registry/servers/com-bonadeed-domains.json) |
+| 2026-12-08 | [**Kirdaar Studio — Legend Creative &amp; Holdout MCP**](https://github.com/f2012493/kirdaar) · `io.github.f2012493/kirdaar-mcp` | `A` | 93 | 4 | [json](registry/servers/io-github-f2012493-kirdaar-mcp.json) |
+| 2026-12-08 | [**Context7**](https://github.com/upstash/context7) · `io.github.upstash/context7` | `C` | 76 | 2 | [json](registry/servers/io-github-upstash-context7.json) |
+| 2026-12-08 | **Spain Property Search: homes and new builds for sale \(WeSellHomes\)** · `es.wesellhomes/spain-property-real-estate` | `A` | 92 | 16 | [json](registry/servers/es-wesellhomes-spain-property-real-estate.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top Synced Servers
@@ -222,18 +222,18 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 | 6 | [**APICK 전자세금계산서 발급사실 확인**](https://github.com/lead788/apick-mcp-servers) · `app.apick/tax-invoice-third-party-check` | `A+` | 100 | 1 | 221 | [json](registry/servers/app-apick-tax-invoice-third-party-check.json) |
 | 7 | [**APICK 차량 적용부품 조회**](https://github.com/lead788/apick-mcp-servers) · `app.apick/vehicle-parts` | `A+` | 100 | 1 | 273 | [json](registry/servers/app-apick-vehicle-parts.json) |
 | 8 | **Lortu community apps** · `app.lortu/comunidad` | `A+` | 100 | 3 | 147 | [json](registry/servers/app-lortu-comunidad.json) |
-| 9 | **GoLive Software** · `co.golivesoftware/golivesoftware` | `A+` | 100 | 5 | 131 | [json](registry/servers/co-golivesoftware-golivesoftware.json) |
-| 10 | **DropFlow** · `co.stylecloud.dropflow/mcp` | `A+` | 100 | 5 | 124 | [json](registry/servers/co-stylecloud-dropflow-mcp.json) |
-| 11 | **AI ReFounder Shopping** · `com.airefounder/shopping` | `A+` | 100 | 1 | 286 | [json](registry/servers/com-airefounder-shopping.json) |
-| 12 | **com.bedtimecoach/baby-sleep-schedule** | `A+` | 100 | 1 | 126 | [json](registry/servers/com-bedtimecoach-baby-sleep-schedule.json) |
-| 13 | **Bioleader Procurement** · `com.bioleaderpack/procurement` | `A+` | 100 | 7 | 371 | [json](registry/servers/com-bioleaderpack-procurement.json) |
-| 14 | **CentsPerPage** · `com.centsperpage/printer-cartridges` | `A+` | 100 | 4 | 133 | [json](registry/servers/com-centsperpage-printer-cartridges.json) |
-| 15 | **디지털자산기부연구회\(DADA\) 지식** · `com.dadaforum/dada-knowledge` | `A+` | 100 | 6 | 120 | [json](registry/servers/com-dadaforum-dada-knowledge.json) |
+| 9 | **Crazy Golf Deals** · `au.com.crazygolfdeals/deals` | `A+` | 100 | 3 | 304 | [json](registry/servers/au-com-crazygolfdeals-deals.json) |
+| 10 | **Golfer** · `au.com.golfer/golf` | `A+` | 100 | 4 | 323 | [json](registry/servers/au-com-golfer-golf.json) |
+| 11 | **GoLive Software** · `co.golivesoftware/golivesoftware` | `A+` | 100 | 5 | 131 | [json](registry/servers/co-golivesoftware-golivesoftware.json) |
+| 12 | **DropFlow** · `co.stylecloud.dropflow/mcp` | `A+` | 100 | 5 | 124 | [json](registry/servers/co-stylecloud-dropflow-mcp.json) |
+| 13 | **AI ReFounder Shopping** · `com.airefounder/shopping` | `A+` | 100 | 1 | 286 | [json](registry/servers/com-airefounder-shopping.json) |
+| 14 | **com.bedtimecoach/baby-sleep-schedule** | `A+` | 100 | 1 | 126 | [json](registry/servers/com-bedtimecoach-baby-sleep-schedule.json) |
+| 15 | **Bioleader Procurement** · `com.bioleaderpack/procurement` | `A+` | 100 | 7 | 371 | [json](registry/servers/com-bioleaderpack-procurement.json) |
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**8655 servers · 114737 tools · last sync 2026-12-07.**
-Last run: 84944 registry entries scanned, 52410 auth-free remote candidates, 917 returned tools, 555 required authentication, 28 failed (probe cap reached).
+**9195 servers · 121528 tools · last sync 2026-12-08.**
+Last run: 85977 registry entries scanned, 53087 auth-free remote candidates, 896 returned tools, 590 required authentication, 14 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 

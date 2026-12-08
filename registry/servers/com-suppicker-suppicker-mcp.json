@@ -1,0 +1,453 @@
+{
+  "$schema": "../schema.json",
+  "name": "com.suppicker/suppicker-mcp",
+  "title": "Suppicker — NIH DSLD Supplement Label, UL Audit & Price Optimizer",
+  "category": "E-Commerce & Retail",
+  "description": "NIH DSLD supplement label lookup, NIH/EFSA UL stack auditing, and neutral US cart price optimizer.",
+  "repository": "https://github.com/felipeperezlamana-sketch/Suppicker",
+  "tools": [
+    {
+      "name": "list_taxonomy",
+      "description": "Retrieve Suppicker's exact controlled slugs for supplement ingredients, chemical forms, supported allergen filters, and US retailers (with shipping rules & affiliate flags). Call first before filtering to guarantee exact matches without guessing slugs.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "ingredients",
+              "chemical_forms",
+              "stores"
+            ]
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "resolve_product",
+      "description": "Match a free-form supplement name, Supplement Facts OCR snippet, NIH DSLD ID, or UPC barcode against Suppicker's US supplement label catalog. Returns ranked product_id candidates with confidence scores and parsed active doses so you can chain directly into audit_stack or get_product_details.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Brand + product name query (e.g. 'Thorne Magnesium Bisglycinate')"
+          },
+          "upc": {
+            "type": "string",
+            "minLength": 6,
+            "maxLength": 24,
+            "description": "UPC / GTIN barcode digits"
+          },
+          "label_text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1500,
+            "description": "Raw OCR text extracted from a Supplement Facts bottle photo"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 15,
+            "default": 5
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "search_supplements",
+      "description": "Query Suppicker's pre-parsed supplement label and US retail database in one deterministic call. Accepts either a controlled `ingredient` slug (from list_taxonomy) OR a natural-language `query` (e.g. 'magnesium glycinate', 'cheap creatine', 'whey isolate', 'fish oil'). Validates controlled slugs (returns isError + did_you_mean on unknown slugs), filters by chemical form, supported allergen exclusions (dairy, soy, fish, shellfish), max price, and third-party certifications. Ranks strictly neutrally by effective elemental cost including shipping with price_verification and label_source provenance.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ingredient": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z0-9_-]+$",
+            "description": "Exact ingredient slug from list_taxonomy (e.g. magnesium, omega_3, vitamin_d3, electrolytes, multivitamin). Optional when `query` is provided."
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Natural-language supplement search (e.g. 'magnesium for sleep', 'cheap creatine', 'whey isolate', 'vit d')"
+          },
+          "chemical_forms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/properties/ingredient"
+            },
+            "maxItems": 20,
+            "description": "Include only these chemical form slugs"
+          },
+          "exclude_forms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/properties/ingredient"
+            },
+            "maxItems": 20,
+            "description": "Exclude these chemical form slugs (e.g. magnesium_oxide)"
+          },
+          "exclude_allergens": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "dairy",
+                "soy",
+                "gluten",
+                "fish",
+                "shellfish",
+                "tree_nuts",
+                "peanuts",
+                "egg",
+                "sesame"
+              ]
+            },
+            "maxItems": 9,
+            "description": "Allergens to exclude (currently supported: dairy, soy, fish, shellfish; unsupported allergens fail closed)"
+          },
+          "third_party_tested_only": {
+            "type": "boolean",
+            "default": false,
+            "description": "Return only products carrying listed third-party lab/raw-material certifications"
+          },
+          "max_price_usd": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 10000,
+            "description": "Maximum bottle price in USD"
+          },
+          "sort_by": {
+            "type": "string",
+            "enum": [
+              "effective_unit_price",
+              "total_price"
+            ],
+            "default": "effective_unit_price"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 5
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5000,
+            "description": "Pagination offset into matching results"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "audit_stack",
+      "description": "Cross-check a daily supplement stack (catalog product_id/slug and/or inline custom_label) against versioned adult NIH ODS DRI/UL/CDRR and EU EFSA UL tables. Enforces strict unit conversion (IU/mcg/mg), separates NIH synthetic folic acid UL from EFSA 2023 folic acid + 5-MTHF UL, flags duplicates, mineral competition, key NIH ODS drug-spacing references, and unaudited_ingredients. Informational chemical data only; not medical advice.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "product_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "Product ID or slug from search_supplements or resolve_product"
+                },
+                "custom_label": {
+                  "type": "object",
+                  "properties": {
+                    "brand": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80,
+                      "default": "Custom Label"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 140
+                    },
+                    "servings_per_container": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 10000,
+                      "default": 30
+                    },
+                    "price_usd": {
+                      "anyOf": [
+                        {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 10000
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "ingredients": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "ingredient_slug": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64,
+                            "pattern": "^[a-z0-9_-]+$"
+                          },
+                          "display_name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120
+                          },
+                          "chemical_form_slug": {
+                            "$ref": "#/properties/items/items/properties/custom_label/properties/ingredients/items/properties/ingredient_slug"
+                          },
+                          "chemical_form_label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120
+                          },
+                          "bioavailability_tier": {
+                            "type": "string",
+                            "enum": [
+                              "high",
+                              "medium",
+                              "low",
+                              "unknown"
+                            ]
+                          },
+                          "amount_per_serving": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1000000
+                          },
+                          "unit": {
+                            "type": "string",
+                            "enum": [
+                              "mg",
+                              "mcg",
+                              "g",
+                              "IU",
+                              "billion_cfu"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "ingredient_slug",
+                          "amount_per_serving",
+                          "unit"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "minItems": 1,
+                      "maxItems": 30
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "ingredients"
+                  ],
+                  "additionalProperties": false,
+                  "description": "Optional inline Supplement Facts label for a bottle not yet in the database"
+                },
+                "daily_servings": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 20,
+                  "default": 1
+                }
+              },
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 25
+          },
+          "include_reference_prices": {
+            "type": "boolean",
+            "description": "Include unverified manual reference prices in cost estimates (default false; live-verified only)."
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "optimize_cart",
+      "description": "Compute the lowest-cost US supplement basket across tracked stores normalized for bottle size (days_of_supply, default 30 days), optional target_daily_dose (servings_per_day = ceil(target_daily_dose / active_per_serving)), and shipping thresholds. When product_id is specified, compares the exact same product across stores by default unless allow_substitute=true. Compares 1-store consolidation vs 2-store splits neutrally (Amazon unpriced links excluded from numeric totals).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "requirements": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "ingredient": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[a-z0-9_-]+$"
+                },
+                "product_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "Optional exact product_id to compare across stores without substituting"
+                },
+                "allow_substitute": {
+                  "type": "boolean",
+                  "description": "When product_id is set, allow cheaper equivalent substitutes (default false)"
+                },
+                "chemical_form": {
+                  "$ref": "#/properties/requirements/items/properties/ingredient"
+                },
+                "exclude_forms": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/properties/requirements/items/properties/ingredient"
+                  },
+                  "maxItems": 20
+                },
+                "exclude_allergens": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "dairy",
+                      "soy",
+                      "gluten",
+                      "fish",
+                      "shellfish",
+                      "tree_nuts",
+                      "peanuts",
+                      "egg",
+                      "sesame"
+                    ]
+                  },
+                  "maxItems": 9
+                },
+                "min_dose_mg": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 100000
+                },
+                "target_daily_dose": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000,
+                  "description": "Target daily active dose in the ingredient's canonical unit (scales servings needed per day)"
+                },
+                "daily_servings": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 20,
+                  "default": 1
+                }
+              },
+              "required": [
+                "ingredient"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 15
+          },
+          "max_stores": {
+            "type": "number",
+            "enum": [
+              1,
+              2
+            ],
+            "default": 1
+          },
+          "days_of_supply": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365,
+            "default": 30,
+            "description": "Target supply horizon in days (normalizes small vs bulk bottles accurately)"
+          },
+          "third_party_tested_only": {
+            "type": "boolean",
+            "default": false,
+            "description": "Require listed third-party certifications on every selected product"
+          },
+          "optimize_for": {
+            "type": "string",
+            "enum": [
+              "period_cost",
+              "checkout_total"
+            ],
+            "default": "period_cost",
+            "description": "Minimize normalized cost for days_of_supply (default) or immediate checkout cash outlay"
+          },
+          "include_reference_prices": {
+            "type": "boolean",
+            "description": "Include unverified manual reference prices when live retailer feeds are unavailable (default false)."
+          }
+        },
+        "required": [
+          "requirements"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "get_product_details",
+      "description": "Retrieve full parsed Supplement Facts label, label_source/label_quality/price_verification metadata, verifiable third-party certification registry links, elemental active ratios, all US store offers sorted neutrally by total price, and observed 30-day price history by product_id (or slug) or UPC barcode.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Product ID or slug"
+          },
+          "upc": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 18,
+            "pattern": "^[\\d\\s-]+$",
+            "description": "UPC / GTIN barcode"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "com.suppicker/suppicker-mcp",
+    "version": "0.2.0",
+    "remoteUrl": "https://mcp.suppicker.com/mcp",
+    "publishedAt": "2026-12-07T14:44:53.446484Z",
+    "fetchedAt": "2026-12-08T13:00:22.341Z",
+    "toolsSha256": "ef5df3c65207974874dfd8aeb729a4971f311274a241339449a69b1c49955023"
+  }
+}
