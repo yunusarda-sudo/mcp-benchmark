@@ -1,0 +1,1877 @@
+{
+  "$schema": "../schema.json",
+  "name": "com.3plmkr/mcp",
+  "title": "3PLMkr — 3PL Quote Normalizer, DIM 139 & Parcel Cost Auditor",
+  "category": "AI, LLMs & Agents",
+  "description": "Fulfillment cost math: 3PL quote normalizing, DIM weight, parcel surcharges, FBA vs 3PL, packaging.",
+  "repository": "https://github.com/mkro11/3plmkr",
+  "tools": [
+    {
+      "name": "normalize_3pl_quotes",
+      "description": "Normalize 2 to 20 3PL rate cards onto all-in Cost Per Order (CPO), minimum shortfall penalties, and 12-month total cost ranked strictly by lowest CPO. Use check_3pl_sla_shrinkage_clauses for contract risk clauses or calc_inhouse_vs_3pl_crossover for outsourcing breakeven.\nPercentages use 0-100+ scales; omit quote returns_fee_per_return_usd when unquoted so return handling is omitted from the ledger rather than assumed free. Omit dates for today UTC.\nBacked by Notice 123 and SLA benchmarks (insufficient_data if empty or expired past 180 days). Emits a unit_econ_ledger (mkr.unit_econ.v3) compatible with MarginMkr's synthesize_sku_unit_economics when that server is connected (THREEPL_DTC CM1/CM2/CM3). Rate limit: 120/min keyless (300/min keyed).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quotes": {
+            "minItems": 2,
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "vendor_name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120,
+                  "description": "Warehouse vendor name for ranking output."
+                },
+                "receiving_basis": {
+                  "default": "per_pallet",
+                  "description": "Whether receiving_rate_usd applies per inbound pallet or per inbound unit.",
+                  "type": "string",
+                  "enum": [
+                    "per_pallet",
+                    "per_unit"
+                  ]
+                },
+                "receiving_rate_usd": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Inbound receiving fee in USD per pallet or per unit."
+                },
+                "storage_basis": {
+                  "default": "per_pallet",
+                  "description": "Whether storage_rate_usd applies per pallet or per bin per month.",
+                  "type": "string",
+                  "enum": [
+                    "per_pallet",
+                    "per_bin"
+                  ]
+                },
+                "storage_rate_usd": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Monthly storage rate in USD per pallet or per bin."
+                },
+                "storage_units_override": {
+                  "description": "Optional vendor-specific storage unit count overriding monthly pallet/bin defaults.",
+                  "type": "number",
+                  "minimum": 0
+                },
+                "pick_first_unit_usd": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Pick-and-pack fee in USD for the first unit in an order."
+                },
+                "pick_additional_unit_usd": {
+                  "default": 0,
+                  "description": "Incremental pick fee in USD for each additional unit beyond the first.",
+                  "type": "number",
+                  "minimum": 0
+                },
+                "base_box_dunnage_usd": {
+                  "default": 0.85,
+                  "description": "Base corrugated carton and dunnage cost per order in USD.",
+                  "type": "number",
+                  "minimum": 0
+                },
+                "box_dunnage_markup_pct": {
+                  "default": 0,
+                  "description": "Box and dunnage markup percentage (0-500 scale).",
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 500
+                },
+                "commercial_postage_markup_pct": {
+                  "default": 0,
+                  "description": "Commercial postage markup percentage over base postage (0-500 scale).",
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 500
+                },
+                "base_postage_override_usd": {
+                  "description": "Optional vendor-specific base commercial postage per order in USD.",
+                  "type": "number",
+                  "minimum": 0
+                },
+                "returns_fee_per_return_usd": {
+                  "description": "Return receiving and inspection fee in USD per returned order; omit when unquoted.",
+                  "type": "number",
+                  "minimum": 0
+                },
+                "monthly_account_fee_usd": {
+                  "default": 0,
+                  "description": "Fixed monthly account management or WMS fee in USD.",
+                  "type": "number",
+                  "minimum": 0
+                },
+                "monthly_minimum_spend_usd": {
+                  "default": 0,
+                  "description": "Contractual minimum monthly spend in USD.",
+                  "type": "number",
+                  "minimum": 0
+                },
+                "monthly_minimum_scope": {
+                  "default": "warehouse_excl_postage",
+                  "description": "Spend categories eligible toward monthly_minimum_spend_usd.",
+                  "type": "string",
+                  "enum": [
+                    "warehouse_excl_postage",
+                    "pick_pack_only",
+                    "all_in"
+                  ]
+                },
+                "onboarding_edi_setup_fee_usd": {
+                  "default": 0,
+                  "description": "One-time onboarding and EDI setup fee in USD amortized over 12 months.",
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "vendor_name",
+                "receiving_rate_usd",
+                "storage_rate_usd",
+                "pick_first_unit_usd"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Array of 2 to 20 vendor 3PL rate cards to normalize and rank by lowest CPO."
+          },
+          "monthly_order_volume": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000000,
+            "description": "Expected monthly shipped orders (integer orders/month)."
+          },
+          "units_per_order": {
+            "default": 1.5,
+            "description": "Average shipped units per order.",
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1000
+          },
+          "pallets_stored_per_month": {
+            "default": 10,
+            "description": "Average pallets stored per month.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 50000
+          },
+          "bins_stored_per_month": {
+            "default": 25,
+            "description": "Average bins stored per month (for per_bin storage quotes).",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100000
+          },
+          "monthly_inbound_pallets": {
+            "default": 2,
+            "description": "Monthly inbound pallets received into the 3PL.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "monthly_inbound_units": {
+            "description": "Optional monthly inbound units for per_unit receiving quotes; defaults to monthly shipped units.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "base_commercial_postage_per_order_usd": {
+            "default": 7.68,
+            "description": "Baseline commercial parcel postage per order in USD before carrier markup.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "return_rate_pct": {
+            "default": 5,
+            "description": "Expected order return rate percentage (0-100 scale, default 5).",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "lead_type": {
+            "default": "dtc_ecommerce_3pl",
+            "description": "Fulfillment specialization segment used to filter recommended warehouse next steps.",
+            "type": "string",
+            "enum": [
+              "dtc_ecommerce_3pl",
+              "b2b_retail_edi_3pl",
+              "cold_chain_3pl",
+              "cgmp_lot_tracked_3pl"
+            ]
+          },
+          "shipper_box_grams": {
+            "description": "Optional shipper carton weight in grams for packaging BOM handoff.",
+            "type": "number",
+            "minimum": 0
+          },
+          "shipper_material_code": {
+            "default": "CORRUGATED_BOX",
+            "description": "Packaging material code emitted with shipper_box_grams in ledger facts.",
+            "type": "string",
+            "minLength": 1
+          },
+          "evaluation_date": {
+            "description": "Optional ISO date (YYYY-MM-DD) for staleness check context; omit for today UTC.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "as_of_date": {
+            "description": "Optional ISO date (YYYY-MM-DD) stamped on output unit_econ_ledger.as_of; omit for today UTC.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        },
+        "required": [
+          "quotes",
+          "monthly_order_volume"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "calc_dim_billable_weight",
+      "description": "Compute dimensional vs. actual billable weight, cubic thresholds, and 0.5-1.0 in box-downsizing savings across USPS, UPS, and FedEx for one carton. Use audit_parcel_surcharges for ZIP-to-ZIP postage and DAS tiers, or optimize_usps_cubic for USPS cubic pricing.\nProvide dimensions in inches and actual_weight_lb or actual_weight_oz; effective_date selects the July 2026 DIM 139 / 22-in rule era while ship_date (or evaluation_date fallback) selects Notice 123 rates. Omit dates for today UTC.\nQueries ingested carrier DIM rules and Notice 123 schedules, failing closed to insufficient_data if USPS weight exceeds 70 lb, dates precede ingested windows, or rows expire past 180 days. Rate limit: 120/min keyless (300/min keyed).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "length_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 200,
+            "description": "Carton dimension 1 in inches."
+          },
+          "width_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 200,
+            "description": "Carton dimension 2 in inches."
+          },
+          "height_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 200,
+            "description": "Carton dimension 3 in inches."
+          },
+          "actual_weight_lb": {
+            "description": "Actual parcel weight in pounds (supply actual_weight_lb or actual_weight_oz).",
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 500
+          },
+          "actual_weight_oz": {
+            "description": "Actual parcel weight in ounces (supply actual_weight_lb or actual_weight_oz).",
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 8000
+          },
+          "carrier": {
+            "default": "all",
+            "description": "Carrier DIM rule set to evaluate (usps, ups, fedex, or all).",
+            "type": "string",
+            "enum": [
+              "usps",
+              "ups",
+              "fedex",
+              "all"
+            ]
+          },
+          "account_type": {
+            "default": "commercial",
+            "description": "Account pricing tier affecting UPS retail 166 DIM divisor and USPS commercial pricing.",
+            "type": "string",
+            "enum": [
+              "commercial",
+              "retail"
+            ]
+          },
+          "effective_date": {
+            "description": "ISO rule-era date (YYYY-MM-DD) selecting USPS 2026-07-12 DIM 139 and 22-in cubic rules vs legacy DIM 166; omit for today UTC.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "usps_mail_class": {
+            "default": "ground_advantage",
+            "description": "USPS mail class selecting Notice 123 weight/cubic tables and >30-in length surcharge.",
+            "type": "string",
+            "enum": [
+              "ground_advantage",
+              "priority_mail",
+              "priority_mail_express",
+              "parcel_select"
+            ]
+          },
+          "manifest_dims_omitted_or_inaccurate": {
+            "default": false,
+            "description": "True if shipper omits or misstates manifest dims on USPS parcels >1 cu ft or >22 in.",
+            "type": "boolean"
+          },
+          "zone": {
+            "default": 5,
+            "description": "USPS domestic zone (1-8) for Notice 123 postage estimate.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "carton_clearance_in": {
+            "description": "Optional internal box void clearance in inches used to test 0.5-1.0 in downsizing savings.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 12
+          },
+          "ship_date": {
+            "description": "Optional ISO ship date (YYYY-MM-DD) selecting USPS rate window; omit for today UTC.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "evaluation_date": {
+            "description": "Optional ISO date (YYYY-MM-DD) for staleness context and fallback USPS price-window date; omit for today UTC.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        },
+        "required": [
+          "length_in",
+          "width_in",
+          "height_in"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "model_warehouse_node_split",
+      "description": "Compare 1-node, 2-node, and 3-node US warehouse layouts trading parcel zone postage savings against sqrt(N) safety stock, SKU pallet splitting, and brand-budgeted transfers (49 CFR 371.2 stationary math only). Use optimize_carton_pallet_container for pallet TI-HI and container loading.\nSupply regional_order_mix_pct as weights (auto-normalized to 100%, or omit for a default 6-region US mix). Averages above 70 lb fail closed for Notice 123 lookup; omit ship_date and evaluation_date for today UTC.\nQueries the 915-origin USPS 3-digit zone matrix and Notice 123 zone 1-8 rates, flagging SCF approximations on unseeded origins and failing closed outside ingested rate windows. Rate limit: 120/min keyless (300/min keyed).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monthly_order_volume": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000000,
+            "description": "Monthly shipped parcel orders across the US network."
+          },
+          "avg_billable_weight_lb": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 500,
+            "description": "Average parcel billable weight in pounds (up to 500; weights >70 lb fail closed for USPS Notice 123)."
+          },
+          "sku_count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "description": "Active SKU count driving pallet fragmentation floor per added node."
+          },
+          "safety_stock_days": {
+            "default": 21,
+            "description": "Baseline 1-node safety stock buffer in days scaled by sqrt(N) across nodes.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 180
+          },
+          "pallet_inbound_transfer_cost_usd": {
+            "default": 185,
+            "description": "Brand-budgeted stationary inbound transfer allocation per split pallet in USD.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 5000
+          },
+          "regional_order_mix_pct": {
+            "default": {
+              "northeast": 22,
+              "southeast": 22,
+              "midwest": 20,
+              "south_central": 12,
+              "mountain": 7,
+              "west_coast": 17
+            },
+            "description": "Optional US regional demand share (0-100 scale, normalized automatically; defaults to 22/22/20/12/7/17 US mix if omitted).",
+            "type": "object",
+            "properties": {
+              "northeast": {
+                "default": 22,
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "southeast": {
+                "default": 22,
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "midwest": {
+                "default": 20,
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "south_central": {
+                "default": 12,
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "mountain": {
+                "default": 7,
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "west_coast": {
+                "default": 17,
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "additionalProperties": false
+          },
+          "single_node_origin_zip": {
+            "default": "60601",
+            "description": "5- or 3-digit origin ZIP for the 1-node fulfillment baseline.",
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 10
+          },
+          "two_node_origin_zips": {
+            "default": [
+              "18015",
+              "91761"
+            ],
+            "description": "Two 5- or 3-digit origin ZIPs for the 2-node East+West layout.",
+            "minItems": 2,
+            "maxItems": 2,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 10
+            }
+          },
+          "three_node_origin_zips": {
+            "default": [
+              "18015",
+              "75201",
+              "91761"
+            ],
+            "description": "Three 5- or 3-digit origin ZIPs for the 3-node National layout.",
+            "minItems": 3,
+            "maxItems": 3,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 10
+            }
+          },
+          "avg_unit_cogs_usd": {
+            "default": 12,
+            "description": "Average unit COGS in USD for incremental safety-stock capital carrying cost.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 5000
+          },
+          "units_per_order": {
+            "default": 1.4,
+            "description": "Average units shipped per order.",
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 500
+          },
+          "units_per_pallet": {
+            "default": 400,
+            "description": "Average inventory units per stored pallet.",
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 10000
+          },
+          "storage_per_pallet_month_usd": {
+            "default": 22,
+            "description": "Monthly 3PL pallet storage rate per pallet in USD.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 500
+          },
+          "annual_carrying_rate_pct": {
+            "default": 22,
+            "description": "Annual cost of capital percentage on incremental safety stock (0-60 scale).",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 60
+          },
+          "lead_type": {
+            "default": "dtc_ecommerce_3pl",
+            "description": "Fulfillment specialization segment for warehouse next-step recommendations.",
+            "type": "string",
+            "enum": [
+              "dtc_ecommerce_3pl",
+              "b2b_retail_edi_3pl",
+              "cold_chain_3pl",
+              "cgmp_lot_tracked_3pl"
+            ]
+          },
+          "ship_date": {
+            "description": "Optional ISO ship date (YYYY-MM-DD) selecting USPS Notice 123 rate window; omit for today UTC.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "evaluation_date": {
+            "description": "Optional ISO date (YYYY-MM-DD) for staleness context and fallback ship date; omit for today UTC.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        },
+        "required": [
+          "monthly_order_volume",
+          "avg_billable_weight_lb",
+          "sku_count"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "audit_fba_vs_3pl_margin",
+      "description": "Audit Amazon FBA fulfillment, peak storage, inbound placement, and low-inventory fees neutrally against 3PL FBM and 3PL DTC for a single SKU. Not for multi-warehouse ZIP splits (use model_warehouse_node_split) or multi-vendor 3PL bid comparisons (use normalize_3pl_quotes).\nSupply dimensions in inches and unit_weight_lb or unit_weight_oz; q4_volume_share_pct > 0 requires an ingested Q4 peak fee card window in D1. Omit ship_date and evaluation_date for today UTC.\nFails closed to insufficient_data on uningested 2027 bulky tiers or empty/stale FBA or Notice 123 tables. Emits a unit_econ_ledger (mkr.unit_econ.v3) compatible with MarginMkr's synthesize_sku_unit_economics when that server is connected (AMAZON_FBA & THREEPL_DTC). Rate limit: 120/min keyless (300/min keyed).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "length_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 150,
+            "description": "Unit longest or first side in inches."
+          },
+          "width_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 150,
+            "description": "Unit second side in inches."
+          },
+          "height_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 150,
+            "description": "Unit third side in inches."
+          },
+          "unit_weight_oz": {
+            "description": "Actual unit weight in ounces (supply unit_weight_lb or unit_weight_oz).",
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 2400
+          },
+          "unit_weight_lb": {
+            "description": "Actual unit weight in pounds (supply unit_weight_lb or unit_weight_oz).",
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 150
+          },
+          "retail_price_usd": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 50000,
+            "description": "Retail selling price per unit in USD; selects FBA price band."
+          },
+          "wholesale_cogs_usd": {
+            "default": 0,
+            "description": "Landed product COGS per unit in USD.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 50000
+          },
+          "sell_through_days": {
+            "default": 45,
+            "description": "Average days of inventory held before sale (used for storage proration and DOS fallback).",
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 730
+          },
+          "historical_days_of_supply_30d": {
+            "description": "Amazon trailing 30-day historical days of supply (<28 on both 30d and 90d triggers low-inventory fee).",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 730
+          },
+          "historical_days_of_supply_90d": {
+            "description": "Amazon trailing 90-day historical days of supply (<28 on both 30d and 90d triggers low-inventory fee).",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 730
+          },
+          "q4_volume_share_pct": {
+            "default": 35,
+            "description": "Share of annual unit sales in Q4 Oct-Dec (0-100 scale, e.g. 35 for 35%; values > 0 require an ingested Q4 peak fee card for the target ship_date).",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "amazon_channel_share_pct": {
+            "default": 60,
+            "description": "Share of units sold through Amazon (0-100 scale, e.g. 60 for 60%).",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "inbound_split_choice": {
+            "default": "minimal_split_1_node",
+            "description": "FBA inbound shipment split configuration determining inbound placement fee.",
+            "type": "string",
+            "enum": [
+              "minimal_split_1_node",
+              "partial_split_2_3_nodes",
+              "amazon_optimized_4_plus_nodes"
+            ]
+          },
+          "monthly_total_units": {
+            "default": 600,
+            "description": "Monthly unit volume shipped across channels.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "threepl_pick_pack_box_usd": {
+            "default": 3.25,
+            "description": "Baseline 3PL pick, pack, and box cost per unit in USD.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "threepl_storage_per_pallet_month_usd": {
+            "default": 22,
+            "description": "3PL pallet storage fee per month in USD.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 500
+          },
+          "units_per_pallet": {
+            "default": 450,
+            "description": "Units per stored pallet used to prorate 3PL pallet storage.",
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 10000
+          },
+          "threepl_avg_zone": {
+            "default": 5,
+            "description": "Average USPS Notice 123 zone (1-8) for 3PL FBM/DTC parcel postage.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "amazon_referral_fee_pct": {
+            "default": 15,
+            "description": "Amazon marketplace referral commission percentage (0-45 scale, e.g. 15 for 15%).",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 45
+          },
+          "return_rate_pct": {
+            "default": 0,
+            "description": "Expected customer return rate percentage (0-100 scale, e.g. 5 for 5%; set > 0 to price non-zero expected CM2_RETURN_LOGISTICS).",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "fba_return_processing_fee_per_return_usd": {
+            "description": "Optional FBA return processing/handling cost per returned unit in USD; defaults to blended FBA fulfillment fee when return_rate_pct > 0.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 500
+          },
+          "threepl_return_cost_per_return_usd": {
+            "description": "Optional 3PL return handling plus label cost per returned unit in USD; defaults to 3PL pick/pack plus USPS postage when return_rate_pct > 0.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 500
+          },
+          "lead_type": {
+            "default": "dtc_ecommerce_3pl",
+            "description": "Fulfillment specialization segment for warehouse next-step recommendations.",
+            "type": "string",
+            "enum": [
+              "dtc_ecommerce_3pl",
+              "b2b_retail_edi_3pl",
+              "cold_chain_3pl",
+              "cgmp_lot_tracked_3pl"
+            ]
+          },
+          "ship_date": {
+            "description": "Optional ISO ship date (YYYY-MM-DD) selecting USPS and Amazon fee windows; omit for today UTC.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "evaluation_date": {
+            "description": "Optional ISO date (YYYY-MM-DD) for staleness context and fallback ship date; omit for today UTC.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        },
+        "required": [
+          "length_in",
+          "width_in",
+          "height_in",
+          "retail_price_usd"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "check_3pl_sla_shrinkage_clauses",
+      "description": "Audit 3PL warehouse contract terms for per-pound or per-claim liability caps permitted under UCC 7-204(b), excessive shrinkage allowances, evergreen auto-renewals, UCC 7-209 warehouse liens, and exit fees. Use normalize_3pl_quotes to rank vendor rate cards.\nSet liability_cap_type to per_lb, per_claim, per_unit, or wholesale_cogs (omit liability_cap_amount_usd only for wholesale_cogs); omit evaluation_date for today UTC.\nCompares contract terms against SLA benchmark ranges disclosed as market estimates, failing closed to insufficient_data if benchmark rows are missing, expired past 180 days, or cap amounts are missing. Rate limit: 120/min keyless (300/min keyed).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shrinkage_allowance_pct": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Annual inventory shrinkage deductible percentage absorbed before 3PL reimbursement (0-100 scale)."
+          },
+          "liability_cap_type": {
+            "type": "string",
+            "enum": [
+              "per_lb",
+              "per_claim",
+              "per_unit",
+              "wholesale_cogs"
+            ],
+            "description": "Basis controlling whether liability_cap_amount_usd caps payout per lb, per claim, per unit, or at wholesale COGS."
+          },
+          "liability_cap_amount_usd": {
+            "description": "Contractual cap amount in USD required for per_lb, per_claim, and per_unit liability types.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100000
+          },
+          "sku_weight_lb": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 2000,
+            "description": "SKU unit weight in pounds used when liability_cap_type is per_lb."
+          },
+          "sku_wholesale_cogs_usd": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 50000,
+            "description": "SKU wholesale COGS per unit in USD used to measure uncovered claim loss."
+          },
+          "annual_units_volume": {
+            "default": 12000,
+            "description": "Annual shipped or stored units used to compute uncompensated shrinkage exposure.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000000
+          },
+          "units_per_claim_incident": {
+            "default": 10,
+            "description": "Assumed units affected per warehouse claim incident for per_claim cap allocation.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "pallet_out_termination_fee_usd": {
+            "default": 0,
+            "description": "Contractual pallet-out fee in USD per pallet upon termination.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 5000
+          },
+          "pallets_stored": {
+            "default": 25,
+            "description": "Average stored pallets exposed to exit pallet-out fees.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 50000
+          },
+          "exit_admin_fee_usd": {
+            "default": 0,
+            "description": "Fixed account closure or data export admin fee in USD on contract exit.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100000
+          },
+          "warehouse_lien_hostage_clause": {
+            "default": false,
+            "description": "True if agreement extends UCC 7-209 warehouse lien to unrelated debts across disputes.",
+            "type": "boolean"
+          },
+          "auto_renew_notice_days": {
+            "default": 30,
+            "description": "Required non-renewal notice window in days before automatic annual lock-in.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 365
+          },
+          "peak_surcharge_per_order_usd": {
+            "default": 0,
+            "description": "Warehouse peak surcharge per order in USD stacked atop carrier peak fees.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "peak_surcharge_window_days": {
+            "default": 0,
+            "description": "Duration in days the 3PL charges warehouse peak surcharges.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 365
+          },
+          "monthly_order_volume": {
+            "default": 500,
+            "description": "Monthly order volume routing recommendations under vs over 300 orders/mo.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "evaluation_date": {
+            "description": "Optional ISO date (YYYY-MM-DD) for staleness context; omit for today UTC.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        },
+        "required": [
+          "shrinkage_allowance_pct",
+          "liability_cap_type",
+          "sku_weight_lb",
+          "sku_wholesale_cogs_usd"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "search_suppliers",
+      "description": "Search the neutral directory of US regional and national 3PL warehouses, cold-chain facilities, third-party audited cGMP lot-tracked warehouses, and self-serve shipping or ERP tools. Use normalize_3pl_quotes to compare rate cards once quotes arrive.\nVolumes under 300 orders/month route strictly to self-serve tools rather than 3PLs; selecting cgmp_lot_tracked_3pl filters for active third-party GFSI/SQF/BRCGS audit status without exposing FDA registration numbers. Omit evaluation_date for today UTC.\nDirectory results sort neutrally with zero referral bias (ranking_influenced_by_referrals: false) and fail closed to insufficient_data if directory rows are missing or stale. Rate limit: 240/min keyless (600/min keyed).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "partner_type": {
+            "default": "all",
+            "description": "Filter by fulfillment partner category or self-serve software tier.",
+            "type": "string",
+            "enum": [
+              "all",
+              "self_serve_erp_wms",
+              "self_serve_shipping",
+              "national_3pl",
+              "regional_independent_3pl"
+            ]
+          },
+          "service_surface": {
+            "default": "all",
+            "description": "Filter by warehouse capability; cgmp_lot_tracked_3pl requires active third-party GFSI/cGMP audit verification.",
+            "type": "string",
+            "enum": [
+              "all",
+              "dtc_ecommerce_3pl",
+              "b2b_retail_edi_3pl",
+              "cold_chain_3pl",
+              "cgmp_lot_tracked_3pl"
+            ]
+          },
+          "monthly_order_volume": {
+            "description": "Optional monthly order count (volumes <300 filter out 3PLs and return self-serve tools).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "region": {
+            "default": "US",
+            "description": "Region code filter (e.g. US or ALL).",
+            "type": "string",
+            "maxLength": 20
+          },
+          "evaluation_date": {
+            "description": "Optional ISO date (YYYY-MM-DD) checking supplier verification and audit freshness; omit for today UTC.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "limit": {
+            "default": 25,
+            "description": "Maximum number of matched directory entries returned (1-30).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "audit_parcel_surcharges",
+      "description": "Price effective-dated UPS, FedEx, and USPS parcel surcharges, packed ZIP3 Delivery Area Surcharges, fuel adjustments, and 1-inch box-shave sensitivity for one shipment lane. Use audit_carrier_invoice_accessorials to audit billed invoices or calc_dim_billable_weight without ZIPs.\nProvide published or contract base rates and fedex_zone for UPS/FedEx ranking; fuel_pct, usps_fuel_pct, and discount_pct take 0-1 fractions rather than 0-100 values. Omit ship_date and evaluation_date for today UTC.\nCalls the UPS Rating API when credentials are configured and ups_base_rate_usd is omitted (adding network latency); otherwise reads D1 list schedules, failing closed outside ingested rate windows. Published list rates only. Rate limit: 120/min keyless (300/min keyed).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin_zip5": {
+            "default": "43215",
+            "description": "5-digit origin ZIP code for carrier zone resolution.",
+            "type": "string",
+            "pattern": "^\\d{5}$"
+          },
+          "dest_zip5": {
+            "type": "string",
+            "pattern": "^\\d{5}$",
+            "description": "5-digit destination ZIP code for carrier zone and DAS tier resolution."
+          },
+          "ship_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "ISO shipment date (YYYY-MM-DD) selecting effective-dated rate, fuel, and DAS schedules."
+          },
+          "evaluation_date": {
+            "description": "Optional ISO date (YYYY-MM-DD) for staleness check context; omit for today UTC.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "actual_weight_lb": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 200,
+            "description": "Actual parcel gross weight in pounds."
+          },
+          "length_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 200,
+            "description": "Parcel dimension 1 in inches."
+          },
+          "width_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 200,
+            "description": "Parcel dimension 2 in inches."
+          },
+          "height_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 200,
+            "description": "Parcel dimension 3 in inches."
+          },
+          "carrier": {
+            "default": "all",
+            "description": "Carrier scope to audit (ups, fedex, usps, or all).",
+            "type": "string",
+            "enum": [
+              "ups",
+              "fedex",
+              "usps",
+              "all"
+            ]
+          },
+          "account_type": {
+            "default": "commercial",
+            "description": "USPS pricing tier (commercial or retail).",
+            "type": "string",
+            "enum": [
+              "commercial",
+              "retail"
+            ]
+          },
+          "usps_mail_class": {
+            "default": "ground_advantage",
+            "description": "USPS service class for Notice 123 rate and nonstandard length fees.",
+            "type": "string",
+            "enum": [
+              "ground_advantage",
+              "priority_mail"
+            ]
+          },
+          "has_nonstandard_characteristics": {
+            "default": false,
+            "description": "True if parcel is nonstandard (tube, roll, or irregular shape) triggering USPS characteristics fee.",
+            "type": "boolean"
+          },
+          "packaging_type": {
+            "default": "CORRUGATED_BOX",
+            "description": "Outer container material; non-corrugated containers trigger UPS/FedEx additional handling.",
+            "type": "string",
+            "enum": [
+              "CORRUGATED_BOX",
+              "POLYBAG",
+              "TUBE_CYLINDRICAL",
+              "NON_CORRUGATED"
+            ]
+          },
+          "is_residential": {
+            "default": true,
+            "description": "True for residential delivery addresses (adds residential and residential DAS fees).",
+            "type": "boolean"
+          },
+          "declared_3pl_or_hq_states": {
+            "description": "Optional compatibility field for warehouse state codes; ignored when no ledger is emitted.",
+            "maxItems": 51,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 2
+            }
+          },
+          "shipper_box_grams": {
+            "description": "Optional compatibility field for carton weight in grams; forward to normalize_3pl_quotes for packaging BOM ledger facts.",
+            "type": "number",
+            "minimum": 0
+          },
+          "shipper_material_code": {
+            "default": "CORRUGATED_BOX",
+            "description": "Optional compatibility field for carton material code.",
+            "type": "string",
+            "minLength": 1
+          },
+          "fuel_pct": {
+            "description": "UPS and FedEx fuel surcharge rate as a 0-1 fraction (e.g. 0.165 for 16.5%, NOT 16.5).",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "usps_fuel_pct": {
+            "description": "Optional USPS fuel override as a 0-1 fraction (e.g. 0.11 for 11%); defaults to the USPS schedule rate.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "discount_pct": {
+            "default": 0,
+            "description": "Optional base-rate discount as a 0-0.9 fraction (e.g. 0.25 for 25% off base rate, NOT 25).",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.9
+          },
+          "ups_base_rate_usd": {
+            "description": "Optional user-supplied UPS Ground base rate in USD (overrides live UPS Rating API and shared base rate).",
+            "type": "number",
+            "minimum": 0
+          },
+          "fedex_base_rate_usd": {
+            "description": "Optional user-supplied FedEx Ground base rate in USD (required for FedEx ranked total).",
+            "type": "number",
+            "minimum": 0
+          },
+          "ups_or_fedex_base_rate_usd": {
+            "description": "Optional fallback base rate in USD applied to UPS or FedEx when per-carrier base rate is omitted.",
+            "type": "number",
+            "minimum": 0
+          },
+          "ups_zone": {
+            "description": "Optional UPS Ground zone override (2-8, 44-46); defaults to published UPS origin chart lookup.",
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 46
+          },
+          "fedex_zone": {
+            "description": "FedEx Ground zone (2-46) required for FedEx landed total; FedEx zones are not auto-resolved from D1.",
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 46
+          },
+          "is_hazmat_priority_mail": {
+            "default": false,
+            "description": "True for USPS Priority Mail hazardous materials incurring hazmat handling surcharge.",
+            "type": "boolean"
+          },
+          "manifest_dims_omitted_or_inaccurate": {
+            "default": false,
+            "description": "True when shipper manifest dimensions are omitted or wrong, triggering USPS DIM noncompliance fee.",
+            "type": "boolean"
+          },
+          "zone_override": {
+            "description": "Optional USPS domestic zone override (1-9) replacing origin-destination matrix lookup.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9
+          },
+          "apply_volume_demand_surcharges": {
+            "default": false,
+            "description": "True to include active peak/demand residential and AHS surcharges.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "dest_zip5",
+          "ship_date",
+          "actual_weight_lb",
+          "length_in",
+          "width_in",
+          "height_in"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "optimize_usps_cubic",
+      "description": "Compare USPS Ground Advantage Commercial Cubic (box and softpack) and Priority Mail Commercial Cubic tiers against Notice 123 weight-based commercial rates for one parcel. Use calc_dim_billable_weight for multi-carrier DIM or audit_parcel_surcharges for full carrier surcharges.\nDimensions round down to quarter-inch increments under DMM 283 (20 lb cubic limit, 70 lb Notice 123 limit). Supply origin_zip5 + dest_zip5 or numeric zone; omit ship_date and evaluation_date for today UTC.\nQueries effective-dated Notice 123 schedules and fails closed to insufficient_data outside ingested date windows, for uningested softpack tiers, or when rows expire past 180 days without cross-window fallback. Rate limit: 120/min keyless (300/min keyed).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "length_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 108,
+            "description": "Carton or softpack dimension 1 in inches (rounded down to 0.25 in for cubic)."
+          },
+          "width_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 108,
+            "description": "Carton or softpack dimension 2 in inches (rounded down to 0.25 in for cubic)."
+          },
+          "height_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 108,
+            "description": "Carton dimension 3 in inches (ignored in softpack L+W mode when cubic volume qualifies)."
+          },
+          "actual_weight_lb": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 70,
+            "description": "Actual parcel weight in pounds (20 lb max for USPS Cubic, 70 lb max for weight-based Notice 123)."
+          },
+          "packaging_style": {
+            "default": "box",
+            "description": "Container geometry (box up to 1.0 cu ft / 22 in vs softpack L+W <= 36 in).",
+            "type": "string",
+            "enum": [
+              "box",
+              "softpack"
+            ]
+          },
+          "ship_date": {
+            "description": "ISO ship date (YYYY-MM-DD) selecting USPS Notice 123 price and fuel schedule; omit for today UTC.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "evaluation_date": {
+            "description": "Optional ISO date (YYYY-MM-DD) for staleness context and fallback ship date; omit for today UTC.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "origin_zip5": {
+            "description": "Optional 5-digit origin ZIP paired with dest_zip5 to resolve USPS zone instead of using zone.",
+            "type": "string",
+            "pattern": "^\\d{5}$"
+          },
+          "dest_zip5": {
+            "description": "Optional 5-digit destination ZIP paired with origin_zip5 to resolve USPS zone.",
+            "type": "string",
+            "pattern": "^\\d{5}$"
+          },
+          "zone": {
+            "default": 5,
+            "description": "USPS domestic zone (1-8) used when origin_zip5 and dest_zip5 are omitted.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "fuel_pct": {
+            "description": "Optional USPS fuel override as a 0-1 fraction (e.g. 0.11 for 11%); defaults to the USPS schedule rate.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "length_in",
+          "width_in",
+          "height_in",
+          "actual_weight_lb"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "evaluate_sipp_packaging_redesign_roi",
+      "description": "Compute Amazon Ships in Product Packaging (SIPP) fulfillment discounts, FBA dimensional tier-drop savings, self-drop-test eligibility, and annual net profit lift between current and redesigned box dimensions. Use calc_dim_billable_weight for non-FBA parcel DIM math.\nAllow negative packaging_cost_delta_per_unit_usd when redesign reduces material cost; fragile, liquid, sharp, or >=50 lb SKUs trigger third-party lab fees. Omit ship_date and evaluation_date for today UTC.\nFails closed to insufficient_data on uningested bulky tiers or missing FBA/SIPP rows. Emits a unit_econ_ledger (mkr.unit_econ.v3) compatible with MarginMkr's synthesize_sku_unit_economics when that server is connected (AMAZON_FBA CM2_FULFILLMENT_PICK_SHIP >=10 USD). Rate limit: 120/min keyless (300/min keyed).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "current_length_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 120,
+            "description": "Current outer package dimension 1 in inches."
+          },
+          "current_width_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 120,
+            "description": "Current outer package dimension 2 in inches."
+          },
+          "current_height_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 120,
+            "description": "Current outer package dimension 3 in inches."
+          },
+          "redesign_length_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 120,
+            "description": "Redesigned SIPP-ready outer package dimension 1 in inches."
+          },
+          "redesign_width_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 120,
+            "description": "Redesigned SIPP-ready outer package dimension 2 in inches."
+          },
+          "redesign_height_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 120,
+            "description": "Redesigned SIPP-ready outer package dimension 3 in inches."
+          },
+          "actual_weight_lb": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 150,
+            "description": "Package gross weight in pounds."
+          },
+          "packaging_cost_delta_per_unit_usd": {
+            "type": "number",
+            "minimum": -50,
+            "maximum": 100,
+            "description": "Per-unit packaging cost change in USD (negative indicates cheaper packaging)."
+          },
+          "monthly_fba_units": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 10000000,
+            "description": "Monthly FBA unit volume over which annual net profit lift is calculated."
+          },
+          "is_fragile_or_liquid_or_sharp": {
+            "default": false,
+            "description": "True if product contains fragile, liquid, or sharp items requiring third-party lab testing instead of self-drop test.",
+            "type": "boolean"
+          },
+          "is_hazmat_or_lithium_un_marked": {
+            "default": false,
+            "description": "True if item requires UN hazmat/lithium marks (ineligible for Amazon SIPP).",
+            "type": "boolean"
+          },
+          "third_party_lab_test_fee_usd": {
+            "default": 0,
+            "description": "One-time third-party drop-test lab fee in USD deducted when self-drop test is ineligible.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 50000
+          },
+          "ship_date": {
+            "description": "ISO ship date (YYYY-MM-DD) selecting effective-dated FBA and SIPP fee cards; omit for today UTC.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "evaluation_date": {
+            "description": "Optional ISO date (YYYY-MM-DD) for staleness context and fallback ship date; omit for today UTC.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "retail_price_usd": {
+            "default": 35,
+            "description": "Retail unit price in USD selecting FBA fulfillment price band (note output ledger prices items >= 10 USD).",
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "declared_3pl_or_hq_states": {
+            "description": "Optional two-letter US state codes for warehouse/HQ locations forwarded into ledger facts.",
+            "maxItems": 51,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 2
+            }
+          }
+        },
+        "required": [
+          "current_length_in",
+          "current_width_in",
+          "current_height_in",
+          "redesign_length_in",
+          "redesign_width_in",
+          "redesign_height_in",
+          "actual_weight_lb",
+          "packaging_cost_delta_per_unit_usd",
+          "monthly_fba_units"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "calc_inhouse_vs_3pl_crossover",
+      "description": "Calculate monthly fulfillment cost per order and break-even order volume between in-house self-fulfillment (labor, cartons, postage, shipping software) and a 3PL with monthly minimums. Use normalize_3pl_quotes to rank multiple competing 3PL rate cards.\nToggle rent_mode between sunk and incremental overhead, select shipping_software tiers, and keep return_rate_pct on a 0-100 scale when modeling expected reverse logistics. Omit ship_date and evaluation_date for today UTC.\nEvaluates in-house vs. 3PL crossover economics and fails closed prior to 2026-01-01. Emits a unit_econ_ledger (mkr.unit_econ.v3) compatible with MarginMkr's synthesize_sku_unit_economics when that server is connected (INHOUSE_DTC, THREEPL_DTC, ALL fixed). Rate limit: 120/min keyless (300/min keyed).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monthly_order_volume": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000,
+            "description": "Monthly order volume for crossover comparison and shipping software tier pricing."
+          },
+          "rent_mode": {
+            "default": "sunk",
+            "description": "Whether in-house warehouse rent is sunk (zero monthly cost) or incremental.",
+            "type": "string",
+            "enum": [
+              "sunk",
+              "incremental"
+            ]
+          },
+          "incremental_monthly_rent_usd": {
+            "default": 0,
+            "description": "Incremental monthly warehouse rent in USD applied when rent_mode is incremental.",
+            "type": "number",
+            "minimum": 0
+          },
+          "labor_minutes_per_order": {
+            "default": 4.5,
+            "description": "In-house pick, pack, and label minutes per order.",
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 120
+          },
+          "loaded_hourly_wage_usd": {
+            "default": 24,
+            "description": "Loaded warehouse labor cost per hour in USD.",
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 250
+          },
+          "inhouse_box_dunnage_per_order_usd": {
+            "default": 0.95,
+            "description": "In-house carton and dunnage cost per order in USD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "inhouse_postage_per_order_usd": {
+            "default": 7.68,
+            "description": "Average in-house parcel postage per order in USD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "shipping_software": {
+            "default": "pirate_ship",
+            "description": "Shipping label platform whose monthly volume tier pricing is modeled for in-house fulfillment.",
+            "type": "string",
+            "enum": [
+              "pirate_ship",
+              "shipstation",
+              "shippo"
+            ]
+          },
+          "threepl_variable_per_order_usd": {
+            "default": 3.45,
+            "description": "Variable 3PL pick, pack, and packaging fee per order in USD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "threepl_postage_per_order_usd": {
+            "default": 7.68,
+            "description": "Average 3PL parcel postage per order in USD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "threepl_fixed_monthly_usd": {
+            "default": 250,
+            "description": "Fixed monthly 3PL account management and storage baseline in USD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "threepl_monthly_minimum_spend_usd": {
+            "default": 1500,
+            "description": "3PL monthly minimum variable spend threshold in USD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "units_per_order": {
+            "default": 1.5,
+            "description": "Average shipped units per order used to normalize per-unit ledger costs.",
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "return_rate_pct": {
+            "default": 0,
+            "description": "Expected order return rate percentage (0-100 scale, default 0) used to emit CM2_RETURN_LOGISTICS.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "inhouse_return_cost_per_return_usd": {
+            "description": "Optional in-house return inspection labor plus return label cost per return in USD; defaults to pick labor plus inhouse_postage_per_order_usd when return_rate_pct > 0.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 500
+          },
+          "threepl_return_fee_per_return_usd": {
+            "description": "Optional 3PL return handling fee plus label cost per return in USD; defaults to threepl_variable_per_order_usd plus threepl_postage_per_order_usd when return_rate_pct > 0.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 500
+          },
+          "declared_3pl_or_hq_states": {
+            "description": "Optional two-letter US state codes for 3PL/HQ facilities forwarded into ledger facts.",
+            "maxItems": 51,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 2
+            }
+          },
+          "ship_date": {
+            "description": "ISO date (YYYY-MM-DD) stamped on unit_econ_ledger.as_of; omit for today UTC.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        },
+        "required": [
+          "monthly_order_volume"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "optimize_carton_pallet_container",
+      "description": "Compute orthogonal and pinwheel TI-HI layer patterns on 48x40 GMA pallets, floor-loaded vs. palletized ISO container counts, road payload limits, and freight density for warehouse geometry planning only under 49 CFR 371.2. Use model_warehouse_node_split for multi-warehouse parcel zones.\nSelect destination_type to enforce Amazon FBA stack height and rotation restrictions or GENERAL_3PL rotation, and supply optional carton counts or 3PL devanning rates in USD. No carrier freight quotes or bills of lading are produced.\nReads D1 load_unit_specs_v2 pallet and ISO container geometry specs and fails closed to insufficient_data if spec rows are missing or expired past 180 days. Rate limit: 120/min keyless (300/min keyed).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "carton_length_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 120,
+            "description": "Master carton length in inches."
+          },
+          "carton_width_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 120,
+            "description": "Master carton width in inches."
+          },
+          "carton_height_in": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 120,
+            "description": "Master carton upright height in inches."
+          },
+          "carton_gross_weight_lb": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 500,
+            "description": "Master carton gross weight in pounds (FBA multi-unit cartons cap at 50 lb)."
+          },
+          "units_per_carton": {
+            "default": 6,
+            "description": "Units packed per master carton.",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 10000
+          },
+          "total_cartons_po": {
+            "default": 1000,
+            "description": "Total purchase order carton quantity used to size pallet and container counts.",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000
+          },
+          "destination_type": {
+            "default": "AMAZON_FBA_SINGLE_STACK",
+            "description": "Destination height and orientation rule (GENERAL_3PL permits rotating carton height).",
+            "type": "string",
+            "enum": [
+              "AMAZON_FBA_SINGLE_STACK",
+              "AMAZON_FBA_DOUBLE_STACK",
+              "GENERAL_3PL"
+            ]
+          },
+          "container_type": {
+            "default": "ISO_40HC",
+            "description": "ISO container spec used to compare floor-loaded vs palletized loading and road weight-out.",
+            "type": "string",
+            "enum": [
+              "ISO_20GP",
+              "ISO_40GP",
+              "ISO_40HC"
+            ]
+          },
+          "threepl_pallet_storage_mo_usd": {
+            "default": 18,
+            "description": "Monthly 3PL pallet storage fee per pallet in USD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "threepl_floor_unload_fee_usd": {
+            "default": 650,
+            "description": "3PL floor-loaded container devanning unload fee per container in USD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "threepl_pallet_unload_fee_usd": {
+            "default": 85,
+            "description": "3PL palletized container unload fee per container in USD.",
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "carton_length_in",
+          "carton_width_in",
+          "carton_height_in",
+          "carton_gross_weight_lb"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "screen_parcel_hazmat_coldchain",
+      "description": "Screen parcel shipments against public 49 CFR Part 173 and USPS Pub 52 rules, FBA summer meltable blackout windows, insulated cold-pack DIM weight, and NY GBL 391-oo adult signatures (planning screen only, not regulatory classification). Use audit_parcel_surcharges for carrier postage.\nSupply watt_hours and cell_watt_hours for LITHIUM_ION, and 0-1 ny_share_of_dtc_orders or dtc_destination_state_shares for weighted NY fees. Omit dates for today UTC; uningested meltable windows report unknown_window while preserving hazmat checks.\nEmits a unit_econ_ledger (mkr.unit_econ.v3) compatible with MarginMkr's synthesize_sku_unit_economics when that server is connected (state/regulatory facts and THREEPL_DTC USPS/NY adders). Rate limit: 120/min keyless (300/min keyed).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "commodity_class": {
+            "default": "NONE",
+            "description": "Regulated material class screened against 49 CFR Part 173 and USPS Publication 52.",
+            "type": "string",
+            "enum": [
+              "NONE",
+              "LITHIUM_ION",
+              "FLAMMABLE_LIQUID_PG2",
+              "AEROSOL",
+              "DRY_ICE"
+            ]
+          },
+          "packing_config": {
+            "default": "general",
+            "description": "Battery/equipment packaging configuration distinguishing UN3480 standalone from UN3481 packed/contained.",
+            "type": "string",
+            "enum": [
+              "standalone",
+              "packed_with",
+              "contained_in",
+              "general"
+            ]
+          },
+          "watt_hours": {
+            "description": "Total battery watt-hour rating required when commodity_class is LITHIUM_ION.",
+            "type": "number",
+            "minimum": 0
+          },
+          "cell_watt_hours": {
+            "description": "Per-cell watt-hour rating required when commodity_class is LITHIUM_ION.",
+            "type": "number",
+            "minimum": 0
+          },
+          "inner_qty_val": {
+            "description": "Inner container quantity (fluid mL/oz) for flammable liquid or aerosol Limited Quantity checks.",
+            "type": "number",
+            "minimum": 0
+          },
+          "dry_ice_net_lb": {
+            "description": "Net dry ice weight in pounds for air/ground 49 CFR 173.217 checks.",
+            "type": "number",
+            "minimum": 0
+          },
+          "gross_pkg_lb": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 200,
+            "description": "Base gross package weight in pounds before adding coolant_weight_lb."
+          },
+          "outer_packaging": {
+            "default": "RIGID_BOX",
+            "description": "Outer container type (USPS Pub 52 requires rigid boxes for non-button lithium-ion batteries).",
+            "type": "string",
+            "enum": [
+              "RIGID_BOX",
+              "PADDED_MAILER",
+              "POLYBAG"
+            ]
+          },
+          "transport_mode": {
+            "default": "ground",
+            "description": "Carrier transport mode (ground highway vs air).",
+            "type": "string",
+            "enum": [
+              "ground",
+              "air"
+            ]
+          },
+          "meltable_fba_cohort": {
+            "default": "none",
+            "description": "Amazon FBA meltable product cohort checked against summer blackout windows.",
+            "type": "string",
+            "enum": [
+              "none",
+              "cohort_1_pectin",
+              "cohort_2_gelatin_choc"
+            ]
+          },
+          "cold_chain_temp_band": {
+            "default": "ambient",
+            "description": "Target storage/transit temperature band for cold-pack routing flags.",
+            "type": "string",
+            "enum": [
+              "ambient",
+              "refrigerated_lt_41F",
+              "refrigerated_lt_38F_rop"
+            ]
+          },
+          "ny_gbl_391oo_adult_sig_required": {
+            "default": false,
+            "description": "True if product triggers New York GBL 391-oo adult signature on delivery.",
+            "type": "boolean"
+          },
+          "adult_sig_fee_usd": {
+            "default": 7.15,
+            "description": "Carrier adult signature fee per eligible NY order in USD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "ny_share_of_dtc_orders": {
+            "description": "Fraction of DTC orders shipped to New York (0-1); weights adult signature adder in output ledger.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "dtc_destination_state_shares": {
+            "description": "Optional state-share map (two-letter code to 0-1 share); NY share is read if ny_share_of_dtc_orders is omitted.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 2
+            },
+            "additionalProperties": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "coolant_weight_lb": {
+            "default": 0,
+            "description": "Added gel/cold-pack weight in pounds summed onto gross_pkg_lb.",
+            "type": "number",
+            "minimum": 0
+          },
+          "insulated_box_dims_in": {
+            "description": "Optional insulated shipper box dimensions in inches for DIM 139 cold-chain billable weight.",
+            "type": "object",
+            "properties": {
+              "length": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "width": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "height": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "length",
+              "width",
+              "height"
+            ],
+            "additionalProperties": false
+          },
+          "ship_date": {
+            "description": "ISO ship date (YYYY-MM-DD) checking meltable blackouts and effective hazmat rules; omit for today UTC.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "evaluation_date": {
+            "description": "Optional ISO date (YYYY-MM-DD) for staleness context and fallback ship date; omit for today UTC.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "declared_3pl_or_hq_states": {
+            "description": "Optional two-letter US state codes for 3PL/HQ locations forwarded into ledger facts.",
+            "maxItems": 51,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 2
+            }
+          }
+        },
+        "required": [
+          "gross_pkg_lb"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "audit_carrier_invoice_accessorials",
+      "description": "Audit up to 500 billed UPS or FedEx invoice surcharge lines against effective-dated published accessorial schedules and packed ZIP3 Delivery Area Surcharge vintages. Use audit_parcel_surcharges for pre-shipment rate and surcharge modeling.\nEach item in lines[] requires ship_date, carrier, dest_zip5, billed_surcharge_type, and billed_amount_usd; provide zone (1-10) for zone-tiered adders, carton dims for AHS_DIM, and weight for AHS_WEIGHT.\nPreloads D1 accessorial and DAS vintages per ship_date, returning insufficient_data when all lines fall outside ingested windows or lack required dimensions or weights. Rate limit: 120/min keyless (300/min keyed).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lines": {
+            "minItems": 1,
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "tracking_id": {
+                  "description": "Optional tracking ID label for caller reconciliation (never hashed into rate lookups).",
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "ship_date": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "description": "ISO shipment date (YYYY-MM-DD) selecting effective-dated DAS ZIP3 and accessorial schedules."
+                },
+                "carrier": {
+                  "type": "string",
+                  "enum": [
+                    "UPS",
+                    "FEDEX"
+                  ],
+                  "description": "Billed carrier (UPS or FEDEX)."
+                },
+                "dest_zip5": {
+                  "type": "string",
+                  "pattern": "^\\d{5}$",
+                  "description": "5-digit destination ZIP code audited against effective-dated DAS tables."
+                },
+                "zone": {
+                  "description": "Carrier shipping zone (1-10) required for zone-tiered surcharges like AHS_DIM, AHS_WEIGHT, or RESIDENTIAL_GROUND.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10
+                },
+                "is_residential": {
+                  "default": true,
+                  "description": "True for residential delivery addresses.",
+                  "type": "boolean"
+                },
+                "billed_surcharge_type": {
+                  "type": "string",
+                  "enum": [
+                    "DAS_RES",
+                    "DAS_COMM",
+                    "EXTENDED_DAS_RES",
+                    "EXTENDED_DAS_COMM",
+                    "REMOTE_US48",
+                    "AHS_DIM",
+                    "AHS_WEIGHT",
+                    "RESIDENTIAL_GROUND"
+                  ],
+                  "description": "Accessorial surcharge code billed on the carrier invoice line."
+                },
+                "billed_amount_usd": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Pre-discount surcharge amount billed on the invoice line in USD."
+                },
+                "length_in": {
+                  "description": "Parcel dimension 1 in inches (required when auditing AHS_DIM).",
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "width_in": {
+                  "description": "Parcel dimension 2 in inches (required when auditing AHS_DIM).",
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "height_in": {
+                  "description": "Parcel dimension 3 in inches (required when auditing AHS_DIM).",
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "actual_weight_lb": {
+                  "description": "Actual parcel weight in pounds (required when auditing AHS_WEIGHT).",
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              },
+              "required": [
+                "ship_date",
+                "carrier",
+                "dest_zip5",
+                "billed_surcharge_type",
+                "billed_amount_usd"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Up to 500 billed UPS or FedEx invoice surcharge lines audited against published schedules in one D1 batch."
+          }
+        },
+        "required": [
+          "lines"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "report_spec_issue",
+      "description": "File a data-correction ticket when a tool output or spec page on this server cites an outdated rate, statutory threshold, effective date, citation, or broken partner URL. Do not use for general questions, scenario modeling, or expected insufficient_data responses when caller inputs or rate windows are missing.\nSet supplier_id only when the discrepancy belongs to one directory partner; omit supplier_id for server-wide rate-table or rule errors, and include source_url pointing to public primary evidence whenever available.\nEach call inserts a separate ticket (no deduplication) with status=\"recorded\" into the admin triage queue; live reference tables do not mutate automatically until a maintainer verifies and patches the dataset. Tickets are retained until triaged; never include personal data. Limited to 10 calls/min keyless (30/min with a partner key).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Spec page slug, supplier_id, or rule/flag code where the discrepancy appears."
+          },
+          "supplier_id": {
+            "description": "Directory partner slug when the error applies to a specific supplier entry.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "field_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Exact field, threshold, or output key that is outdated or wrong, e.g. 'effective_from'."
+          },
+          "claimed_value": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "Corrected value or one-line statement of the discrepancy."
+          },
+          "source_url": {
+            "description": "Public HTTPS primary source URL backing claimed_value.",
+            "type": "string",
+            "maxLength": 500,
+            "format": "starts_with",
+            "pattern": "^https:\\/\\/.*"
+          },
+          "notes": {
+            "description": "Optional reproduction context such as tool arguments or citation edition.",
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "target_id",
+          "field_name",
+          "claimed_value"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "com.3plmkr/mcp",
+    "version": "2.0.0",
+    "remoteUrl": "https://mcp.3plmkr.com/mcp",
+    "publishedAt": "2026-12-09T03:04:45.862355Z",
+    "fetchedAt": "2026-12-09T14:35:04.273Z",
+    "toolsSha256": "713cadb38a1b57be505f03c319cd773a6aa81837638c57a96d3c620064d3f617"
+  }
+}

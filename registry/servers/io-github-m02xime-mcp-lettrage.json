@@ -1,0 +1,173 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.m02xime/mcp-lettrage",
+  "title": "Lettrage (bank reconciliation)",
+  "category": "Vector DBs & AI Search",
+  "description": "Match bank payments to invoices: fuzzy payer, multi-invoice, discounts, credit notes. Synthetic data",
+  "repository": "https://github.com/m02xime/mcp-lettrage",
+  "tools": [
+    {
+      "name": "rapprocher_paiement",
+      "description": "Point d'entrée pour lettrer une ligne de relevé bancaire. Analyse le libellé (références de facture même tronquées ou mal tapées, nom du payeur même abrégé ou via un alias/holding) et le montant, puis renvoie les meilleures hypothèses classées : une facture, plusieurs factures payées en un virement, ou une facture avec un écart (escompte, avoir déduit, paiement partiel, trop-perçu, double paiement). Chaque candidat porte un score 0-1, le type et le montant de l'écart, et les raisons du score. Score ≥ 0,8 : rapprochement fiable. Entre 0,5 et 0,8 : vérifier avec solde_client ou expliquer_ecart. Fournir releve_id si la ligne est en base, sinon libelle + montant.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "releve_id": {
+            "description": "Id de la ligne de relevé",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "libelle": {
+            "description": "Libellé brut, si pas de releve_id",
+            "type": "string"
+          },
+          "montant": {
+            "description": "Montant reçu en euros, si pas de releve_id",
+            "type": "number"
+          },
+          "date": {
+            "description": "Date d'opération AAAA-MM-JJ",
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "chercher_factures",
+      "description": "Recherche de factures avec filtres combinables. `texte` accepte un numéro complet ou partiel (F2026-0418, 418) ou un nom de client approximatif (recherche floue, alias compris). `montant` + `tolerance` pour chercher un montant proche. Renvoie numéro, client, dates, TTC, reste dû, taux d'escompte et statut. Utile quand rapprocher_paiement ne trouve rien ou pour vérifier une hypothèse.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "texte": {
+            "description": "Numéro de facture (même partiel) ou nom de client approximatif",
+            "type": "string"
+          },
+          "client_code": {
+            "description": "Code client exact, ex. C0042",
+            "type": "string"
+          },
+          "montant": {
+            "description": "Montant TTC ou reste dû recherché, en euros",
+            "type": "number"
+          },
+          "tolerance": {
+            "description": "Tolérance sur le montant, en euros (défaut 0,01)",
+            "type": "number"
+          },
+          "statut": {
+            "description": "Défaut : toutes",
+            "type": "string",
+            "enum": [
+              "ouverte",
+              "soldee",
+              "toutes"
+            ]
+          },
+          "date_min": {
+            "type": "string"
+          },
+          "date_max": {
+            "type": "string"
+          },
+          "limite": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 50
+          }
+        }
+      }
+    },
+    {
+      "name": "solde_client",
+      "description": "Situation d'un client : encours, factures ouvertes (avec retard et escompte), avoirs non imputés, derniers paiements reçus. `client` accepte le code (C0042), la raison sociale, un nom abrégé ou un alias vu sur un relevé (ex. « GROUPE MARTIN »). Utile pour départager des candidats ou repérer un avoir à déduire.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "client": {
+            "type": "string",
+            "description": "Code client, raison sociale ou nom approchant"
+          }
+        },
+        "required": [
+          "client"
+        ]
+      }
+    },
+    {
+      "name": "expliquer_ecart",
+      "description": "Qualifie l'écart entre un paiement et une ou plusieurs factures : aucun, paiement_partiel, trop_percu, escompte (taux prévu sur la facture), avoir (avoir non imputé du client qui couvre exactement l'écart), double_paiement (factures déjà soldées). Renvoie le type, le montant de l'écart (|reste dû − montant reçu|), une explication et l'écriture à passer. À appeler pour confirmer un candidat dont l'écart n'est pas nul.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "releve_id": {
+            "description": "Id de la ligne de relevé",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "montant": {
+            "description": "Montant reçu, si pas de releve_id",
+            "type": "number"
+          },
+          "factures": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Numéros des factures, ex. [\"F2026-0418\"]"
+          },
+          "avoirs": {
+            "description": "Avoirs que le client a déduits, si connus",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "factures"
+        ]
+      }
+    },
+    {
+      "name": "lister_releves_a_lettrer",
+      "description": "Liste les lignes de relevé bancaire reçues et pas encore lettrées (id, date, libellé, montant), des plus anciennes aux plus récentes. Point de départ d'une session de lettrage : enchaîner ensuite rapprocher_paiement sur chaque releve_id.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "date_min": {
+            "description": "AAAA-MM-JJ",
+            "type": "string"
+          },
+          "date_max": {
+            "description": "AAAA-MM-JJ",
+            "type": "string"
+          },
+          "limite": {
+            "description": "Défaut 20",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 100
+          }
+        }
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.m02xime/mcp-lettrage",
+    "version": "0.1.1",
+    "remoteUrl": "https://mcp-lettrage.vercel.app/mcp",
+    "publishedAt": "2026-12-09T12:54:53.674299Z",
+    "fetchedAt": "2026-12-09T14:35:04.273Z",
+    "toolsSha256": "8a8797abcb251061535c9978d99451c06fc182f003097a6123ded13891b7a8aa"
+  }
+}

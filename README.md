@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-9195_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-9725_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -197,16 +197,16 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-12-08 | [**OrcaLayer MCP**](https://github.com/orcalayer/orcalayer-mcp) · `io.github.orcalayer/orcalayer-mcp` | `B` | 81 | 5 | [json](registry/servers/io-github-orcalayer-orcalayer-mcp.json) |
-| 2026-12-08 | [**StellarEpic**](https://github.com/sylvia92yow-arch/stellarepic-mcp) · `com.stellarepic/stellarepic` | `A` | 91 | 9 | [json](registry/servers/com-stellarepic-stellarepic.json) |
-| 2026-12-08 | [**PeopleSearch.im**](https://github.com/founden-bot/peoplesearch-mcp) · `im.peoplesearch/email-finder` | `B` | 85 | 17 | [json](registry/servers/im-peoplesearch-email-finder.json) |
-| 2026-12-08 | [**x402 tools**](https://github.com/SCULabs/x402-tools) · `io.github.SCULabs/x402-tools` | `A` | 91 | 17 | [json](registry/servers/io-github-sculabs-x402-tools.json) |
-| 2026-12-08 | [**App Intelligence**](https://github.com/gustavo-em/app-intelligence) · `io.github.gustavo-em/app-intelligence` | `B` | 83 | 3 | [json](registry/servers/io-github-gustavo-em-app-intelligence.json) |
-| 2026-12-08 | [**Plugin Soko-kun**](https://github.com/AllegroMoltoV/plugin-soko-kun) · `io.github.AllegroMoltoV/plugin-soko-kun` | `B` | 87 | 2 | [json](registry/servers/io-github-allegromoltov-plugin-soko-kun.json) |
-| 2026-12-08 | **Bonadeed — domain names** · `com.bonadeed/domains` | `A+` | 95 | 4 | [json](registry/servers/com-bonadeed-domains.json) |
-| 2026-12-08 | [**Kirdaar Studio — Legend Creative &amp; Holdout MCP**](https://github.com/f2012493/kirdaar) · `io.github.f2012493/kirdaar-mcp` | `A` | 93 | 4 | [json](registry/servers/io-github-f2012493-kirdaar-mcp.json) |
-| 2026-12-08 | [**Context7**](https://github.com/upstash/context7) · `io.github.upstash/context7` | `C` | 76 | 2 | [json](registry/servers/io-github-upstash-context7.json) |
-| 2026-12-08 | **Spain Property Search: homes and new builds for sale \(WeSellHomes\)** · `es.wesellhomes/spain-property-real-estate` | `A` | 92 | 16 | [json](registry/servers/es-wesellhomes-spain-property-real-estate.json) |
+| 2026-12-09 | **Mario — Base Pre-Flight x402 &amp; MCP** · `io.github.alexDe8/mario-base-mcp` | `A` | 93 | 8 | [json](registry/servers/io-github-alexde8-mario-base-mcp.json) |
+| 2026-12-09 | [**io.github.irstefan-ai/mesajecomenzi**](https://github.com/irstefan-ai/mesajecomenzi-sdk) | `A` | 90 | 5 | [json](registry/servers/io-github-irstefan-ai-mesajecomenzi.json) |
+| 2026-12-09 | **What's on tonight** · `com.agoreta.tonight/whats-on-tonight` | `B` | 87 | 1 | [json](registry/servers/com-agoreta-tonight-whats-on-tonight.json) |
+| 2026-12-09 | **AIData.Broker** · `broker.aidata/market` | `A` | 91 | 30 | [json](registry/servers/broker-aidata-market.json) |
+| 2026-12-09 | **Stoquity Research Ledger** · `io.github.CapsteraSupport/stoquity` | `A` | 92 | 16 | [json](registry/servers/io-github-capsterasupport-stoquity.json) |
+| 2026-12-09 | **The Charter Desk** · `com.thecharterdesk/yacht-charter` | `A` | 88 | 6 | [json](registry/servers/com-thecharterdesk-yacht-charter.json) |
+| 2026-12-09 | [**futmcp — Ultimate Team market data**](https://github.com/futmcp/claude-plugin) · `com.futmcp/futmcp` | `B` | 82 | 12 | [json](registry/servers/com-futmcp-futmcp.json) |
+| 2026-12-09 | [**Genesis Sovereign x402 Data &amp; Security Gateway**](https://github.com/dextermos-dev/genesis-bounty-hunter) · `io.github.dextermos-dev/genesis-x402-gateway` | `A` | 91 | 11 | [json](registry/servers/io-github-dextermos-dev-genesis-x402-gateway.json) |
+| 2026-12-09 | [**app.sallim/korea-realty**](https://github.com/sallim-app/korea-realty) | `B` | 80 | 57 | [json](registry/servers/app-sallim-korea-realty.json) |
+| 2026-12-09 | [**WikiPeatia Search**](https://github.com/WikiPeatia/wikipeatia-search-mcp) · `org.wikipeatia/search` | `B` | 86 | 3 | [json](registry/servers/org-wikipeatia-search.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top Synced Servers
@@ -226,14 +226,14 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 | 10 | **Golfer** · `au.com.golfer/golf` | `A+` | 100 | 4 | 323 | [json](registry/servers/au-com-golfer-golf.json) |
 | 11 | **GoLive Software** · `co.golivesoftware/golivesoftware` | `A+` | 100 | 5 | 131 | [json](registry/servers/co-golivesoftware-golivesoftware.json) |
 | 12 | **DropFlow** · `co.stylecloud.dropflow/mcp` | `A+` | 100 | 5 | 124 | [json](registry/servers/co-stylecloud-dropflow-mcp.json) |
-| 13 | **AI ReFounder Shopping** · `com.airefounder/shopping` | `A+` | 100 | 1 | 286 | [json](registry/servers/com-airefounder-shopping.json) |
-| 14 | **com.bedtimecoach/baby-sleep-schedule** | `A+` | 100 | 1 | 126 | [json](registry/servers/com-bedtimecoach-baby-sleep-schedule.json) |
-| 15 | **Bioleader Procurement** · `com.bioleaderpack/procurement` | `A+` | 100 | 7 | 371 | [json](registry/servers/com-bioleaderpack-procurement.json) |
+| 13 | [**3GPP Scout \(pay per call, x402\)**](https://github.com/carrotlabsai/3gpp-scout-mcp) · `com.3gppscout/scout-x402` | `A+` | 100 | 4 | 170 | [json](registry/servers/com-3gppscout-scout-x402.json) |
+| 14 | **AI ReFounder Shopping** · `com.airefounder/shopping` | `A+` | 100 | 1 | 286 | [json](registry/servers/com-airefounder-shopping.json) |
+| 15 | **com.bedtimecoach/baby-sleep-schedule** | `A+` | 100 | 1 | 126 | [json](registry/servers/com-bedtimecoach-baby-sleep-schedule.json) |
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**9195 servers · 121528 tools · last sync 2026-12-08.**
-Last run: 85977 registry entries scanned, 53087 auth-free remote candidates, 896 returned tools, 590 required authentication, 14 failed (probe cap reached).
+**9725 servers · 126612 tools · last sync 2026-12-09.**
+Last run: 86980 registry entries scanned, 53817 auth-free remote candidates, 903 returned tools, 571 required authentication, 26 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 
