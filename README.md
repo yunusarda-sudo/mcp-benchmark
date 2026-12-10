@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-9725_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-10235_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -197,16 +197,16 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-12-09 | **Mario — Base Pre-Flight x402 &amp; MCP** · `io.github.alexDe8/mario-base-mcp` | `A` | 93 | 8 | [json](registry/servers/io-github-alexde8-mario-base-mcp.json) |
-| 2026-12-09 | [**io.github.irstefan-ai/mesajecomenzi**](https://github.com/irstefan-ai/mesajecomenzi-sdk) | `A` | 90 | 5 | [json](registry/servers/io-github-irstefan-ai-mesajecomenzi.json) |
-| 2026-12-09 | **What's on tonight** · `com.agoreta.tonight/whats-on-tonight` | `B` | 87 | 1 | [json](registry/servers/com-agoreta-tonight-whats-on-tonight.json) |
-| 2026-12-09 | **AIData.Broker** · `broker.aidata/market` | `A` | 91 | 30 | [json](registry/servers/broker-aidata-market.json) |
-| 2026-12-09 | **Stoquity Research Ledger** · `io.github.CapsteraSupport/stoquity` | `A` | 92 | 16 | [json](registry/servers/io-github-capsterasupport-stoquity.json) |
-| 2026-12-09 | **The Charter Desk** · `com.thecharterdesk/yacht-charter` | `A` | 88 | 6 | [json](registry/servers/com-thecharterdesk-yacht-charter.json) |
-| 2026-12-09 | [**futmcp — Ultimate Team market data**](https://github.com/futmcp/claude-plugin) · `com.futmcp/futmcp` | `B` | 82 | 12 | [json](registry/servers/com-futmcp-futmcp.json) |
-| 2026-12-09 | [**Genesis Sovereign x402 Data &amp; Security Gateway**](https://github.com/dextermos-dev/genesis-bounty-hunter) · `io.github.dextermos-dev/genesis-x402-gateway` | `A` | 91 | 11 | [json](registry/servers/io-github-dextermos-dev-genesis-x402-gateway.json) |
-| 2026-12-09 | [**app.sallim/korea-realty**](https://github.com/sallim-app/korea-realty) | `B` | 80 | 57 | [json](registry/servers/app-sallim-korea-realty.json) |
-| 2026-12-09 | [**WikiPeatia Search**](https://github.com/WikiPeatia/wikipeatia-search-mcp) · `org.wikipeatia/search` | `B` | 86 | 3 | [json](registry/servers/org-wikipeatia-search.json) |
+| 2026-12-10 | [**io.github.Goofproof/ronin**](https://github.com/Goofproof/ronin-plugins) | `A` | 90 | 23 | [json](registry/servers/io-github-goofproof-ronin.json) |
+| 2026-12-10 | **WhatsApp &amp; Telegram Chat Reciprocity Recap Analyzer — WrappedPulse** · `org.nodexi/whatsapp-chat-recap-obsidian-notes` | `A` | 93 | 3 | [json](registry/servers/org-nodexi-whatsapp-chat-recap-obsidian-notes.json) |
+| 2026-12-10 | **TikTok Shop &amp; Amazon Section-3 POA Compliance Scanner — ListingShield** · `org.nodexi/tiktok-shop-amazon-poa-compliance` | `A` | 93 | 3 | [json](registry/servers/org-nodexi-tiktok-shop-amazon-poa-compliance.json) |
+| 2026-12-10 | **Bank Statement &amp; Stripe Bookkeeping to QuickBooks QBO — ReconcileZero** · `org.nodexi/bank-statement-bookkeeping-qbo` | `A` | 93 | 3 | [json](registry/servers/org-nodexi-bank-statement-bookkeeping-qbo.json) |
+| 2026-12-10 | **Guardian Tools** · `com.huntersandwatchmen/guardian-tools` | `B` | 87 | 12 | [json](registry/servers/com-huntersandwatchmen-guardian-tools.json) |
+| 2026-12-10 | **The Charter Desk** · `com.thecharterdesk/yacht-charter` | `A` | 88 | 6 | [json](registry/servers/com-thecharterdesk-yacht-charter.json) |
+| 2026-12-10 | **CKG Agent Services** · `com.ckellysearchgroup/agent-services` | `B` | 87 | 57 | [json](registry/servers/com-ckellysearchgroup-agent-services.json) |
+| 2026-12-10 | **AIA.BUZZ Agora** · `io.github.hendryk102-star/aia-agora` | `B` | 87 | 3 | [json](registry/servers/io-github-hendryk102-star-aia-agora.json) |
+| 2026-12-10 | **SANC INC. Synthetic Employee Onboarding** · `com.sancinc/onboarding` | `A` | 93 | 10 | [json](registry/servers/com-sancinc-onboarding.json) |
+| 2026-12-10 | **Moozyk: Free AI Song Generator** · `io.moozyk/moozyk` | `A+` | 96 | 3 | [json](registry/servers/io-moozyk-moozyk.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top Synced Servers
@@ -232,8 +232,8 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**9725 servers · 126612 tools · last sync 2026-12-09.**
-Last run: 86980 registry entries scanned, 53817 auth-free remote candidates, 903 returned tools, 571 required authentication, 26 failed (probe cap reached).
+**10235 servers · 133483 tools · last sync 2026-12-10.**
+Last run: 88060 registry entries scanned, 54681 auth-free remote candidates, 883 returned tools, 595 required authentication, 22 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 
