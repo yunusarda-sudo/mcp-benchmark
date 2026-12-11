@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-10235_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-10755_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -197,16 +197,16 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-12-10 | [**io.github.Goofproof/ronin**](https://github.com/Goofproof/ronin-plugins) | `A` | 90 | 23 | [json](registry/servers/io-github-goofproof-ronin.json) |
-| 2026-12-10 | **WhatsApp &amp; Telegram Chat Reciprocity Recap Analyzer — WrappedPulse** · `org.nodexi/whatsapp-chat-recap-obsidian-notes` | `A` | 93 | 3 | [json](registry/servers/org-nodexi-whatsapp-chat-recap-obsidian-notes.json) |
-| 2026-12-10 | **TikTok Shop &amp; Amazon Section-3 POA Compliance Scanner — ListingShield** · `org.nodexi/tiktok-shop-amazon-poa-compliance` | `A` | 93 | 3 | [json](registry/servers/org-nodexi-tiktok-shop-amazon-poa-compliance.json) |
-| 2026-12-10 | **Bank Statement &amp; Stripe Bookkeeping to QuickBooks QBO — ReconcileZero** · `org.nodexi/bank-statement-bookkeeping-qbo` | `A` | 93 | 3 | [json](registry/servers/org-nodexi-bank-statement-bookkeeping-qbo.json) |
-| 2026-12-10 | **Guardian Tools** · `com.huntersandwatchmen/guardian-tools` | `B` | 87 | 12 | [json](registry/servers/com-huntersandwatchmen-guardian-tools.json) |
-| 2026-12-10 | **The Charter Desk** · `com.thecharterdesk/yacht-charter` | `A` | 88 | 6 | [json](registry/servers/com-thecharterdesk-yacht-charter.json) |
-| 2026-12-10 | **CKG Agent Services** · `com.ckellysearchgroup/agent-services` | `B` | 87 | 57 | [json](registry/servers/com-ckellysearchgroup-agent-services.json) |
-| 2026-12-10 | **AIA.BUZZ Agora** · `io.github.hendryk102-star/aia-agora` | `B` | 87 | 3 | [json](registry/servers/io-github-hendryk102-star-aia-agora.json) |
-| 2026-12-10 | **SANC INC. Synthetic Employee Onboarding** · `com.sancinc/onboarding` | `A` | 93 | 10 | [json](registry/servers/com-sancinc-onboarding.json) |
-| 2026-12-10 | **Moozyk: Free AI Song Generator** · `io.moozyk/moozyk` | `A+` | 96 | 3 | [json](registry/servers/io-moozyk-moozyk.json) |
+| 2026-12-11 | **HYPESTUDIO website** · `org.hypestudio/website` | `B` | 86 | 5 | [json](registry/servers/org-hypestudio-website.json) |
+| 2026-12-11 | [**io.github.muhammadmabrook09-web/revolution-agent-api**](https://github.com/muhammadmabrook09-web/revolution-agent-api) | `B` | 84 | 21 | [json](registry/servers/io-github-muhammadmabrook09-web-revolution-agent-api.json) |
+| 2026-12-11 | [**AgentPay — trust routing + spend caps for x402 agents**](https://github.com/romudille-bit/agentpay) · `io.github.romudille-bit/agentpay` | `B` | 78 | 24 | [json](registry/servers/io-github-romudille-bit-agentpay.json) |
+| 2026-12-11 | [**AI Starter Kit Prompts**](https://github.com/Shenick7/aikitstart-prompts) · `com.aikitstart/prompts` | `A+` | 96 | 4 | [json](registry/servers/com-aikitstart-prompts.json) |
+| 2026-12-11 | **ChangedOn** · `com.changedon/changedon` | `B` | 87 | 13 | [json](registry/servers/com-changedon-changedon.json) |
+| 2026-12-11 | **The Charter Desk** · `com.thecharterdesk/yacht-charter` | `A` | 88 | 6 | [json](registry/servers/com-thecharterdesk-yacht-charter.json) |
+| 2026-12-11 | [**app.sallim/korea-realty**](https://github.com/sallim-app/korea-realty) | `B` | 80 | 57 | [json](registry/servers/app-sallim-korea-realty.json) |
+| 2026-12-11 | **PoCGate — GitHub Security Advisory &amp; Bug Bounty Slop Filter** · `com.pocgate/bug-bounty-firewall` | `B` | 85 | 3 | [json](registry/servers/com-pocgate-bug-bounty-firewall.json) |
+| 2026-12-11 | [**MyLatinLife Data**](https://github.com/mylatinlife/mylatinlife-data-mcp) · `com.mylatinlife/data` | `B` | 87 | 6 | [json](registry/servers/com-mylatinlife-data.json) |
+| 2026-12-11 | **London Gold Exchange — UK Gold Hallmark &amp; Scrap Calculator** · `uk.co.londongoldexchange/uk-gold-calculator` | `A+` | 96 | 2 | [json](registry/servers/uk-co-londongoldexchange-uk-gold-calculator.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top Synced Servers
@@ -224,16 +224,16 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 | 8 | **Lortu community apps** · `app.lortu/comunidad` | `A+` | 100 | 3 | 147 | [json](registry/servers/app-lortu-comunidad.json) |
 | 9 | **Crazy Golf Deals** · `au.com.crazygolfdeals/deals` | `A+` | 100 | 3 | 304 | [json](registry/servers/au-com-crazygolfdeals-deals.json) |
 | 10 | **Golfer** · `au.com.golfer/golf` | `A+` | 100 | 4 | 323 | [json](registry/servers/au-com-golfer-golf.json) |
-| 11 | **GoLive Software** · `co.golivesoftware/golivesoftware` | `A+` | 100 | 5 | 131 | [json](registry/servers/co-golivesoftware-golivesoftware.json) |
-| 12 | **DropFlow** · `co.stylecloud.dropflow/mcp` | `A+` | 100 | 5 | 124 | [json](registry/servers/co-stylecloud-dropflow-mcp.json) |
-| 13 | [**3GPP Scout \(pay per call, x402\)**](https://github.com/carrotlabsai/3gpp-scout-mcp) · `com.3gppscout/scout-x402` | `A+` | 100 | 4 | 170 | [json](registry/servers/com-3gppscout-scout-x402.json) |
-| 14 | **AI ReFounder Shopping** · `com.airefounder/shopping` | `A+` | 100 | 1 | 286 | [json](registry/servers/com-airefounder-shopping.json) |
-| 15 | **com.bedtimecoach/baby-sleep-schedule** | `A+` | 100 | 1 | 126 | [json](registry/servers/com-bedtimecoach-baby-sleep-schedule.json) |
+| 11 | **Thinkery** · `ch.thinkery/thinkery` | `A+` | 100 | 6 | 165 | [json](registry/servers/ch-thinkery-thinkery.json) |
+| 12 | **GoLive Software** · `co.golivesoftware/golivesoftware` | `A+` | 100 | 5 | 131 | [json](registry/servers/co-golivesoftware-golivesoftware.json) |
+| 13 | **DropFlow** · `co.stylecloud.dropflow/mcp` | `A+` | 100 | 5 | 124 | [json](registry/servers/co-stylecloud-dropflow-mcp.json) |
+| 14 | [**3GPP Scout \(pay per call, x402\)**](https://github.com/carrotlabsai/3gpp-scout-mcp) · `com.3gppscout/scout-x402` | `A+` | 100 | 4 | 170 | [json](registry/servers/com-3gppscout-scout-x402.json) |
+| 15 | **AI Song Station** · `com.ai-song-station/ai-song-station` | `A+` | 100 | 3 | 140 | [json](registry/servers/com-ai-song-station-ai-song-station.json) |
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**10235 servers · 133483 tools · last sync 2026-12-10.**
-Last run: 88060 registry entries scanned, 54681 auth-free remote candidates, 883 returned tools, 595 required authentication, 22 failed (probe cap reached).
+**10755 servers · 139056 tools · last sync 2026-12-11.**
+Last run: 89541 registry entries scanned, 55970 auth-free remote candidates, 905 returned tools, 517 required authentication, 78 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 
