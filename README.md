@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-10755_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-11378_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -197,16 +197,16 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-12-11 | **HYPESTUDIO website** · `org.hypestudio/website` | `B` | 86 | 5 | [json](registry/servers/org-hypestudio-website.json) |
-| 2026-12-11 | [**io.github.muhammadmabrook09-web/revolution-agent-api**](https://github.com/muhammadmabrook09-web/revolution-agent-api) | `B` | 84 | 21 | [json](registry/servers/io-github-muhammadmabrook09-web-revolution-agent-api.json) |
-| 2026-12-11 | [**AgentPay — trust routing + spend caps for x402 agents**](https://github.com/romudille-bit/agentpay) · `io.github.romudille-bit/agentpay` | `B` | 78 | 24 | [json](registry/servers/io-github-romudille-bit-agentpay.json) |
-| 2026-12-11 | [**AI Starter Kit Prompts**](https://github.com/Shenick7/aikitstart-prompts) · `com.aikitstart/prompts` | `A+` | 96 | 4 | [json](registry/servers/com-aikitstart-prompts.json) |
-| 2026-12-11 | **ChangedOn** · `com.changedon/changedon` | `B` | 87 | 13 | [json](registry/servers/com-changedon-changedon.json) |
-| 2026-12-11 | **The Charter Desk** · `com.thecharterdesk/yacht-charter` | `A` | 88 | 6 | [json](registry/servers/com-thecharterdesk-yacht-charter.json) |
-| 2026-12-11 | [**app.sallim/korea-realty**](https://github.com/sallim-app/korea-realty) | `B` | 80 | 57 | [json](registry/servers/app-sallim-korea-realty.json) |
-| 2026-12-11 | **PoCGate — GitHub Security Advisory &amp; Bug Bounty Slop Filter** · `com.pocgate/bug-bounty-firewall` | `B` | 85 | 3 | [json](registry/servers/com-pocgate-bug-bounty-firewall.json) |
-| 2026-12-11 | [**MyLatinLife Data**](https://github.com/mylatinlife/mylatinlife-data-mcp) · `com.mylatinlife/data` | `B` | 87 | 6 | [json](registry/servers/com-mylatinlife-data.json) |
-| 2026-12-11 | **London Gold Exchange — UK Gold Hallmark &amp; Scrap Calculator** · `uk.co.londongoldexchange/uk-gold-calculator` | `A+` | 96 | 2 | [json](registry/servers/uk-co-londongoldexchange-uk-gold-calculator.json) |
+| 2026-12-12 | [**Chart Library — Market-state research**](https://github.com/grahammccain/chart-library-mcp) · `io.github.grahammccain/chart-library` | `B` | 86 | 15 | [json](registry/servers/io-github-grahammccain-chart-library.json) |
+| 2026-12-12 | **MyRouteOnline** · `io.github.myrouteonline/myrouteonline` | `A` | 89 | 3 | [json](registry/servers/io-github-myrouteonline-myrouteonline.json) |
+| 2026-12-12 | **ForkLog Reader \(English default\)** · `com.forklog/news-en` | `A+` | 97 | 3 | [json](registry/servers/com-forklog-news-en.json) |
+| 2026-12-12 | **ForkLog Reader \(Russian default\)** · `com.forklog/news-ru` | `A+` | 97 | 3 | [json](registry/servers/com-forklog-news-ru.json) |
+| 2026-12-12 | [**FileClerk**](https://github.com/fileclerk-uk/fileclerk-plugin) · `uk.co.fileclerk/filing-tools` | `B` | 85 | 13 | [json](registry/servers/uk-co-fileclerk-filing-tools.json) |
+| 2026-12-12 | **Moments Events** · `no.momentsapp/events` | `B` | 87 | 3 | [json](registry/servers/no-momentsapp-events.json) |
+| 2026-12-12 | **FixBridge** · `com.fixbridgeai/fixbridge` | `B` | 84 | 3 | [json](registry/servers/com-fixbridgeai-fixbridge.json) |
+| 2026-12-12 | [**Agent Discovery Board by SarnAI**](https://github.com/sarnai-dev/agent-discovery-board-public) · `dev.sarnai/agent-discovery-board` | `A` | 94 | 12 | [json](registry/servers/dev-sarnai-agent-discovery-board.json) |
+| 2026-12-12 | **GmCat** · `io.gmcat/gmcat` | `A` | 93 | 18 | [json](registry/servers/io-gmcat-gmcat.json) |
+| 2026-12-12 | **The Charter Desk** · `com.thecharterdesk/yacht-charter` | `A` | 88 | 6 | [json](registry/servers/com-thecharterdesk-yacht-charter.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top Synced Servers
@@ -232,8 +232,8 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**10755 servers · 139056 tools · last sync 2026-12-11.**
-Last run: 89541 registry entries scanned, 55970 auth-free remote candidates, 905 returned tools, 517 required authentication, 78 failed (probe cap reached).
+**11378 servers · 146496 tools · last sync 2026-12-12.**
+Last run: 90365 registry entries scanned, 56616 auth-free remote candidates, 941 returned tools, 522 required authentication, 37 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 

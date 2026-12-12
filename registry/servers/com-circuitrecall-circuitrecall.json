@@ -1,0 +1,1210 @@
+{
+  "$schema": "../schema.json",
+  "name": "com.circuitrecall/circuitrecall",
+  "title": "CircuitRecall",
+  "category": "AI, LLMs & Agents",
+  "description": "Ask your AI agent for a circuit and get a design to review. Circuit blocks, checks and board files.",
+  "tools": [
+    {
+      "name": "search_blocks",
+      "description": "Find pre-designed circuit blocks for one need described in plain words, e.g. \"3.3 V supply from USB-C\" or \"low-noise microphone preamp\". Use it first, one need at a time; use get_block to look closer at a hit and edit_design to place it. Not for reading a project (get_project). Each hit is labeled exact, adaptable or reference topology, with the gap on a near match (e.g. rated 12 V vs requested 24 V). Returns hits [{id, title, match, why, warnings}] (up to 6); specs stay internal.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 300,
+            "description": "The need in plain words, e.g. \"3.3 V 500 mA LDO from 5 V\"."
+          },
+          "filters": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Optional filters as an object, not a string. Example: { topology: \"ldo\", vout_v: 3.3 }.",
+            "properties": {
+              "topology": {
+                "type": "string",
+                "description": "Topology, e.g. ldo, buck, boost, opamp-preamp."
+              },
+              "tag": {
+                "type": "string",
+                "description": "Catalog tag, e.g. usb-c."
+              },
+              "vout_v": {
+                "type": "number",
+                "description": "Output voltage, volts."
+              },
+              "vin_v": {
+                "type": "number",
+                "description": "Input voltage, volts."
+              },
+              "iout_a": {
+                "type": "number",
+                "description": "Output current, amperes."
+              }
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 6,
+            "default": 5,
+            "description": "How many hits to return, 1 to 6. Default 5."
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_block",
+      "description": "Preview one catalog block found by search_blocks: what it does, ports and ratings, headline specs, warnings, verification level, model limits, bench names and the patent screening note (a quick topology screen, not legal advice). Use it on the one or two blocks you are seriously considering, before placing them with edit_design. Without project_id you get a preview (no parts, values or nets); with the project_id of a project that already holds the block you get the full block as placed. Returns {block, placed_in?}.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80,
+            "description": "Catalog block id from search_blocks, e.g. \"ldo-ams1117-3v3\"."
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[A-Za-z0-9_-]{4,64}$",
+            "description": "Optional. A project the block is already placed in; returns the full block (parts, values, nets, layout notes)."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_design_knowledge",
+      "description": "Read short engineering notes: heat, USB-C Rd, I2C pull-ups, trace width, what SPICE leaves out, return paths, plane splits, stubs, via inductance, guard traces, length matching, creepage and clearance, and the end-to-end workflow (query design-workflow). Use it when you need the reasoning behind a rule; use search_blocks to find circuits and check_design to test a board. Read-only. Returns up to five matching articles [{id, title, tags, body}].",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Topic in a few words, e.g. \"i2c pull-ups\", or design-workflow for the full workflow. Empty returns the first notes."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_project",
+      "description": "Read projects without changing them. view state (default) returns where one project stands: branch, current revision, parts, findings, port compatibility and which deliverables exist or are missing; call it after every change and before handoff. view list returns your own projects (only ones created by this caller), newest first. view revisions returns every revision of one project with its note, parent and branch heads, so you can pick one for diff or manage_project revert. view diff compares from and to (default current): blocks added and removed and the nets at each end. For one job's progress use get_job instead.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "state",
+              "list",
+              "revisions",
+              "diff"
+            ],
+            "default": "state",
+            "description": "state: current state and deliverables of project_id (default). list: your projects, newest first; project_id not needed. revisions: every revision of project_id with note, parent and branch heads. diff: compare revision from with to (default current) on project_id; needs from."
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[A-Za-z0-9_-]{4,64}$",
+            "description": "Project to read. Required for views state, revisions and diff."
+          },
+          "from": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "view diff: the earlier revision number, e.g. 2."
+          },
+          "to": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "view diff: the later revision number. Default: the current revision."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20,
+            "description": "view list: how many projects to return, 1 to 100. Default 20."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "manage_project",
+      "description": "Create, branch, revert or delete a project. action create starts an empty project at revision 1 on branch main (edit_design with blocks also creates one). action branch names the current revision as a new branch and switches to it; needs name. action revert adds a new revision with the content of an earlier one (nothing in between is lost); needs revision. action delete permanently removes a project you created and all its revisions; it cannot be undone, and only the caller that created the project can delete it. Projects otherwise expire 7 days after their last change. Returns {project_id, revision, branch?, deleted?}.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "create",
+              "branch",
+              "revert",
+              "delete"
+            ],
+            "description": "create: new empty project; optional note. branch: name the current revision and switch to it; needs project_id and name. revert: new revision copying an earlier one; needs project_id and revision. delete: permanently remove one of your projects and every revision; needs project_id."
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[A-Za-z0-9_-]{4,64}$",
+            "description": "Project to branch, revert or delete. Not used by create."
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "create: optional short label, e.g. \"USB-C bench supply\"."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "branch: branch name, e.g. \"lower-noise\"."
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "revert: revision number to go back to, from get_project view revisions."
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "edit_design",
+      "description": "Change a design. Two forms. blocks (+ connections) lays out the whole block list on one project (starts a new project without project_id) and joins the nets you name, e.g. {blocks:[{id:\"usb-c-sink-5v\",prefix:\"USB\"},{id:\"ldo-ams1117-3v3\",prefix:\"LDO\"}], connections:[{name:\"V5\",members:[\"USB.VBUS\",\"LDO.VIN\"]}]}. ops edits the current revision in order: add/remove blocks, connect/disconnect nets, ack warnings, copper (tracks, vias, zones, keepouts, net classes, stackup), add_custom_part or attach_spice. Use blocks for a first layout or a full rework, ops for incremental changes. Every call adds a revision. Typed ports on joined nets are checked (rail voltage and current, logic level, analog range, bus type); unconnected required ports come back as errors with a suggested fix. Copper edits report clearance hits and a relief vector. Returns {project_id, revision, findings, compatible, unconnected_required, parts?, clearance?}.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[A-Za-z0-9_-]{4,64}$",
+            "description": "Project to edit. Required with ops. With blocks, omit it to start a new project; given, the block list is replaced on a new revision."
+          },
+          "blocks": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Full block list: [{id, prefix?}] or bare catalog id strings. Use instead of ops.",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "description": "Catalog block id, e.g. \"mcu-esp-module\". A prefix is generated."
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "id"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "Catalog block id (required)."
+                    },
+                    "prefix": {
+                      "type": "string",
+                      "description": "Reference prefix, e.g. MCU. Generated from the id if omitted."
+                    }
+                  }
+                }
+              ]
+            },
+            "maxItems": 40
+          },
+          "connections": {
+            "type": "array",
+            "description": "With blocks: named nets joining ports written PREFIX.NET, e.g. {name:\"V3V3\", members:[\"LDO.VOUT\",\"MCU.VCC\"]}.",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "members"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "members": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string",
+                    "description": "PREFIX.NET"
+                  }
+                }
+              }
+            }
+          },
+          "common_gnd": {
+            "type": "boolean",
+            "default": true,
+            "description": "With blocks: join every block's ground into one GND net. Default true."
+          },
+          "ops": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 200,
+            "description": "Edits applied in order to the current revision, each an object with op. Block/net ops: add_block {id, prefix?}, remove_block {prefix}, connect {name, members}, disconnect {name}, ack {categories}. Copper ops (millimetres): add_track {net, layer, width_mm, points}, move_*/delete_* {id, dx, dy}, add_via {net, x, y, size_mm?, drill_mm?}, add_zone {net, layer, points}, add_keepout {points, layers}, set_netclass {name, clearance_mm, trace_width_mm, nets}, delete_netclass {name}, set_stackup {layer_count, outer_oz, inner_oz, er, h_mm}. add_custom_part {ref, value, symbol, footprint, netlist?} and attach_spice {name, cir, expect?} must be the only op in their call. Do not add or remove blocks and edit copper in the same call.",
+            "items": {
+              "type": "object",
+              "required": [
+                "op"
+              ],
+              "additionalProperties": true,
+              "properties": {
+                "op": {
+                  "type": "string",
+                  "enum": [
+                    "add_block",
+                    "remove_block",
+                    "connect",
+                    "disconnect",
+                    "ack",
+                    "add_track",
+                    "move_track",
+                    "delete_track",
+                    "add_via",
+                    "move_via",
+                    "delete_via",
+                    "add_zone",
+                    "move_zone",
+                    "delete_zone",
+                    "add_keepout",
+                    "move_keepout",
+                    "delete_keepout",
+                    "set_netclass",
+                    "delete_netclass",
+                    "set_stackup",
+                    "add_custom_part",
+                    "attach_spice"
+                  ],
+                  "description": "The edit to make. See the ops description for the fields each op needs."
+                },
+                "layer_count": {
+                  "type": "number",
+                  "description": "set_stackup: 2, 4, or 6. Also accepted as layers."
+                },
+                "outer_oz": {
+                  "type": "number"
+                },
+                "inner_oz": {
+                  "type": "number"
+                },
+                "er": {
+                  "type": "number"
+                },
+                "h_mm": {
+                  "type": "number",
+                  "description": "Dielectric under an outer trace."
+                },
+                "b_mm": {
+                  "type": "number"
+                },
+                "thickness_mm": {
+                  "type": "number"
+                },
+                "id": {
+                  "type": "string",
+                  "description": "Catalog block id for add_block. Track, via, zone or keepout id for a copper edit."
+                },
+                "prefix": {
+                  "type": "string",
+                  "description": "Required for remove_block; optional for add_block."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Net name for connect and disconnect, net class name for set_netclass and delete_netclass, deck name for attach_spice."
+                },
+                "members": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "PREFIX.NET members. Required for connect."
+                },
+                "categories": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Warning categories. Required for ack, e.g. [\"mains_hv\"]."
+                },
+                "net": {
+                  "type": "string",
+                  "description": "Net for a track, via or zone."
+                },
+                "layer": {
+                  "type": "string",
+                  "description": "F.Cu, In1.Cu, In2.Cu, or B.Cu."
+                },
+                "width_mm": {
+                  "type": "number"
+                },
+                "clearance_mm": {
+                  "type": "number"
+                },
+                "trace_width_mm": {
+                  "type": "number"
+                },
+                "diff_width_mm": {
+                  "type": "number"
+                },
+                "diff_gap_mm": {
+                  "type": "number"
+                },
+                "target_ohm": {
+                  "type": "number"
+                },
+                "points": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  },
+                  "description": "Polyline or polygon, millimetres, {x, y}."
+                },
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "dx": {
+                  "type": "number"
+                },
+                "dy": {
+                  "type": "number"
+                },
+                "size_mm": {
+                  "type": "number",
+                  "description": "Via pad diameter, millimetres. Default 0.8."
+                },
+                "drill_mm": {
+                  "type": "number",
+                  "description": "Via drill, millimetres. Default 0.3."
+                },
+                "nets": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Nets in a net class."
+                },
+                "layers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Keepout layers. \"*\" is every copper layer."
+                },
+                "ref": {
+                  "type": "string",
+                  "description": "Reference designator, e.g. U1."
+                },
+                "value": {
+                  "type": "string",
+                  "description": "Part value or name printed on the drawing, e.g. 10k or ESP32-C3-MINI-1."
+                },
+                "polarized": {
+                  "type": "boolean",
+                  "description": "Set false to override the diode/LED/electrolytic guess."
+                },
+                "symbol": {
+                  "description": "KiCad (symbol ...) text, or { name, pins: [{ num, name, type? }] }."
+                },
+                "footprint": {
+                  "description": "KiCad (footprint ...) text, or { name, pads: [{ num, x, y, w, h }], courtyard: { x0, y0, x1, y1 }, pin1_marked, polarity_marked }."
+                },
+                "netlist": {
+                  "description": "Optional. KiCad netlist text, or { nets: [{ name, nodes: [{ ref, pin }] }] }."
+                },
+                "cir": {
+                  "type": "string",
+                  "description": "ngspice deck text, including an analysis card."
+                },
+                "expect": {
+                  "type": "object",
+                  "description": "Optional .meas limits, e.g. { vout: { min: 1.5, max: 1.8 } }."
+                }
+              }
+            }
+          },
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Optional. A retry with the same key within a day returns the first result instead of editing again."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "import_board",
+      "description": "Bring an existing board in from another EDA tool. format kicad with text (.kicad_pcb) and schematic_text (.kicad_sch) stores both on a project revision and reads the footprints in, so edit_design, route_board, check_design and export_files see them (export writes the originals back unchanged). altium, eagle, cadstar, pads, fabmaster, pcad and solidworks boards are converted with kicad-cli and the result lists what KiCad reported; schematics from those tools are not imported. Use it instead of edit_design when the design already exists elsewhere. Returns {project_id?, revision?, format, losses, files}.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "kicad",
+              "altium",
+              "eagle",
+              "cadstar",
+              "pads",
+              "fabmaster",
+              "pcad",
+              "solidworks",
+              "auto"
+            ],
+            "default": "kicad",
+            "description": "Source format. kicad (default), altium, eagle, cadstar, pads, fabmaster, pcad or solidworks."
+          },
+          "filename": {
+            "type": "string",
+            "description": "Original file name, used for the converted file. Optional."
+          },
+          "text": {
+            "type": "string",
+            "description": "The board file as text. Use text or base64."
+          },
+          "schematic_text": {
+            "type": "string",
+            "description": "KiCad .kicad_sch text, paired with text (the .kicad_pcb)."
+          },
+          "base64": {
+            "type": "string",
+            "description": "The board file as base64, for binary formats. Use text or base64."
+          },
+          "schematic": {
+            "type": "boolean",
+            "description": "Leave out or false. true refuses schematic import from tools other than KiCad."
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[A-Za-z0-9_-]{4,64}$",
+            "description": "Optional. Project to store a KiCad schematic+board pair on; left out, a new project is started."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "route_board",
+      "description": "Beta auto-layout for a small 2-layer board (up to 20 blocks): places the blocks on the project and routes them with the CircuitRecall router, falling back to sandboxed Freerouting for up to about two minutes. Replaces any route already saved for the revision (destructive) and a rerun can differ. Use it after edit_design and a passing schematic check; draw copper by hand with edit_design ops instead when you need control. Returns a job id; get_job gives the routed or partial .kicad_pcb, unrouted nets and flags for RF, high-speed, high-current and mains.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[A-Za-z0-9_-]{4,64}$",
+            "description": "Project id from manage_project action create or edit_design, e.g. \"prj_3f9c0a1b2c3d4e5f6a7b8c9d\"."
+          },
+          "block_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]{1,80}$",
+            "description": "Catalog block id from search_blocks, e.g. \"ldo-ams1117-3v3\". Use instead of project_id to work on one catalog block by itself."
+          },
+          "engine": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "freerouting"
+            ],
+            "default": "auto",
+            "description": "auto (default): CircuitRecall router first, Freerouting when it cannot finish. freerouting: Freerouting only."
+          },
+          "async": {
+            "type": "boolean",
+            "description": "true returns a job id at once (read it with get_job); false waits for the result. Left out, the server waits when it can."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "check_design",
+      "description": "Review a project or a single catalog block. kind rules (default) runs KiCad ERC and DRC plus fab DFM for JLCPCB, PCBWay and OSH Park (may return a job id). kind dfm checks one fab's manufacturing limits and returns patches for edit_design (returned, not applied). kind score is a per-net layout heuristic: length, vias, collisions, plane-split crossings, coupling, decoupling distance, loop area, impedance and current, plus hard rules for antenna keepouts, edge connectors and mains spacing. kind fmea is a failure modes and effects analysis at stage design (schematic) or layout (board), with action priority, a recommended action and a patch per row. Use rules and fmea in the test loop; use query_layout for one point or path. Results are design aids, never a pass. Returns {project_id, revision, findings | rows | nets, files?}.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "rules",
+              "dfm",
+              "score",
+              "fmea"
+            ],
+            "default": "rules",
+            "description": "rules: KiCad ERC/DRC and fab DFM for three fabs (default). dfm: one fab's manufacturing limits with edit_design patches; uses fab. score: per-net layout heuristic with hard-rule flags; needs project_id. fmea: failure modes and effects at stage design or layout."
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[A-Za-z0-9_-]{4,64}$",
+            "description": "Project id from manage_project action create or edit_design, e.g. \"prj_3f9c0a1b2c3d4e5f6a7b8c9d\"."
+          },
+          "block_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]{1,80}$",
+            "description": "Catalog block id from search_blocks, e.g. \"ldo-ams1117-3v3\". Use instead of project_id to work on one catalog block by itself."
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "jlcpcb-standard-2l",
+                "pcbway-standard-2l",
+                "oshpark-2l"
+              ]
+            },
+            "description": "kind rules: fab profiles to check. Default all three."
+          },
+          "fab": {
+            "type": "string",
+            "enum": [
+              "jlcpcb-standard-2l",
+              "pcbway-standard-2l",
+              "oshpark-2l"
+            ],
+            "default": "oshpark-2l",
+            "description": "Fab profile. jlcpcb-standard-2l, pcbway-standard-2l or oshpark-2l (default)."
+          },
+          "mains_v_rms": {
+            "type": "number",
+            "description": "Working voltage for the mains table. Default 230."
+          },
+          "altitude_m": {
+            "type": "number",
+            "description": "Altitude for the clearance correction. Default sea level."
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "design",
+              "layout"
+            ],
+            "description": "design (default) reads the schematic; layout reads the board."
+          },
+          "block_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Catalog block ids, e.g. [\"mcu-esp-module\"]."
+          },
+          "assumptions": {
+            "type": "object",
+            "description": "Optional: ambient_c_max, copper_oz, board_mm, mains_v_rms, overvoltage_category, pollution_degree, altitude_m, product_class, rail_tolerance, derating (nasa or rating), supply_current_limited, net_currents { net: amps }, cell_capacity_mah, cell_max_charge_c, cell_chemistry (li-ion or lifepo4)."
+          },
+          "accept": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Rows the user accepts: [{ id, reason }]."
+          },
+          "baseline": {
+            "type": "number",
+            "description": "An earlier revision of this project that ran fmea at the same stage; the result lists resolved and new rows."
+          },
+          "detail": {
+            "type": "string",
+            "enum": [
+              "actionable",
+              "full"
+            ],
+            "description": "actionable (default) returns medium and high priority rows in full and lists low ones briefly; full returns every row in full."
+          },
+          "faults": {
+            "type": "boolean",
+            "description": "Design stage: also rerun each row's part open, shorted and drifted on its block's SPICE bench and attach the measured effect to the row (spice field). Behavioral models; parts not on a bench are listed as not injected."
+          },
+          "async": {
+            "type": "boolean",
+            "description": "true returns a job id at once (read it with get_job); false waits for the result. Left out, the server waits when it can."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "query_layout",
+      "description": "Answer one layout question with numbers. kind clearance (default) works on a project's board in millimetres: pass x and y to see the copper or courtyard at a point and the nearest copper, pass path {layer, width_mm, points, net?} to test a track before adding it, or neither to list overlapping and too-close pairs; each hit has gap_mm and relief_mm. kind impedance is a closed-form estimate (no project needed): structure microstrip, stripline, cpwg, diff_microstrip, diff_stripline, current (IPC-2152 width for a current) or via (inductance, current, capacitance). Use check_design for a whole-board review. Read-only. Returns {project_id?, collided_count, violation_count, hits} or {z0_ohm | width | via values}.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "clearance",
+              "impedance"
+            ],
+            "default": "clearance",
+            "description": "clearance: point, path or whole-board clearance on project_id (default unless structure is given). impedance: closed-form impedance, trace current or via estimate; needs structure."
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[A-Za-z0-9_-]{4,64}$",
+            "description": "kind clearance: the board to query (required). kind impedance: optional, reuses the stackup saved with edit_design set_stackup."
+          },
+          "x": {
+            "type": "number",
+            "description": "Point, millimetres."
+          },
+          "y": {
+            "type": "number",
+            "description": "Point, millimetres."
+          },
+          "layer": {
+            "type": "string",
+            "description": "F.Cu, B.Cu, In1.Cu, or In2.Cu. Omit to see every layer."
+          },
+          "net": {
+            "type": "string",
+            "description": "Net of the feature you are placing. Same-net copper is reported and not called a short."
+          },
+          "clearance_mm": {
+            "type": "number",
+            "description": "Gap to test, millimetres. Defaults to the net class, or 0.2 mm."
+          },
+          "path": {
+            "type": "object",
+            "description": "Proposed track. points are millimetres, at least two.",
+            "properties": {
+              "layer": {
+                "type": "string"
+              },
+              "width_mm": {
+                "type": "number"
+              },
+              "net": {
+                "type": "string"
+              },
+              "points": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "structure": {
+            "type": "string",
+            "enum": [
+              "microstrip",
+              "stripline",
+              "cpwg",
+              "diff_microstrip",
+              "diff_stripline",
+              "current",
+              "via"
+            ],
+            "description": "Which estimate to run."
+          },
+          "w_mm": {
+            "type": "number",
+            "description": "Trace width, millimetres."
+          },
+          "h_mm": {
+            "type": "number",
+            "description": "Dielectric under an outer trace."
+          },
+          "b_mm": {
+            "type": "number",
+            "description": "Ground-to-ground spacing for a buried trace."
+          },
+          "er": {
+            "type": "number",
+            "description": "Relative permittivity of the dielectric."
+          },
+          "t_mm": {
+            "type": "number",
+            "description": "Copper thickness. From the stackup's outer ounces when omitted."
+          },
+          "gap_mm": {
+            "type": "number",
+            "description": "Gap to the coplanar ground or to the partner trace."
+          },
+          "current_a": {
+            "type": "number",
+            "description": "Current for the width estimate, amperes."
+          },
+          "rise_c": {
+            "type": "number",
+            "description": "Allowed temperature rise, degrees C."
+          },
+          "internal": {
+            "type": "boolean",
+            "description": "Use the IPC-2221 internal constant for the current cross-check."
+          },
+          "length_mm": {
+            "type": "number",
+            "description": "Via length. Defaults to the stackup thickness."
+          },
+          "drill_mm": {
+            "type": "number",
+            "description": "Via drill diameter, millimetres."
+          },
+          "antipad_mm": {
+            "type": "number",
+            "description": "Antipad diameter, millimetres. Needed for the capacitance estimate."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "simulate_circuit",
+      "description": "Run or show the ngspice simulation. action run (default) runs each block's bench at nominal, ±1% passive corners, four Monte Carlo samples and 0/85 °C where relevant, plus any deck added with edit_design attach_spice, and reports pass/fail and margin against the block limits; prefer project_id over block_id so the result covers your design. It may return a job id. action show opens the interactive waveform view for the user from a finished run (job_id, project_id or block_id). Run first, then show when the user should see a waveform. For firmware use simulate_firmware. Returns {benches, margin, files} or the view.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "run",
+              "show"
+            ],
+            "default": "run",
+            "description": "run: run ngspice on the project or block (default); may return a job id. show: open the waveform view from a finished run."
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[A-Za-z0-9_-]{4,64}$",
+            "description": "Project id from manage_project action create or edit_design, e.g. \"prj_3f9c0a1b2c3d4e5f6a7b8c9d\"."
+          },
+          "block_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]{1,80}$",
+            "description": "Catalog block id from search_blocks, e.g. \"ldo-ams1117-3v3\". Use instead of project_id to work on one catalog block by itself."
+          },
+          "job_id": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 80,
+            "description": "action show: job id from a run or get_job."
+          },
+          "focus": {
+            "type": "object",
+            "description": "Optional. What to point out: { parts: [\"U1\"], nets: [\"V3V3\"], region: {...} } for board views, or { bench, net } for simulation."
+          },
+          "async": {
+            "type": "boolean",
+            "description": "true returns a job id at once (read it with get_job); false waits for the result. Left out, the server waits when it can."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "simulate_firmware",
+      "description": "Beta. Run a firmware ELF on the Renode emulator for a few seconds and return the UART text and any GPIO lines Renode printed. Platforms that pass our gate: nRF52840 (platforms/cpus/nrf52840.repl or platforms/boards/nrf52840dk_nrf52840.repl); other platforms return an explanation and no output. Refuses a file that is not an ELF or is over 2 MB. Use simulate_circuit for analog circuits. Returns {uart, gpio, platform, seconds}.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "elf_base64": {
+            "type": "string",
+            "maxLength": 2800000,
+            "description": "The firmware ELF as base64, up to 2 MB decoded."
+          },
+          "platform": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Renode platform file, e.g. platforms/boards/nrf52840dk_nrf52840.repl."
+          },
+          "seconds": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 20,
+            "default": 2,
+            "description": "Simulated run time in seconds, 0.1 to 20. Default 2."
+          }
+        },
+        "required": [
+          "elf_base64",
+          "platform"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "render_design",
+      "description": "Draw or show pictures of the design. view board (default) is the schematic (one framed group per block, power and ground symbols, net labels) and the board top and bottom (parts, copper, pour, silkscreen); view 3d is a GLB model (core, mask, copper, silk, stand-in bodies). action render (default) generates the files and returns SVGs or a GLB URL, maybe as a job id; action show opens the interactive view for the user from a finished render or export (job_id, project_id or block_id). Use focus to point out parts, nets or a region. Do not build your own HTML or PDF of the design. Returns {svg_schematic, svg_board, files} or the view.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "board",
+              "3d"
+            ],
+            "default": "board",
+            "description": "board: schematic plus board top and bottom (default). 3d: GLB 3D model of the board."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "render",
+              "show"
+            ],
+            "default": "render",
+            "description": "render: generate the pictures or model (default). show: open the interactive view from a finished render."
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[A-Za-z0-9_-]{4,64}$",
+            "description": "Project id from manage_project action create or edit_design, e.g. \"prj_3f9c0a1b2c3d4e5f6a7b8c9d\"."
+          },
+          "block_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]{1,80}$",
+            "description": "Catalog block id from search_blocks, e.g. \"ldo-ams1117-3v3\". Use instead of project_id to work on one catalog block by itself."
+          },
+          "job_id": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 80,
+            "description": "action show: job id from a render, export or get_job."
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Board title for the silkscreen, up to 40 characters."
+          },
+          "focus": {
+            "type": "object",
+            "description": "Optional. What to point out: { parts: [\"U1\"], nets: [\"V3V3\"], region: {...} } for board views, or { bench, net } for simulation."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "view board: reference designators to point out, e.g. [\"U1\", \"C3\"]."
+          },
+          "nets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "view board: net names to point out, e.g. [\"V3V3\"]."
+          },
+          "region": {
+            "type": "object",
+            "description": "view board: area of the sheet to point out."
+          },
+          "async": {
+            "type": "boolean",
+            "description": "true returns a job id at once (read it with get_job); false waits for the result. Left out, the server waits when it can."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "export_files",
+      "description": "Export the manufacturing package for a project or block: KiCad 10 project, Gerbers, drill, pick-and-place, IPC-2581, ODB++, BOM (with backup and stand-in columns), netlist, distributor search links, upload CSVs and fab-package.zip, plus pictures already rendered. Use it last, after check_design passes your review; acknowledge high-level warnings first with ack, e.g. [\"mains_hv\"]. It lists which deliverables exist for the revision and what is missing, and warns loudly about unconnected required ports. No prices; use lookup_offers. Link the returned file URLs in your answer instead of writing your own document. Returns {files, deliverables, project_id, revision}.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[A-Za-z0-9_-]{4,64}$",
+            "description": "Project id from manage_project action create or edit_design, e.g. \"prj_3f9c0a1b2c3d4e5f6a7b8c9d\"."
+          },
+          "block_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]{1,80}$",
+            "description": "Catalog block id from search_blocks, e.g. \"ldo-ams1117-3v3\". Use instead of project_id to work on one catalog block by itself."
+          },
+          "ack": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Warning categories to acknowledge, e.g. [\"mains_hv\"]."
+          },
+          "fab": {
+            "type": "string",
+            "enum": [
+              "jlcpcb-standard-2l",
+              "pcbway-standard-2l",
+              "oshpark-2l"
+            ],
+            "default": "oshpark-2l",
+            "description": "Fab profile. jlcpcb-standard-2l, pcbway-standard-2l or oshpark-2l (default)."
+          },
+          "async": {
+            "type": "boolean",
+            "description": "true returns a job id at once (read it with get_job); false waits for the result. Left out, the server waits when it can."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "lookup_offers",
+      "description": "Look up manufacturer part numbers at Digi-Key and Mouser. Live price and stock come back only when the server has distributor keys enabled, and they are not stored; otherwise each part gets a search link. Use it for sourcing after export_files gives you the BOM; it does not change the project. Reaches outside services. Returns offers [{mpn, distributor, url, price?, stock?}].",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mpns": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "description": "Manufacturer part numbers, e.g. [\"LM1117-3.3\", \"GRM188R71C104KA01D\"]."
+          }
+        },
+        "required": [
+          "mpns"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_job",
+      "description": "Wait for and read a job that a tool started (simulate_circuit, check_design, render_design, export_files, import_board or route_board answered with status running and a job_id). Waits up to wait_sec (default 20, max 25) so you do not poll every second, then returns progress or the finished result with its file URLs. Use get_project for a project's overall state. No visual preview; call render_design or simulate_circuit with action show afterwards if the user should see it. Returns {status, progress?, message?, ...result}.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 80,
+            "description": "Job id returned by a tool that answered with status running, e.g. \"job_9a1c...\"."
+          },
+          "wait_sec": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 25,
+            "default": 20,
+            "description": "Seconds to wait for the job to finish before answering, 0 to 25. Default 20."
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "open_bench",
+      "description": "Open the interactive bench for the user: a four-channel scope on each block's ngspice bench, draggable probes and part-value sliders that rerun the bench. Use it to show a waveform, compare two nodes or let the user try a value. It is the only bench tool that opens a view; configure_bench changes probes, meter and values, read_bench returns readings as data. Returns {benches, probes, overrides, changes, link} where link is a short-lived page with the same bench.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[A-Za-z0-9_-]{4,64}$",
+            "description": "Project id from manage_project action create or edit_design, e.g. \"prj_3f9c0a1b2c3d4e5f6a7b8c9d\"."
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "configure_bench",
+      "description": "Change the bench on a project (saved on a new revision, shared with the bench page). action attach_probe puts a probe on channel 1-4 (kind voltage needs node; differential node and ref; current and power need part). move_probe changes a probe already on a channel. remove_probe takes one off. list_probes lists the probes without changing anything. set_part_value sets an R, C, L value or a V/I DC value on one bench deck (value catalog restores it; catalog blocks are not edited). place_meter places the multimeter leads (red, black, part; clear true lifts them). Use read_bench afterwards for the readings. Returns {probes | overrides | meter, revision}.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "attach_probe",
+              "move_probe",
+              "remove_probe",
+              "list_probes",
+              "set_part_value",
+              "place_meter"
+            ],
+            "description": "attach_probe: probe on channel; needs channel, prefix, bench. move_probe: change node, ref, part or kind of an existing probe; needs channel. remove_probe: remove the probe on channel. list_probes: list probes (no change). set_part_value: set part to value on prefix/bench. place_meter: place multimeter leads on prefix/bench."
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[A-Za-z0-9_-]{4,64}$",
+            "description": "Project id from manage_project action create or edit_design, e.g. \"prj_3f9c0a1b2c3d4e5f6a7b8c9d\"."
+          },
+          "prefix": {
+            "type": "string",
+            "maxLength": 24,
+            "description": "Block prefix on the project, e.g. LDO (listed by open_bench)."
+          },
+          "bench": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Bench name on that block, as listed by open_bench."
+          },
+          "channel": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4,
+            "description": "Probe actions: scope channel, 1 to 4."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "voltage",
+              "differential",
+              "current",
+              "power"
+            ],
+            "description": "attach_probe/move_probe: voltage (default), differential, current or power."
+          },
+          "node": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Probe node for voltage and differential, e.g. out."
+          },
+          "ref": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Reference node for differential. Default GND."
+          },
+          "part": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "Part on the bench, e.g. R1: for current and power probes, set_part_value and the meter."
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "set_part_value: new value, e.g. 22, 4.7k or 47u, or catalog to restore."
+          },
+          "red": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "place_meter: node for the red lead, e.g. out."
+          },
+          "black": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "place_meter: node for the black lead; 0 or GND is ground."
+          },
+          "clear": {
+            "type": "boolean",
+            "description": "place_meter: true lifts both leads."
+          }
+        },
+        "required": [
+          "action",
+          "project_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "read_bench",
+      "description": "Read instruments on a project's bench as data, no view. instrument scope (default) returns scope channels from a real ngspice run with this revision's part values (view full, decimated, or tail at full resolution). meter returns DC/AC volts, current, power and resistance for the placed leads. analysis runs one ngspice analysis: kind ac (Bode), dc (sweep), tran, noise, monte (eight ±1% samples) or temp (0/25/70/85 °C). views returns the schematic, board and 3D files for the bench page. Missing vectors are errors, never invented numbers. Use configure_bench to move probes or leads first. Returns {channels | readings | plots | files}.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instrument": {
+            "type": "string",
+            "enum": [
+              "scope",
+              "meter",
+              "analysis",
+              "views"
+            ],
+            "default": "scope",
+            "description": "scope: scope channels from the nominal ngspice run (default). meter: multimeter readings for the placed leads. analysis: one ngspice analysis; needs kind. views: schematic, board and 3D files."
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[A-Za-z0-9_-]{4,64}$",
+            "description": "Project id from manage_project action create or edit_design, e.g. \"prj_3f9c0a1b2c3d4e5f6a7b8c9d\"."
+          },
+          "prefix": {
+            "type": "string",
+            "maxLength": 24,
+            "description": "Block prefix on the project, e.g. LDO (listed by open_bench)."
+          },
+          "bench": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Bench name on that block, as listed by open_bench."
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "full",
+              "tail"
+            ],
+            "default": "full",
+            "description": "scope: full (default) is the whole run, decimated; tail is the end of the run at full resolution."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ac",
+              "dc",
+              "tran",
+              "noise",
+              "monte",
+              "temp"
+            ],
+            "description": "analysis: ac (Bode), dc (sweep), tran (saved transient), noise, monte (eight ±1% samples) or temp (0, 25, 70, 85 °C)."
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "com.circuitrecall/circuitrecall",
+    "version": "0.3.0",
+    "remoteUrl": "https://mcp.circuitrecall.com/mcp",
+    "publishedAt": "2026-12-12T00:57:02.417791Z",
+    "fetchedAt": "2026-12-12T16:44:42.219Z",
+    "toolsSha256": "d63c02398e93464dd7d5fde181c7a6f0bd82d222d4500158a960776e1401274a"
+  }
+}

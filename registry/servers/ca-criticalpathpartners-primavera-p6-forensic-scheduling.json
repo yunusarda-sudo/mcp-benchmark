@@ -1,0 +1,529 @@
+{
+  "$schema": "../schema.json",
+  "name": "ca.criticalpathpartners/primavera-p6-forensic-scheduling",
+  "title": "Critical Path Partners",
+  "category": "Other",
+  "description": "Primavera P6 XER forensic scheduling: AACE windows, TIA, impacted as-planned, DCMA-14, Monte Carlo.",
+  "repository": "https://github.com/danafitkowski/cpp-cpm-engine",
+  "tools": [
+    {
+      "name": "forensic_windows_analysis",
+      "description": "Run forensic windows analysis (AACE RP 29R-03 §3.3, MIP 3.3\n            Observational / Dynamic / Contemporaneous As-Is) across\n            multiple Primavera P6 XER snapshots and return the full analysis\n            dict.\n\n            This is the headline forensic tool — it computes per-window\n            completion shifts, per-window slip registers (per-activity slip\n            with a critical flag (total float of zero or less, or the driving\n            path in a schedule with negative float)), per-window duration\n            growth on critical-path activities, per-window per-party attribution\n            (Owner / Contractor / Concurrent / Force Majeure / Unattributed),\n            and cumulative project drift from baseline. The attribution math\n            satisfies the CPP conservation check, per the AACE 29R-03\n            §3.3.E.13 requirement that the summed per-period net impacts\n            equal the difference between the first schedule update and the\n            last schedule update used in the evaluation (per-party day\n            buckets sum to project drift within ±1 day, no cascade-double-\n            counting).\n\n            Use this tool for the full multi-window forensic claim. If you\n            already have a windows result and only want the per-window ×\n            per-party grid view, call ``concurrent_delay_matrix`` instead.\n\n            Args:\n                schedules: list of dicts in chronological order. Minimum 2\n                    entries (baseline + at least one update). Each dict\n                    must contain ``label`` (str) and EXACTLY ONE of:\n                      - ``xer_path``    — server-side filesystem path, OR\n                      - ``xer_content`` — full XER text content.\n                    Use ``xer_content`` when calling a hosted MCP server\n                    from a remote client whose XER lives locally.\n                project_name: optional override; auto-picked from XER if \"\".\n                baseline_idx: which entry in ``schedules`` is the contract\n                    baseline (default 0 = first one).\n                entitlement_milestone: optional task_code (e.g.\n                    \"Ready for Takeover\") — recorded on the result, not used\n                    for math.\n                company: optional, the firm the dashboard and the DOCX report carry (title\n                    block, print cover). Blank unless supplied, and blank\n                    carries no firm: a hosted run is the caller's document.\n                output_dir: optional dir for HTML dashboard / DOCX report.\n                    If \"\", a tempdir is used and dropped after — the\n                    dashboard / report paths in the response will point to\n                    the temp location (caller responsible for moving them).\n\n            Returns:\n                {\n                  \"analysis\": full dict from run_windows() with keys:\n                    \"windows\", \"cumulative\", \"baseline_label\", \"data_dates\",\n                    \"attribution_summary\", \"mcpm_attribution\", ...,\n                  \"dashboard\": path to HTML dashboard (server-side),\n                  \"report\":    path to DOCX executive report (server-side),\n                  \"baseline_stability\": {\"worst_severity\", \"has_block\", ...},\n                  \"data_date_corrections\": the record of each update whose\n                      data date was moved to its latest actual, and of a\n                      baseline with actual dates after its data date\n                      ([] on clean files); each is also a data-quality\n                      warning\n                  \"analysis\".\"criticality_basis\": the schedules read by\n                      their driving path because they have negative float,\n                      and those beside them ([] when no schedule has\n                      negative float); the box they write is one\n                      data-quality warning\n                }\n\n                On failure: {\"error\": \"...\"} with no schedules processed.\n            ",
+      "inputSchema": {
+        "properties": {
+          "schedules": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Schedules",
+            "type": "array"
+          },
+          "project_name": {
+            "default": "",
+            "title": "Project Name",
+            "type": "string"
+          },
+          "baseline_idx": {
+            "default": 0,
+            "title": "Baseline Idx",
+            "type": "integer"
+          },
+          "entitlement_milestone": {
+            "default": "",
+            "title": "Entitlement Milestone",
+            "type": "string"
+          },
+          "output_dir": {
+            "default": "",
+            "title": "Output Dir",
+            "type": "string"
+          },
+          "company": {
+            "default": "",
+            "title": "Company",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schedules"
+        ],
+        "title": "forensic_windows_analysisArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "concurrent_delay_matrix",
+      "description": "Build the per-window x per-party concurrent-delay attribution\n            matrix from a chronological list of XER snapshots.\n\n            Implements the per-window concurrency view per AACE RP 29R-03\n            §3.3.I (apportionment) and §4.2 (concurrency). Where\n            ``forensic_windows_analysis`` answers \"how many days does each\n            party own across the whole project?\", this tool answers \"how did\n            each window distribute its shift across the parties?\" — useful\n            when defending or attacking concurrency findings on a\n            window-by-window basis.\n\n            CPP conservation check, per the AACE 29R-03 §3.3.E.13\n            requirement that the summed per-period net impacts equal the\n            difference between the first schedule update and the last\n            schedule update used in the evaluation: the sum of per-party\n            column totals equals the sum of per-window completion shifts\n            within ±1 day of rounding. The column-total definition is this\n            tool's own bookkeeping, not an AACE rule. The ``conservation_check`` field on\n            the response reflects this; ``conservation_diff_days`` carries\n            the exact gap.\n\n            IMPORTANT — conservation is NOT attribution. ``conservation_check``\n            can be True (the columns sum to the grand total) even when 100% of\n            the shift lands in the Unattributed column, i.e. no party owns any\n            of the drift. Read ``unattributed_share_pct`` and\n            ``high_unattributed_share_warning`` to know whether a meaningful\n            apportionment actually occurred. A fully-unattributed matrix\n            conserves perfectly but attributes nothing — never present its\n            green conservation check as a validated apportionment.\n\n            Use this tool when you only need the matrix view; use\n            ``forensic_windows_analysis`` for the full claim.\n\n            Args:\n                schedules: chronologically ordered list of dicts — the SAME\n                    shape ``forensic_windows_analysis`` accepts. Each dict\n                    carries ``label`` (optional) and EXACTLY ONE of\n                    ``xer_content`` (full XER text, hosted/remote use) or\n                    ``xer_path`` (server-side path, local use). This is the\n                    preferred input for hosted/remote clients.\n                xer_paths: legacy chronologically ordered list of server-side\n                    XER file paths (local-server use).\n                xer_contents: legacy chronologically ordered list of XER text\n                    contents. Each element is the full text of one XER.\n                Supply EXACTLY ONE of schedules / xer_paths / xer_contents\n                (lists must have at least 2 entries either way).\n\n            Returns:\n                {\n                  \"parties\": [\"Owner\", \"Contractor\", \"Concurrent\",\n                              \"Force Majeure\", \"Unattributed\"],\n                  # Unit for every shift_* field and the grand totals. Always\n                  # \"working_days\" — the matrix measures the completion shift\n                  # in working days (Dana default). The *_calendar_days twins\n                  # express the SAME shift in calendar days so an unlabeled\n                  # \"11\" can never be mistaken for the 15-calendar-day value.\n                  \"shift_unit\": \"working_days\",\n                  \"rows\": [{ \"window_label\", \"period_start\", \"period_end\",\n                             # shift_days == shift_workdays (working days,\n                             # legacy alias). shift_calendar_days is the same\n                             # shift in calendar days; shift_basis names the\n                             # finish driver the shift was measured on.\n                             \"shift_days\", \"shift_unit\", \"shift_workdays\",\n                             \"shift_calendar_days\", \"shift_basis\",\n                             \"parties\": {party: days},\n                             \"cascade_inferred\": bool }, ...],\n                  \"column_totals\": {party: days},\n                  \"grand_total_shift\": int,          # working days (legacy)\n                  \"grand_total_shift_workdays\": int,\n                  \"grand_total_shift_calendar_days\": int | None,\n                  \"conservation_check\": bool,\n                  \"conservation_diff_days\": int,\n                  # Disambiguates \"conserved AND attributed\" from \"conserved\n                  # but entirely Unattributed\". unattributed_share_pct is\n                  # |Unattributed| / sum|shift| as a percent; the warning\n                  # flips True when that share is dominant (>= 50%).\n                  \"unattributed_share_pct\": float,\n                  \"high_unattributed_share_warning\": bool,\n                  \"standard\": \"AACE RP 29R-03 §3.3.I (apportionment) · §4.2 (concurrency)\",\n                  \"data_date_corrections\": the record of each update whose\n                      data date was moved to its latest actual, and of a\n                      baseline with actual dates after its data date\n                      ([] on clean files); each is also a data-quality\n                      warning\n                }\n            ",
+      "inputSchema": {
+        "properties": {
+          "schedules": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Schedules",
+            "type": "array"
+          },
+          "xer_paths": {
+            "default": null,
+            "items": {
+              "type": "string"
+            },
+            "title": "Xer Paths",
+            "type": "array"
+          },
+          "xer_contents": {
+            "default": null,
+            "items": {
+              "type": "string"
+            },
+            "title": "Xer Contents",
+            "type": "array"
+          }
+        },
+        "title": "concurrent_delay_matrixArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "woet_classifier",
+      "description": "Worked-vs-On-time Execution Timeline (WOET) per-activity\n            day-by-day classification of as-built execution against baseline.\n\n            For each pairable activity (matched by ``task_code``), classifies\n            execution into 4 day-states:\n              - PROGRESS: work performed during the baseline-planned window\n              - GAIN:     work performed BEFORE the baseline window opened\n              - EXTENDED: work performed AFTER the baseline window closed\n              - VOID:     baseline-window day where activity was NOT active\n\n            This is a CPP-disclosed enhancement layered on top of AACE\n            29R-03 §3.3 Windows Analysis — a per-day execution classifier\n            (Progress/Gain/Extended/Void) NOT itself AACE-defined. It is\n            not a substitute for fragnet-based AACE 29R-03 §3.7 (TIA)\n            modeling. It gives the trier-of-fact a calendar picture of\n            how the project executed versus how it was supposed to\n            execute, which is otherwise buried in finish-date deltas.\n\n            Use this tool when you want a per-activity execution-quality\n            picture (on-time %, count of activities with VOID days, etc.).\n\n            Args:\n                baseline_xer_path:    server-side path to baseline XER (target dates).\n                actual_xer_path:      server-side path to as-built XER (act dates).\n                baseline_xer_content: full text of baseline XER (alternative).\n                actual_xer_content:   full text of as-built XER (alternative).\n                Supply EXACTLY ONE of path/content per pair.\n                today:                optional ISO date (YYYY-MM-DD) reference\n                    for in-progress activities. Defaults to actual XER's\n                    last_recalc_date if available, else today's date.\n\n            Returns:\n                {\n                  \"method\": \"WOET\",\n                  \"standard\": \"AACE 29R-03 §3.3 Windows Analysis — per-day execution classification overlay (CPP-disclosed enhancement, not AACE-defined)\",\n                  \"today\": \"YYYY-MM-DD\",\n                  \"project_totals\": {progress, gain, extended, void},\n                  \"per_activity\": [{code, name, baseline_start, ...,\n                      \"dominant\": str ('progress'|'gain'|'extended'|'void'\n                          or 'mixed' on a tie),\n                      \"dominant_tie\": bool (True when 2+ states share the top\n                          day count — do NOT assert one characterization),\n                      \"dominant_states\": [tied top states, never truncated]},\n                      ...],\n                  \"on_time_pct\": float (0-100)\n                }\n            ",
+      "inputSchema": {
+        "properties": {
+          "baseline_xer_path": {
+            "default": "",
+            "title": "Baseline Xer Path",
+            "type": "string"
+          },
+          "actual_xer_path": {
+            "default": "",
+            "title": "Actual Xer Path",
+            "type": "string"
+          },
+          "baseline_xer_content": {
+            "default": "",
+            "title": "Baseline Xer Content",
+            "type": "string"
+          },
+          "actual_xer_content": {
+            "default": "",
+            "title": "Actual Xer Content",
+            "type": "string"
+          },
+          "today": {
+            "default": "",
+            "title": "Today",
+            "type": "string"
+          }
+        },
+        "title": "woet_classifierArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "slip_velocity",
+      "description": "Per-window slip velocity & acceleration trend across XER snapshots.\n\n            Computes three signed metrics per window from the underlying\n            forensic windows analysis:\n              - slip_velocity_days_per_day: completion shift / window\n                duration (positive = slipping, negative = recovering).\n                Numerator is the WORKING-day completion shift. The\n                denominator is WORKING days between the prior and later\n                data dates on the same calendar\n                (``window_duration_workdays``), making this a same-day-type\n                working-day/working-day rate. It falls back to CALENDAR days\n                only for legacy window dicts that predate that field, and\n                such a row is flagged ``velocity_basis=\"wd/cd\"``. Read\n                ``velocity_basis`` to know which denominator produced the\n                figure.\n\n                Each velocity field name states the ratio it holds:\n                ``slip_velocity_workdays_per_workday`` (populated only on\n                the wd/wd path), ``slip_velocity_workdays_per_calendar_day``\n                (working-days of slip per CALENDAR day elapsed, computed\n                against ``window_duration_days``), and\n                ``slip_velocity_days_per_day`` as the retained back-compat\n                name for whichever basis was selected. Quote ``basis`` in\n                any expert report.\n\n                NOTE (2026-09-03): the two named fields are no longer equal.\n                ``slip_velocity_workdays_per_calendar_day`` used to be a\n                blind copy of the headline velocity, which made its name\n                wrong once the denominator moved to working days — it read\n                5/10 = 0.500 while its name promised 5/14 = 0.357. It now\n                holds the calendar-day rate it is named for.\n              - slip_acceleration: velocity[n] - velocity[n-1] (positive\n                = slip rate increasing, negative = decelerating/recovery)\n              - half_period_estimated_slip_days: shift / 2 (forensic\n                \"where were we at the midpoint\" centroid estimate), in\n                WORKING days\n\n            Cumulative aggregates ``mean_velocity_days_per_day`` plus a\n            mean per basis — ``mean_velocity_workdays_per_workday`` and\n            ``mean_velocity_workdays_per_calendar_day`` — each computed\n            only from the rows that actually carry that denominator, so a\n            mean is never labelled with a basis it did not use (None when\n            no window carried it). ``velocity_basis_set`` lists the bases\n            present and ``velocity_units`` describes them, including an\n            explicit MIXED string when a run spans both.\n            Also ``max_velocity_window`` and accelerating / decelerating /\n            recovery window counts.\n\n            Honest caveats embedded in the response (mandatory for expert\n            reports): midpoint estimates are probabilistic centroids, not\n            observed events; velocity is per-window average, not\n            instantaneous; acceleration is a finite difference, not a true\n            second derivative.\n\n            Built on top of AACE RP 29R-03 §3.3 windows analysis. Use this\n            tool when you want a slip-rate trend line on top of the same\n            per-window math ``forensic_windows_analysis`` already computes.\n\n            Args:\n                schedules: chronologically ordered list of dicts — the SAME\n                    shape ``forensic_windows_analysis`` accepts. Each dict\n                    carries ``label`` (optional) and EXACTLY ONE of\n                    ``xer_content`` or ``xer_path``. Preferred input for\n                    hosted/remote clients.\n                xer_paths: legacy chronologically ordered list of server-side\n                    XER paths.\n                xer_contents: legacy chronologically ordered list of XER text\n                    contents (alternative for hosted/remote use).\n                Supply EXACTLY ONE of schedules / xer_paths / xer_contents\n                (at least 2 entries).\n\n            Returns:\n                {\n                  \"rows\": [{window_label, period_start, period_end,\n                            window_duration_days, shift_days, shift_workdays,\n                            shift_calendar_days,\n                            velocity_basis,\n                            slip_velocity_days_per_day,\n                            slip_velocity_workdays_per_workday,\n                            slip_velocity_workdays_per_calendar_day,\n                            velocity_field,\n                            velocity_units, slip_acceleration,\n                            acceleration_units, midpoint_estimate_date,\n                            half_period_estimated_slip_days,\n                            half_period_estimated_slip_workdays,\n                            half_period_units}, ...],\n                  \"cumulative\": {mean_velocity_days_per_day,\n                                 mean_velocity_workdays_per_workday,\n                                 mean_velocity_workdays_per_calendar_day,\n                                 velocity_basis_set,\n                                 velocity_units, max_velocity_window,\n                                 accelerating_windows,\n                                 decelerating_windows,\n                                 recovery_windows},\n                  \"units\": \"working-days of slip per working-day elapsed\"\n                           \" (wd/cd fallback wording on legacy windows;\n                           \"  MIXED when a run spans both)\",\n                  \"basis\": \"<numerator/denominator day-type disclosure>\",\n                  \"standard\": \"AACE RP 29R-03 §3.3 (Windows Analysis)\",\n                  \"caveat\": \"...\",\n                  \"data_date_corrections\": the record of each update whose\n                      data date was moved to its latest actual, and of a\n                      baseline with actual dates after its data date\n                      ([] on clean files); each is also a data-quality\n                      warning\n                }\n            ",
+      "inputSchema": {
+        "properties": {
+          "schedules": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Schedules",
+            "type": "array"
+          },
+          "xer_paths": {
+            "default": null,
+            "items": {
+              "type": "string"
+            },
+            "title": "Xer Paths",
+            "type": "array"
+          },
+          "xer_contents": {
+            "default": null,
+            "items": {
+              "type": "string"
+            },
+            "title": "Xer Contents",
+            "type": "array"
+          }
+        },
+        "title": "slip_velocityArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "collapsed_as_built",
+      "description": "Collapsed As-Built / But-For analysis on a post-impact XER.\n\n            Implements AACE RP 29R-03 §3.8 Modeled / Subtractive / Single\n            Simulation method (paired with MIP 3.3 Windows for the dual-method\n            gap report per SCL §11.5). Validates a forensic windows\n            analysis (MIP 3.3) by independently computing the same\n            project drift via subtractive removal of delays from the\n            as-built schedule.\n\n            For each delay event, the as-built duration of every\n            ``affected_activity`` is shortened by ``impact_days`` working\n            days on that activity's calendar (or removed entirely if\n            ``removal_method=\"remove\"``), then CPM re-runs and the\n            resulting \"but-for\" finish date is compared to the as-built\n            finish. Cumulative pass removes ALL events at once for a\n            project-level but-for finish. Every finish shift is stated in\n            working days on ``workday_calendar``; the calendar-day span of\n            the same shift is kept beside it, and ``day_unit_basis`` names\n            the unit of every bare ``*_days`` key in the result.\n\n            Use this tool when opposing counsel demands a but-for analysis\n            or you need a dual-method validation pairing §3.3 (windows) with\n            §3.8 (collapsed-as-built). For prospective fragnet insertion\n            (MIP 3.7), use ``time_impact_analysis_fragnet`` instead.\n\n            Args:\n                as_built_xer_path:    server-side post-impact XER (after delays incurred).\n                as_built_xer_content: full text of post-impact XER (alternative for hosted/remote use).\n                                      Supply EXACTLY ONE of path/content.\n                delay_events: list of event dicts. Each must have\n                    ``event_id``, ``affected_activities`` (list of\n                    task_codes), and ``impact_days`` (number of working\n                    days on the affected activity's calendar). Optional:\n                    ``removal_method`` ('shorten'|'remove'),\n                    ``responsible_party``, ``name``, ``description``.\n                output_dir: optional output dir for HTML/CSV (tempdir if \"\").\n                project_name: optional override.\n                removal_method: global default 'shorten' or 'remove'.\n                contractor_filter: when True, exclude contractor-caused\n                    events from the cumulative pass (owner audit mode).\n                preparer / company: optional, printed on the dashboard and\n                    narrative as who prepared the analysis. Both are blank\n                    unless supplied.\n\n            Returns:\n                {\n                  \"as_built_finish\": \"YYYY-MM-DD\",\n                  \"per_event_results\": [{event_id, but_for_finish,\n                                          impact_workdays_collapsed,\n                                          collapse_state,\n                                          duration_removal_basis,\n                                          finish_driver_after_removal, ...}, ...],\n                  # impact_workdays_collapsed is the event's finish shift in\n                  # working days on workday_calendar. Each event also carries\n                  # impact_days_collapsed: the same shift in calendar days.\n                  # duration_removal_basis discloses WHAT duration was removed\n                  # and on what basis; finish_driver_after_removal discloses\n                  # WHAT drives the but-for finish (incl. whether it is bound by\n                  # the data-date floor) so a reader sees WHY the finish did or\n                  # did not move across data dates.\n                  \"cumulative_but_for_finish\": \"YYYY-MM-DD\",\n                  \"cumulative_impact_workdays\": int,  # working days on workday_calendar\n                  \"cumulative_impact_days\": int,  # the same shift in calendar days\n                  \"cumulative_collapse_state\": str,  # a 'locked_by_actuals' zero is not \"no impact\"\n                  \"workday_calendar\": str,  # the calendar every working-day figure is stated on\n                  \"day_unit_basis\": dict,  # each bare *_days key: 'working_days' or 'calendar_days'\n                  \"dual_method_gap\": dict | None,  # working days only\n                  \"output_files\": {...},\n                  \"warnings\": [...],\n                  \"method\": \"AACE 29R-03 §3.8 (Modeled/Subtractive/Single Simulation)\"\n                }\n            ",
+      "inputSchema": {
+        "properties": {
+          "as_built_xer_path": {
+            "default": "",
+            "title": "As Built Xer Path",
+            "type": "string"
+          },
+          "delay_events": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Delay Events",
+            "type": "array"
+          },
+          "as_built_xer_content": {
+            "default": "",
+            "title": "As Built Xer Content",
+            "type": "string"
+          },
+          "output_dir": {
+            "default": "",
+            "title": "Output Dir",
+            "type": "string"
+          },
+          "project_name": {
+            "default": "",
+            "title": "Project Name",
+            "type": "string"
+          },
+          "removal_method": {
+            "default": "shorten",
+            "title": "Removal Method",
+            "type": "string"
+          },
+          "contractor_filter": {
+            "default": false,
+            "title": "Contractor Filter",
+            "type": "boolean"
+          },
+          "preparer": {
+            "default": "",
+            "title": "Preparer",
+            "type": "string"
+          },
+          "company": {
+            "default": "",
+            "title": "Company",
+            "type": "string"
+          }
+        },
+        "title": "collapsed_as_builtArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "time_impact_analysis_fragnet",
+      "description": "Time Impact Analysis (TIA) — prospective fragnet insertion\n            into a pre-impact baseline schedule. Supports two modes.\n\n            **Single-base mode** (legacy): supply ``baseline_xer_path`` or\n            ``baseline_xer_content``. All fragnets are inserted into the\n            same shared baseline XER and impact is measured against that\n            shared baseline. The result carries a\n            ``single_base_disclosure`` warning: one shared baseline is\n            AACE 29R-03 MIP 3.6 (Modeled / Additive / Single Base), not\n            MIP 3.7 Multiple Base; acceptable when all events share a\n            single baseline window.\n\n            **Multi-base mode** (AACE 29R-03 MIP 3.7 Multiple Base):\n            supply ``per_event_bases`` — a dict keyed by each fragnet's\n            ``id``, with each value a dict containing EITHER\n            ``xer_path`` OR ``xer_content`` for that event's\n            pre-event contemporaneous baseline. Each fragnet is inserted\n            into its OWN base, impact is measured against THAT base's\n            pre-event finish, and the result carries\n            ``per_event_methodology``, ``per_event_base_count``, and\n            ``per_event_bases_used`` (sha256-truncated content hashes for\n            audit reproducibility). The cumulative-impact figure carries\n            ``cumulative_caveat`` because the sum of events measured\n            against different bases is NOT a valid joint impact.\n\n            Exactly ONE of {baseline_xer_path, baseline_xer_content,\n            per_event_bases} must be supplied. Multi-base mode refuses\n            the run (a tool error carrying ``{\"error\": ...}``) before any\n            schedule is read if a fragnet id is missing from\n            ``per_event_bases`` (listed in ``missing_fragnet_ids``), if\n            two fragnets share an id (a fragnet with no id is ``F`` and\n            its position, counted from 1), or if an entry gives neither\n            ``xer_path`` nor ``xer_content``, gives both, or names a path\n            the server will not read (the check ``baseline_xer_path``\n            goes through).\n\n            Use this tool when modeling delay impact prospectively (e.g.\n            quantifying RFI / change-order delay before settlement). For\n            retrospective windows analysis after the fact, use\n            ``forensic_windows_analysis`` (MIP 3.3 windows). For an\n            impacted as-planned screen or rebuttal on the unprogressed\n            as-planned baseline (MIP 3.6), use ``impacted_as_planned``.\n\n            Args:\n                baseline_xer_path:    server-side pre-impact baseline XER\n                                      (single-base mode).\n                baseline_xer_content: full text of pre-impact baseline XER\n                                      (single-base mode, hosted/remote use).\n                per_event_bases:      dict {fragnet_id: {\"xer_path\": \"...\"}\n                                      OR {\"xer_content\": \"<full XER text>\"}}\n                                      for AACE MIP 3.7 Multiple Base mode.\n                                      Example::\n\n                                        {\n                                          \"F1\": {\"xer_path\": \"/tmp/bl_pre_F1.xer\"},\n                                          \"F2\": {\"xer_content\": \"<XER text>\"},\n                                        }\n\n                fragnets: list of fragnet dicts. Each must have:\n                    - 'id', 'name', 'liability' (responsible party)\n                    - 'activities': list of {code, name, duration_days,\n                                              clndr_id?}\n                      (clndr_id is the P6 calendar id, CALENDAR.clndr_id.\n                      This tool schedules on a uniform timeline that walks\n                      no calendar, so it does not change the result here.)\n                    - 'ties':       list of {pred, succ, type, lag_days?}\n                    Optional: 'description'.\n                output_dir: output dir for TIA_Report.txt + CSV (tempdir if \"\").\n                project_name: optional override.\n                preparer / company: optional, printed in the report header as\n                    who prepared the analysis. Both are blank unless supplied.\n\n            Returns:\n                {\n                  \"report\":      path to TIA_Report.txt,\n                  \"impacts_csv\": path to TIA_Impact_Details.csv,\n                  \"baseline\":    {\"project_finish\", \"critical_count\", ...},\n                  \"per_fragnet\": [{fragnet_id, name, liability,\n                                    completion_before, completion_after,\n                                    impact_days, impact_working_days,\n                                    affected_activities, status, error}, ...],\n                  \"cumulative_days\": int (sum of per-fragnet impacts),\n                  \"cumulative_basis\": str (BOTH modes — states the cumulative\n                                      figure is the sum of independent\n                                      per-fragnet impacts and overstates joint\n                                      impact when fragnets share a path),\n                  \"per_event_methodology\": str (the method label, or why\n                                          nothing was measured),\n                  \"per_event_base_count\": int (count of unique base XERs\n                                          read; 0 when none could be read),\n                  \"per_event_bases_used\": {fragnet_id: sha256_hash8} (multi-base only),\n                  \"per_event_unread\": [fragnet_id] (multi-base only: events\n                                      whose base could not be read, so not\n                                      measured),\n                  \"per_event_requested\": int (multi-base only: every event\n                                      asked for),\n                  \"not_measured\": bool (True when no base could be read: every\n                                  figure is 0 only because nothing was\n                                  measured, not a finding of no delay),\n                  \"single_base_disclosure\": str (whenever every event\n                                          measured shared one base, MIP 3.6),\n                  \"cumulative_caveat\": str (multi-base only),\n                }\n            ",
+      "inputSchema": {
+        "properties": {
+          "baseline_xer_path": {
+            "default": "",
+            "title": "Baseline Xer Path",
+            "type": "string"
+          },
+          "fragnets": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Fragnets",
+            "type": "array"
+          },
+          "baseline_xer_content": {
+            "default": "",
+            "title": "Baseline Xer Content",
+            "type": "string"
+          },
+          "per_event_bases": {
+            "additionalProperties": true,
+            "default": null,
+            "title": "Per Event Bases",
+            "type": "object"
+          },
+          "output_dir": {
+            "default": "",
+            "title": "Output Dir",
+            "type": "string"
+          },
+          "project_name": {
+            "default": "",
+            "title": "Project Name",
+            "type": "string"
+          },
+          "preparer": {
+            "default": "",
+            "title": "Preparer",
+            "type": "string"
+          },
+          "company": {
+            "default": "",
+            "title": "Company",
+            "type": "string"
+          }
+        },
+        "title": "time_impact_analysis_fragnetArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "critical_path_validator",
+      "description": "Critical-path validation, logic health, and DCMA-14\n            assessment of a Primavera P6 schedule.\n\n            Runs the CPP critical-path validator: checks for false\n            criticality, constraint-driven CP segments, open ends, broken\n            logic, and surfaces a DCMA-14 block with the 14 metrics\n            (logic, leads, lags, FS%, hard constraints, high float, high\n            duration, invalid dates, resources, missed tasks, critical\n            tasks, CPLI, BEI, etc.) at the chosen profile threshold\n            (commercial / nuclear / mining). When ``baseline_xer_path``\n            is supplied, BEI (Baseline Execution Index) is computed.\n\n            Use this tool to grade a schedule's logic health and find what\n            should be fixed before forensic analysis. For the full HTML\n            health-dashboard PDF render, use ``dcma14_health_check``.\n\n            Args:\n                xer_path: server-side path to the schedule XER.\n                xer_content: full text of the schedule XER (alternative for\n                    hosted/remote use). Supply EXACTLY ONE of path/content.\n                project_index: which project to analyze in a multi-project\n                    XER (0 = first/primary; default).\n                profile: DCMA threshold profile -\n                    'commercial' (default), 'nuclear', 'mining'.\n                baseline_xer_path: optional server-side baseline XER for DCMA BEI.\n                baseline_xer_content: optional baseline XER text content (alternative).\n\n            Returns:\n                Full validator result dict including:\n                  - 'project_name', 'data_date', 'analysis_timestamp'\n                  - 'total_activities', 'complete', activity counts\n                  - 'critical_path_findings': list of issues\n                  - 'logic_findings', 'constraint_findings'\n                  - 'overall_rating' / 'overall_score' / 'overall_confidence':\n                    LOGIC-HEALTH verdict only (open ends, logic continuity,\n                    critical-path correctness, constraints, lags). NOT a full\n                    schedule-health verdict.\n                  - 'overall_rating_scope': always 'logic_health';\n                    'overall_rating_label': 'Logic Health'. Use these so the\n                    headline cannot be read as full DCMA schedule-health.\n                  - 'dcma_worst_severity': the embedded DCMA-14 worst severity\n                    (BLOCK/RED/WARN/INFO/PASS) surfaced at the top level so a\n                    DCMA hard stop is visible next to the logic-health rating\n                    rather than buried in dcma_14.report.summary.\n                  - 'dcma_blocks_despite_logic_rating': True when DCMA-14 says\n                    BLOCK/RED even if the logic-health headline reads GREEN/AMBER.\n                  - 'dcma_14': dict of 14 DCMA metric results\n                  - 'recommendations': list of remediation suggestions\n            ",
+      "inputSchema": {
+        "properties": {
+          "xer_path": {
+            "default": "",
+            "title": "Xer Path",
+            "type": "string"
+          },
+          "project_index": {
+            "default": 0,
+            "title": "Project Index",
+            "type": "integer"
+          },
+          "profile": {
+            "default": "commercial",
+            "title": "Profile",
+            "type": "string"
+          },
+          "baseline_xer_path": {
+            "default": "",
+            "title": "Baseline Xer Path",
+            "type": "string"
+          },
+          "xer_content": {
+            "default": "",
+            "title": "Xer Content",
+            "type": "string"
+          },
+          "baseline_xer_content": {
+            "default": "",
+            "title": "Baseline Xer Content",
+            "type": "string"
+          }
+        },
+        "title": "critical_path_validatorArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "path_explorer",
+      "description": "Logic-trace driver-chain explorer — answers \"WHY is this\n            activity critical?\" and \"WHAT does it drive?\".\n\n            Traces driving predecessors backward from a target activity to\n            project start (the \"why critical\" chain) and/or driving\n            successors forward to project finish (the \"what it drives\"\n            chain). Detects constraint-driven artificial criticality and\n            cites AACE RP 49R-06 when found. Supports multiple parallel\n            critical paths (MCPM) and near-critical paths.\n\n            Use this tool when investigating a single activity's logic\n            chain. For a project-wide CP / logic health audit, use\n            ``critical_path_validator``.\n\n            Args:\n                xer_path: server-side path to the schedule XER.\n                xer_content: full text of the schedule XER (alternative for\n                    hosted/remote use). Supply EXACTLY ONE of path/content.\n                target_activity_codes: list of task_codes to trace; if\n                    empty, all CP / near-critical endpoints are traced.\n                direction: 'backward' (predecessors), 'forward'\n                    (successors), or 'both' (default).\n                include_near_critical: also trace near-critical endpoints\n                    (within float band).\n                output_dir: optional dir for HTML / CSV / JSON outputs.\n                company: optional, the firm the dashboard carries (title\n                    block, print cover). Blank unless supplied, and blank\n                    carries no firm: a hosted run is the caller's document.\n\n            Returns:\n                {\n                  \"paths\":          [{chain dicts ...}],\n                  \"output_files\":   {dashboard, csv, json},\n                  \"project_finish\": \"YYYY-MM-DD\",\n                  \"project_name\":   ...,\n                  \"data_date\":      ...\n                }\n            ",
+      "inputSchema": {
+        "properties": {
+          "xer_path": {
+            "default": "",
+            "title": "Xer Path",
+            "type": "string"
+          },
+          "target_activity_codes": {
+            "default": null,
+            "items": {
+              "type": "string"
+            },
+            "title": "Target Activity Codes",
+            "type": "array"
+          },
+          "direction": {
+            "default": "both",
+            "title": "Direction",
+            "type": "string"
+          },
+          "include_near_critical": {
+            "default": true,
+            "title": "Include Near Critical",
+            "type": "boolean"
+          },
+          "output_dir": {
+            "default": "",
+            "title": "Output Dir",
+            "type": "string"
+          },
+          "xer_content": {
+            "default": "",
+            "title": "Xer Content",
+            "type": "string"
+          },
+          "company": {
+            "default": "",
+            "title": "Company",
+            "type": "string"
+          }
+        },
+        "title": "path_explorerArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "monte_carlo_p50_p80",
+      "description": "Monte Carlo Schedule Risk Analysis — P10/P50/P80/P90\n            completion-date forecast for a Primavera P6 schedule.\n\n            Implements an AACE-style quantitative SRA (the same math as\n            CPP's browser Tool_11 Portfolio Risk Engine, scripted Python\n            counterpart). For each iteration, every activity duration is\n            sampled from the chosen distribution (Triangular, BetaPERT,\n            Uniform, Lognormal, etc.) parameterized by % of baseline\n            duration; CPM re-runs and the project finish date is recorded.\n            After all iterations, P10/P50/P80/P90 completion dates and a\n            sensitivity tornado (per-activity correlation to project\n            finish) are reported.\n\n            Use this tool when you need probabilistic completion forecasts\n            or a tornado/sensitivity ranking. For the QRAMM-aligned\n            five-level maturity badge (AACE 122R-22) on the result,\n            pipe the response into\n            ``qramm_maturity``.\n\n            Args:\n                xer_path: server-side path to the schedule XER.\n                xer_content: full text of the schedule XER (alternative for\n                    hosted/remote use). Supply EXACTLY ONE of path/content.\n                iterations: number of MC iterations (default 5000).\n                distribution: 'Triangular', 'BetaPERT', 'Uniform',\n                    'Lognormal' (case-insensitive — passed through).\n                optimistic_pct, most_likely_pct, pessimistic_pct: %\n                    of baseline duration for the distribution params\n                    (defaults: 85 / 100 / 120).\n                seed: optional fixed seed for reproducibility (0 = system\n                    entropy = non-reproducible).\n                output_dir: optional output dir; tempdir if \"\".\n                company: optional, the firm the dashboard carries (title\n                    block, print cover). Blank unless supplied, and blank\n                    carries no firm: a hosted run is the caller's document.\n\n            Returns:\n                Full SRA result dict, key paths:\n                  - 'baseline.percentiles': lowercase p-keys\n                    {'p10','p25','p50','p75','p80','p85','p90','p95'},\n                    each {'day', 'date'}. NOTE: keys are lowercase — read\n                    result['baseline']['percentiles']['p80'], not 'P80'.\n                  - 'baseline.config':      sim params used\n                  - 'baseline.sensitivity': per-activity tornado rows\n                  - 'risk_register_simulation.percentiles' (only when a\n                    risk_register is supplied): SAME lowercase convention,\n                    {'p10','p50','p80','p90'} each {'day', 'date'}.\n                  - 'project_name', 'data_date', ...\n                  - HTML / DOCX paths if outputs emitted\n            ",
+      "inputSchema": {
+        "properties": {
+          "xer_path": {
+            "default": "",
+            "title": "Xer Path",
+            "type": "string"
+          },
+          "iterations": {
+            "default": 5000,
+            "title": "Iterations",
+            "type": "integer"
+          },
+          "distribution": {
+            "default": "Triangular",
+            "title": "Distribution",
+            "type": "string"
+          },
+          "optimistic_pct": {
+            "default": 85,
+            "title": "Optimistic Pct",
+            "type": "number"
+          },
+          "most_likely_pct": {
+            "default": 100,
+            "title": "Most Likely Pct",
+            "type": "number"
+          },
+          "pessimistic_pct": {
+            "default": 120,
+            "title": "Pessimistic Pct",
+            "type": "number"
+          },
+          "seed": {
+            "default": 0,
+            "title": "Seed",
+            "type": "integer"
+          },
+          "output_dir": {
+            "default": "",
+            "title": "Output Dir",
+            "type": "string"
+          },
+          "xer_content": {
+            "default": "",
+            "title": "Xer Content",
+            "type": "string"
+          },
+          "company": {
+            "default": "",
+            "title": "Company",
+            "type": "string"
+          }
+        },
+        "title": "monte_carlo_p50_p80Arguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "qramm_maturity",
+      "description": "QRAMM-aligned maturity reading for an SRA result.\n\n            Places a Schedule Risk Analysis run (from\n            ``monte_carlo_p50_p80`` or any equivalent dict) on the five\n            named maturity levels of AACE RP 122R-22 (Quantitative Risk\n            Analysis Maturity Model), section 3: level 1 Reactive,\n            level 2 Ad-hoc, level 3 Centralized, level 4 Dynamic,\n            level 5 Adaptive.\n\n            Inputs the SRA inspects (defensively, all keys optional):\n              - baseline.percentiles  (lowercase p50 / p80 presence)\n              - baseline.config       (iterations, opt/ml/pes %, distribution)\n              - baseline.sensitivity  (per-activity tornado rows, on_cp)\n              - mitigated             (scenario comparison evidence)\n              - risk_register_simulation + risk_register_used\n                (Hulett quantified risk register evidence)\n              - convergence           (MC diagnostics, required for level 5)\n\n            Use this tool any time you have an SRA result and want a\n            maturity reading for a forensic-claim methodology section.\n            Note the scope limit the badge carries on every render: AACE\n            122R-22 assesses the quantitative-risk capability of an\n            ORGANIZATION and states it is guidelines rather than a\n            standard, so a reading on one simulation run is CPP's\n            placement on the RP's scale, not a QRAMM score. Report it as\n            \"QRAMM-aligned\", never as \"per AACE 122R-22\".\n\n            Args:\n                sra_result: dict from ``monte_carlo_p50_p80``. May be {} -\n                    the badge degrades to level 1 with the missing\n                    evidence listed.\n\n            Returns:\n                {\n                  \"rp_citation\":    \"AACE RP 122R-22 ...\",\n                  \"scale_max\":      5,\n                  \"scale_note\":     \"... names five levels ...\",\n                  \"level\":          int (1-5),\n                  \"level_name\":     \"Reactive\" | \"Ad-hoc\" | \"Centralized\"\n                                    | \"Dynamic\" | \"Adaptive\",\n                  \"level_label\":    \"Level 3: Centralized\",\n                  \"level_description\": what CPP requires of a run there,\n                  \"level_color\":    \"#xxxxxx\",\n                  \"evidence\":       [\"...\" what the SRA had / lacked],\n                  \"gaps_to_next_level\": [\"...\" concrete advance steps],\n                  \"caveat\":         scope-limit string\n                }\n\n                The keys \"tier\", \"tier_label\", \"tier_description\",\n                \"tier_color\" and \"gaps_to_next_tier\" are retained as\n                aliases carrying the same five-level values.\n            ",
+      "inputSchema": {
+        "properties": {
+          "sra_result": {
+            "additionalProperties": true,
+            "title": "Sra Result",
+            "type": "object"
+          }
+        },
+        "required": [
+          "sra_result"
+        ],
+        "title": "qramm_maturityArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "claim_workbench_evidence_ledger",
+      "description": "Forensic claim workbench — analyzes a folder of mixed\n            evidence (XER chain + MSG/PDF/DOCX/XLSX correspondence) and\n            produces a unified workbench dashboard.\n\n            Built from the real-world workflow where forensic delay\n            analysis starts from a folder containing schedule updates,\n            owner correspondence, RFIs, change orders, and meeting\n            minutes — all mixed together. The workbench produces:\n\n              - Evidence ledger (chronological): all artifacts dated and\n                summarized\n              - Schedule chain-diff: 14-category manipulation log\n                (TASKPRED add/remove, constraint flips, retroactive\n                baseline edits, completion reversals)\n              - Rolling baseline: per-activity baseline-at-introduction\n                across the entire XER chain\n              - Trust score: statistical impossibilities flagged\n                (zero-duration-variance schedules, no-new-activities,\n                every-activity-hits-baseline, etc.)\n              - Slip-to-evidence cross-reference: each forensic slip\n                auto-paired with documents in its window mentioning\n                affected activity codes\n              - Unified HTML dashboard with all of the above\n\n            Use this tool when starting forensic delay analysis from raw\n            evidence. For single-XER-pair forensic with hand-prepared\n            events, use ``forensic_windows_analysis`` instead.\n\n            Two input modes (supply exactly one):\n              * ``folder_path`` — the ``staged_folder_path`` that POST /stage\n                returned for YOUR upload, passed back exactly as received.\n                No other folder is accepted: not a desktop path, not the\n                server temp directory, not another folder inside it.\n              * ``evidence_files`` — a CONTENT MANIFEST: a list of\n                ``{\"name\": str, \"content_b64\": str}`` entries carrying\n                base64-encoded file BYTES (handles binary PDF/XLSX/MSG as\n                well as text). The tool decodes each blob, sanitizes the\n                filename to a bare basename (rejecting path separators,\n                ``..``, absolute/drive paths, control chars, dot-only\n                traversal), writes it into a FRESH per-call tempdir under\n                the allowed server-tempdir root, runs the analysis on that\n                staged folder, then cleans the staged dir up. Caps: at most\n                500 files and 60 MB total decoded bytes — an over-cap\n                manifest returns a clear ``tool_error`` naming the cap and\n                the actual size (NEVER silently truncated).\n\n            Args:\n                folder_path: the staged_folder_path from POST /stage\n                    (mode 1; must be that exact folder and must exist).\n                evidence_files: content manifest (mode 2); list of\n                    ``{\"name\": str, \"content_b64\": str}``.\n                output_dir: optional dir for outputs (tempdir if \"\").\n                company: optional, the firm the dashboard, the trust report and the forensic step carry (title\n                    block, print cover). Blank unless supplied, and blank\n                    carries no firm: a hosted run is the caller's document.\n                project_name: optional override.\n                original_baseline_xer_filename: optional filename in the\n                    folder identifying the baseline XER.\n                contract_form: contract template tag (default 'CCDC2').\n                run_forensic: when True (default), also runs\n                    forensic_windows_analysis on the discovered XER chain.\n\n            Returns:\n                {\n                  \"evidence_ledger\":     {...},\n                  \"chain_diff\":          {...} | None,\n                  \"rolling_baseline\":    {...} | None,\n                  \"trust_score\":         {...} | None,\n                  \"cross_reference\":     {...} | None,\n                  \"forensic_result\":     {...} | None,\n                  \"output_files\":        {...},\n                  \"errors\":              {...} (per-step failure log)\n                }\n            ",
+      "inputSchema": {
+        "properties": {
+          "folder_path": {
+            "default": "",
+            "title": "Folder Path",
+            "type": "string"
+          },
+          "evidence_files": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Evidence Files"
+          },
+          "output_dir": {
+            "default": "",
+            "title": "Output Dir",
+            "type": "string"
+          },
+          "project_name": {
+            "default": "",
+            "title": "Project Name",
+            "type": "string"
+          },
+          "original_baseline_xer_filename": {
+            "default": "",
+            "title": "Original Baseline Xer Filename",
+            "type": "string"
+          },
+          "contract_form": {
+            "default": "CCDC2",
+            "title": "Contract Form",
+            "type": "string"
+          },
+          "run_forensic": {
+            "default": true,
+            "title": "Run Forensic",
+            "type": "boolean"
+          },
+          "company": {
+            "default": "",
+            "title": "Company",
+            "type": "string"
+          }
+        },
+        "title": "claim_workbench_evidence_ledgerArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "xer_parser",
+      "description": "Parse a Primavera P6 XER file and return a TABLE SUMMARY\n        (not the full row-level data — XER row dumps explode the MCP\n        context window).\n\n        For each table in the XER, returns the table name, field list,\n        and record count. Per-row data is intentionally omitted — for\n        forensic / DCMA / windows analysis use the dedicated tools\n        (``forensic_windows_analysis``, ``critical_path_validator``, etc.)\n        which consume the parsed XER internally and return analytical\n        summaries, not raw rows.\n\n        Use this tool to confirm an XER is parseable, list its tables, see\n        the data date / project name from PROJECT, or count activities in\n        TASK before deciding which deeper tool to run.\n\n        Args:\n            xer_path:    server-side filesystem path to the XER file.\n            xer_content: full text of the XER file (alternative for\n                hosted/remote use). Supply EXACTLY ONE of path/content.\n\n        Returns:\n            {\n              \"filepath\":       absolute path,\n              \"encoding_used\":  \"utf-8\" | \"cp1252\" | ...,\n              \"ermhdr\":         file header dict (P6 version, export user, etc.),\n              \"tables\":         [{\"name\", \"fields\", \"record_count\"}, ...],\n              \"table_count\":    int,\n              \"total_records\":  int,\n              \"project_summary\": {\n                \"proj_id\", \"proj_short_name\", \"proj_long_name\",\n                \"data_date\", \"plan_end_date\"\n              } (from first PROJECT row, if any)\n            }\n        ",
+      "inputSchema": {
+        "properties": {
+          "xer_path": {
+            "default": "",
+            "title": "Xer Path",
+            "type": "string"
+          },
+          "xer_content": {
+            "default": "",
+            "title": "Xer Content",
+            "type": "string"
+          }
+        },
+        "title": "xer_parserArguments",
+        "type": "object"
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "ca.criticalpathpartners/primavera-p6-forensic-scheduling",
+    "version": "2.10.17",
+    "remoteUrl": "https://mcp.criticalpathpartners.ca/mcp",
+    "publishedAt": "2026-11-10T14:18:05.94768Z",
+    "fetchedAt": "2026-12-12T16:44:42.219Z",
+    "toolsSha256": "07bbb4290befd5a7c60ffa4f128ed99d64a6b5445b7686abda048980969e6e3a"
+  }
+}

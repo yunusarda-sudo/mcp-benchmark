@@ -1,0 +1,1175 @@
+{
+  "$schema": "../schema.json",
+  "name": "ai.screwtape/screwtape",
+  "title": "Screwtape.ai",
+  "category": "AI, LLMs & Agents",
+  "description": "Spend guardrails for AI agents: check payments, track budgets, catch duplicates, sign receipts.",
+  "tools": [
+    {
+      "name": "payment_check",
+      "description": "Call this before paying any unknown seller or URL. Payment check: is this seller safe to pay, checked at the moment the agent pays. Compares the 402 price and payee with the seller's published listings when they can be fetched, screens the payee against a local denylist and the bundled OFAC SDN digital-currency address list, flags an over-price versus the intended amount, reuses the duplicate-payment check, and confirms the seller URL returns a valid 402. Returns allow, review or block with reasons and a signed receipt id. Fetches time out in about 2s and fail closed to review. $0.005 per call. Try it free first (3 calls a day without a key), then pay per call.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "seller_url": {
+            "type": "string",
+            "description": "The seller's paid HTTP URL."
+          },
+          "payment_required": {
+            "description": "The seller's 402 PAYMENT-REQUIRED payload or base64 header value."
+          },
+          "intended_amount": {
+            "type": "number",
+            "description": "USD the agent intends to pay."
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Optional agent or caller id, also used on the signed receipt."
+          },
+          "event_id": {
+            "type": "string",
+            "description": "Optional idempotency key for this check."
+          }
+        }
+      }
+    },
+    {
+      "name": "trust_score",
+      "description": "Seller trust score: check whether a paying agent looks abusive or risky before you accept payment. Scores velocity, failed or refused payments, dispute-like patterns, and new versus established history across the Screwtape.ai seller network. Returns a 0–1 trust score, allow/review/block, risk and reasons. Subject values are hashed with a global network HMAC; reporter contributions are weighted by how the reporter paid (per-call payment > prepaid > free) and capped per reporter. window and observations are mutually exclusive. Raw IPs, payer addresses and keys are never stored. $0.02 per call (shared free tier; no monthly plan).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "subject"
+        ],
+        "properties": {
+          "subject": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "value"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "payer",
+                  "agent",
+                  "caller"
+                ],
+                "description": "payer, agent or caller. The value is hashed immediately and never stored raw."
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "description": "Opaque subject id from the seller. Hashed with a global network HMAC shared across sellers; raw value is discarded."
+              }
+            }
+          },
+          "observations": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type"
+              ],
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "payment_ok",
+                    "payment_failed",
+                    "payment_refused",
+                    "dispute_opened",
+                    "dispute_closed",
+                    "seen"
+                  ]
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000
+                },
+                "at": {
+                  "type": "string",
+                  "description": "ISO-8601 time; bucketed to the UTC day. Defaults to now."
+                }
+              }
+            }
+          },
+          "window": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Optional seller-computed counts for this request only. Mutually exclusive with observations (sending both is rejected). Counts only; no identifiers.",
+            "properties": {
+              "hours": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 168
+              },
+              "payment_ok": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000
+              },
+              "payment_failed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000
+              },
+              "payment_refused": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000
+              },
+              "dispute_open": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              },
+              "first_seen_hours_ago": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 87600
+              }
+            }
+          },
+          "lookback_hours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 168,
+            "description": "How far back stored signals are read. Default 24."
+          },
+          "agent_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          },
+          "event_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        }
+      }
+    },
+    {
+      "name": "payment_guard_authorize",
+      "description": "Payment Guard: enforce your own spend rules before an agent pays. Set rules once per API key (or an account default): max_per_call_usd, daily_budget_usd, period_budget_usd + period_hours, allowed_sellers, allowed_domains, max_calls_per_minute, max_calls_per_hour. Then send each payment intent to POST /v1/payment-guard/authorize: allow returns a short-lived Ed25519-signed clearance (not a payment signature) and reserves the amount against your budgets atomically; block returns HTTP 403 with reasons and nothing is reserved. POST /v1/payment-guard/proxy does the same check and, on allow, forwards your client-signed PAYMENT-SIGNATURE (or X-PAYMENT) to the seller once per event_id. Non-custodial: Screwtape.ai never holds funds and never accepts private keys, seeds or mnemonics. Requires a Bearer API key. authorize and proxy use one shared free-tier or prepaid call each ($0.005 equivalent); rules endpoints are free. Same event_id + body replays the decision without billing again. Over MCP, send the Bearer API key as the Authorization header of the MCP connection. Set rules first with PUT https://screwtape.ai/v1/payment-guard/rules. A block is a normal result (isError false, decision \"block\").",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "event_id",
+          "agent_id",
+          "amount_usd"
+        ],
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+            "description": "Your id for this payment. Reusing it with the same body replays the decision."
+          },
+          "agent_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+            "description": "Which agent wants to pay."
+          },
+          "amount_usd": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000,
+            "description": "Amount the agent wants to pay."
+          },
+          "seller_url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Public https URL of the paid resource. Required for proxy."
+          },
+          "payee": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Payee address or id, checked against allowed_sellers."
+          },
+          "domain": {
+            "type": "string",
+            "maxLength": 253,
+            "description": "Seller hostname, checked against allowed_domains."
+          },
+          "payment_required": {
+            "description": "Optional: the seller's 402 payload, used to read the payee."
+          }
+        }
+      }
+    },
+    {
+      "name": "budget_ledger",
+      "description": "Budget Ledger: atomically reserves reported USD spend across a run and its sub-agents. Returns allow/warn/block, remaining budget, retry storms and spend velocity. Call judge first, then reserve immediately before spending; honor block. This is cooperative accounting, not payment enforcement. Root cap and parent are immutable. Children inherit the root cap (send the same cap). event_id is the authoritative idempotency key; a custom HTTP key cannot override it. New event_id per attempted action; same event_id and body replays without reserving twice. No refunds or cap resets. Warn reservations count as spend. Limits: USD, six decimals, cap at most 1000000. Three matching actions in 60 seconds allowed; fourth blocked. Velocity warning at ten attempts/minute or more than 25% of cap/minute; 80% usage warns. Use action to distinguish operations at a merchant. Stored: IDs, keyed fingerprints and amounts, not raw action/merchant. Records persist until the API key is deleted; keyless records have no automatic expiry. $0.002 per call; shared 3 free calls per UTC day without a key (daily private IP namespace), plus 10/day with a free key. Anonymous scopes rotate daily; use a key for a persistent ledger/chain. Send the same Bearer key plus a payment header to keep the same ledger/chain after the allowance runs out.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "run_id",
+          "event_id",
+          "amount",
+          "cap",
+          "merchant"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          },
+          "parent_run_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          },
+          "event_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000,
+            "multipleOf": 0.000001
+          },
+          "cap": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000,
+            "multipleOf": 0.000001,
+            "exclusiveMinimum": 0
+          },
+          "merchant": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "action": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "currency": {
+            "const": "USD"
+          }
+        }
+      }
+    },
+    {
+      "name": "action_receipt",
+      "description": "Action Receipts: Ed25519-signed, hash-chained attestation of an agent-reported action and status; not evidence the action happened or a legal compliance certification. Per caller and agent chain; concurrent appends serialize with compare-and-set. Raw action/reference are hashed, not stored. event_id per agent is the authoritative idempotency key; a custom HTTP key cannot override it. Same event_id/body returns the same receipt; changed body conflicts. Optional children (1-64 receipt UUIDs) closes a run: the signed children_root digests ordered child receipt_hash values so any added, dropped or swapped step fails verification. GET /v1/receipt/verify?id=<receipt_id> is free and returns the receipt to anyone who knows its unguessable ID; children_root_valid is set when children are present. A receipt proves the record is unchanged since issued, not that a payment was correct or an outside action happened. Or pass receipt=<JSON> to verify a portable receipt. Keep IDs private if your agent IDs/status are sensitive. Records persist until the API key is deleted; keyless records have no automatic expiry. $0.003 per call; shared 3 free calls per UTC day without a key (daily private IP namespace), plus 10/day with a free key. Anonymous scopes rotate daily; use a key for a persistent ledger/chain. Send the same Bearer key plus a payment header to keep the same ledger/chain after the allowance runs out.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "agent_id",
+          "event_id",
+          "action",
+          "status"
+        ],
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          },
+          "event_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8192
+          },
+          "action_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "status": {
+            "enum": [
+              "requested",
+              "succeeded",
+              "failed",
+              "paid_not_served"
+            ]
+          },
+          "reference": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "children": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f-]{36}$"
+            },
+            "uniqueItems": true,
+            "description": "Ordered child receipt ids. Signs children_root over their receipt_hash values so any added, dropped or swapped step fails verification."
+          }
+        }
+      }
+    },
+    {
+      "name": "judge",
+      "description": "A pass/fail/retry verdict on ONE agent output, from a service outside your agent, used as the go/no-go before an agent spends money or acts on that output. Call it before you pay on, return, store or act on a draft answer, especially when you have the evidence the answer should be based on. Do NOT call it to look up facts (it does no web search and only checks against the evidence you pass), to compare several agents' answers (use consensus), or for offline evaluation over a dataset. Inputs: task, agent_output, evidence, criteria, retain, and optional agent_id and version tags. Returns: verdict, score, reasons, engine, next_step, request_id, retention, the tags when sent, and receipt when signing is configured. On pass, use the output. On retry, revise using reasons and call again, at most 2 or 3 times. On fail, stop. Optional checks run first; on failure you get next_step.hint saying what to fix. Branch on next_step.action (pass, retry or escalate). Cost: 1 call. First 3 calls per UTC day need no key; then use Authorization: Bearer <key> or pay per call. A free key covers 10 calls per UTC day (get_api_key or https://screwtape.ai/signup/). After the shared 3/day anonymous allowance (3/minute, global 2000/day), tools/call without a key or payment is HTTP 200 with isError true and the payment requirements in structuredContent.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task",
+          "agent_output"
+        ],
+        "properties": {
+          "task": {
+            "type": "string",
+            "description": "The original instruction or question the agent was answering."
+          },
+          "agent_output": {
+            "type": "string",
+            "description": "The agent's draft answer to check. Pass JSON as a string."
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional. Source passages the answer must be grounded in, one string per passage. Without evidence, grounding cannot be checked."
+          },
+          "criteria": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional. Facts or terms the answer must contain, one per string."
+          },
+          "retain": {
+            "type": "boolean",
+            "description": "Optional. true stores this call for 24 hours; requires an API key. Default false stores nothing."
+          },
+          "share": {
+            "type": "boolean",
+            "description": "Optional. false keeps this call out of opt-in data sharing even when the key has sharing on. It cannot turn sharing on."
+          },
+          "checks": {
+            "type": "array",
+            "maxItems": 8,
+            "description": "Optional. The worker runs each check. A failed check forces verdict fail. Types include url_contains, json_schema, equals, regex, numeric, required_fields, types, format, sum and duplicate. duplicate (at most 1) compares an invoice with ones this caller recorded earlier and stores keyed fingerprints only when store is true. At most 3 url_contains checks. Local checks run first; if one fails, no model is called and next_step says what to fix.",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "paths"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "type": {
+                      "const": "required_fields"
+                    },
+                    "paths": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 50,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "description": "Dot path into the output JSON, at most 8 segments, e.g. invoice.total or items.0.id."
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "fields"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "type": {
+                      "const": "types"
+                    },
+                    "fields": {
+                      "type": "object",
+                      "minProperties": 1,
+                      "maxProperties": 50,
+                      "additionalProperties": {
+                        "enum": [
+                          "string",
+                          "number",
+                          "integer",
+                          "boolean",
+                          "object",
+                          "array",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "field",
+                    "format"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "type": {
+                      "const": "format"
+                    },
+                    "field": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "description": "Dot path into the output JSON, at most 8 segments, e.g. invoice.total or items.0.id."
+                    },
+                    "format": {
+                      "enum": [
+                        "email",
+                        "iso_date",
+                        "iso_datetime",
+                        "url",
+                        "uuid",
+                        "e164_phone",
+                        "currency_code",
+                        "integer_string"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "parts",
+                    "total"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "type": {
+                      "const": "sum"
+                    },
+                    "parts": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 20,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "description": "Dot path into the output JSON, at most 8 segments, e.g. invoice.total or items.0.id."
+                      }
+                    },
+                    "total": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "description": "Dot path into the output JSON, at most 8 segments, e.g. invoice.total or items.0.id."
+                    },
+                    "tolerance": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1000000,
+                      "default": 0.0001
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "vendor_path",
+                    "invoice_id_path",
+                    "amount_path"
+                  ],
+                  "additionalProperties": false,
+                  "description": "Duplicate invoice check (needs an API key, at most 1 per call). Compares this invoice with ones the same key recorded earlier. Stores keyed HMAC fingerprints only, and only when store is true.",
+                  "properties": {
+                    "type": {
+                      "const": "duplicate"
+                    },
+                    "vendor_path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "description": "Dot path into the output JSON, at most 8 segments, e.g. invoice.total or items.0.id."
+                    },
+                    "invoice_id_path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "description": "Dot path into the output JSON, at most 8 segments, e.g. invoice.total or items.0.id."
+                    },
+                    "amount_path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "description": "Dot path into the output JSON, at most 8 segments, e.g. invoice.total or items.0.id."
+                    },
+                    "currency_path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "description": "Dot path into the output JSON, at most 8 segments, e.g. invoice.total or items.0.id."
+                    },
+                    "date_path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "description": "Dot path to a YYYY-MM-DD invoice date. Enables the same vendor, amount and date rule. Without it, the same vendor, amount and currency within 30 days is possible_duplicate."
+                    },
+                    "payee_account_path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "description": "Dot path to the bank or payee account (IBAN, account number, PayPal email). Remembered per vendor as a keyed HMAC; a different account escalates with payee_account_changed."
+                    },
+                    "accept_payee_change": {
+                      "type": "boolean",
+                      "description": "Set after a person confirmed a changed payee account. With store true, the new account becomes the vendor's recorded account."
+                    },
+                    "window_days": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 30,
+                      "default": 3
+                    },
+                    "store": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Record this invoice's fingerprints so later calls can match it."
+                    },
+                    "retain_days": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 400,
+                      "default": 180
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "type"
+                  ],
+                  "description": "Other check types, unchanged from 1.0. See https://screwtape.ai/openapi.json.",
+                  "properties": {
+                    "type": {
+                      "enum": [
+                        "url_contains",
+                        "json_schema",
+                        "equals",
+                        "regex",
+                        "numeric",
+                        "onchain"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "agent_id": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+            "description": "Optional tag for the agent making this call. 1 to 64 characters: letters, digits, and . _ : -. This is not the per-answer agent_id on a consensus answer."
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Optional version tag for that agent. At most 64 characters."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "blocking",
+              "advisory"
+            ],
+            "description": "Optional. blocking (the default) is today's behaviour. advisory computes the same verdict, checks, next_step and receipt, then adds mode, decision_owner human, recommended_action (approve, review or return) and a notice. The receipt signs mode advisory as schema_version 5. Same price."
+          }
+        }
+      }
+    },
+    {
+      "name": "check_duplicate_invoice",
+      "description": "Spend gate for invoices: decides whether an agent may pay this invoice, with a signed receipt as proof. Same as judge with one duplicate check: it compares this invoice with the invoices this caller recorded earlier and also judges it. Call it before an agent pays or approves an invoice or payment instruction. Inputs: the judge inputs (task, agent_output as the invoice JSON, evidence, criteria, checks, mode, tags) plus duplicate {vendor_path, invoice_id_path, amount_path, currency_path?, date_path?, payee_account_path?, accept_payee_change?, window_days?, store?, retain_days?}. Returns the judge result plus duplicate.status (unique, duplicate, possible_duplicate, replay or not_checked). On duplicate or possible_duplicate, next_step.action is escalate: do not pay. Fingerprints are kept per caller; only keyed HMAC fingerprints are stored, and only when store is true. Cost: 1 call, the same as judge. First 3 calls per UTC day need no key (daily private IP namespace). Then use Authorization: Bearer <key>, or a per-call payment in params._meta with no key (records are kept per payer; an unverified payment returns the payment requirements again). A free key covers 10 calls per UTC day (get_api_key or https://screwtape.ai/signup/). After the shared 3/day anonymous allowance (3/minute, global 2000/day), tools/call without a key or payment is HTTP 200 with isError true and the payment requirements in structuredContent.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task",
+          "agent_output",
+          "duplicate"
+        ],
+        "properties": {
+          "task": {
+            "type": "string",
+            "description": "The original instruction or question the agent was answering."
+          },
+          "agent_output": {
+            "type": "string",
+            "description": "The invoice or payment instruction the agent is about to pay, as a JSON string."
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional. Source passages the answer must be grounded in, one string per passage. Without evidence, grounding cannot be checked."
+          },
+          "criteria": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional. Facts or terms the answer must contain, one per string."
+          },
+          "retain": {
+            "type": "boolean",
+            "description": "Optional. true stores this call for 24 hours; requires an API key. Default false stores nothing."
+          },
+          "share": {
+            "type": "boolean",
+            "description": "Optional. false keeps this call out of opt-in data sharing even when the key has sharing on. It cannot turn sharing on."
+          },
+          "checks": {
+            "type": "array",
+            "maxItems": 8,
+            "description": "Optional. The worker runs each check. A failed check forces verdict fail. Types include url_contains, json_schema, equals, regex, numeric, required_fields, types, format, sum and duplicate. duplicate (at most 1) compares an invoice with ones this caller recorded earlier and stores keyed fingerprints only when store is true. At most 3 url_contains checks. Local checks run first; if one fails, no model is called and next_step says what to fix.",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "paths"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "type": {
+                      "const": "required_fields"
+                    },
+                    "paths": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 50,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "description": "Dot path into the output JSON, at most 8 segments, e.g. invoice.total or items.0.id."
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "fields"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "type": {
+                      "const": "types"
+                    },
+                    "fields": {
+                      "type": "object",
+                      "minProperties": 1,
+                      "maxProperties": 50,
+                      "additionalProperties": {
+                        "enum": [
+                          "string",
+                          "number",
+                          "integer",
+                          "boolean",
+                          "object",
+                          "array",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "field",
+                    "format"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "type": {
+                      "const": "format"
+                    },
+                    "field": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "description": "Dot path into the output JSON, at most 8 segments, e.g. invoice.total or items.0.id."
+                    },
+                    "format": {
+                      "enum": [
+                        "email",
+                        "iso_date",
+                        "iso_datetime",
+                        "url",
+                        "uuid",
+                        "e164_phone",
+                        "currency_code",
+                        "integer_string"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "parts",
+                    "total"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "type": {
+                      "const": "sum"
+                    },
+                    "parts": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 20,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "description": "Dot path into the output JSON, at most 8 segments, e.g. invoice.total or items.0.id."
+                      }
+                    },
+                    "total": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "description": "Dot path into the output JSON, at most 8 segments, e.g. invoice.total or items.0.id."
+                    },
+                    "tolerance": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1000000,
+                      "default": 0.0001
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "vendor_path",
+                    "invoice_id_path",
+                    "amount_path"
+                  ],
+                  "additionalProperties": false,
+                  "description": "Duplicate invoice check (needs an API key, at most 1 per call). Compares this invoice with ones the same key recorded earlier. Stores keyed HMAC fingerprints only, and only when store is true.",
+                  "properties": {
+                    "type": {
+                      "const": "duplicate"
+                    },
+                    "vendor_path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "description": "Dot path into the output JSON, at most 8 segments, e.g. invoice.total or items.0.id."
+                    },
+                    "invoice_id_path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "description": "Dot path into the output JSON, at most 8 segments, e.g. invoice.total or items.0.id."
+                    },
+                    "amount_path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "description": "Dot path into the output JSON, at most 8 segments, e.g. invoice.total or items.0.id."
+                    },
+                    "currency_path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "description": "Dot path into the output JSON, at most 8 segments, e.g. invoice.total or items.0.id."
+                    },
+                    "date_path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "description": "Dot path to a YYYY-MM-DD invoice date. Enables the same vendor, amount and date rule. Without it, the same vendor, amount and currency within 30 days is possible_duplicate."
+                    },
+                    "payee_account_path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "description": "Dot path to the bank or payee account (IBAN, account number, PayPal email). Remembered per vendor as a keyed HMAC; a different account escalates with payee_account_changed."
+                    },
+                    "accept_payee_change": {
+                      "type": "boolean",
+                      "description": "Set after a person confirmed a changed payee account. With store true, the new account becomes the vendor's recorded account."
+                    },
+                    "window_days": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 30,
+                      "default": 3
+                    },
+                    "store": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Record this invoice's fingerprints so later calls can match it."
+                    },
+                    "retain_days": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 400,
+                      "default": 180
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "type"
+                  ],
+                  "description": "Other check types, unchanged from 1.0. See https://screwtape.ai/openapi.json.",
+                  "properties": {
+                    "type": {
+                      "enum": [
+                        "url_contains",
+                        "json_schema",
+                        "equals",
+                        "regex",
+                        "numeric",
+                        "onchain"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "agent_id": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+            "description": "Optional tag for the agent making this call. 1 to 64 characters: letters, digits, and . _ : -. This is not the per-answer agent_id on a consensus answer."
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Optional version tag for that agent. At most 64 characters."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "blocking",
+              "advisory"
+            ],
+            "description": "Optional. blocking (the default) is today's behaviour. advisory computes the same verdict, checks, next_step and receipt, then adds mode, decision_owner human, recommended_action (approve, review or return) and a notice. The receipt signs mode advisory as schema_version 5. Same price."
+          },
+          "duplicate": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "The duplicate check: dot paths into agent_output for vendor, invoice id and amount, plus optional currency_path, date_path, payee_account_path, accept_payee_change, window_days, store and retain_days. payee_account_path remembers the vendor's bank or payee account; a change escalates with payee_account_changed. store true records this invoice's keyed fingerprints so later calls can match it.",
+            "required": [
+              "vendor_path",
+              "invoice_id_path",
+              "amount_path"
+            ],
+            "properties": {
+              "type": {
+                "const": "duplicate"
+              },
+              "vendor_path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Dot path into the output JSON, at most 8 segments, e.g. invoice.total or items.0.id."
+              },
+              "invoice_id_path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Dot path into the output JSON, at most 8 segments, e.g. invoice.total or items.0.id."
+              },
+              "amount_path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Dot path into the output JSON, at most 8 segments, e.g. invoice.total or items.0.id."
+              },
+              "currency_path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Dot path into the output JSON, at most 8 segments, e.g. invoice.total or items.0.id."
+              },
+              "date_path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Dot path to a YYYY-MM-DD invoice date. Enables the same vendor, amount and date rule. Without it, the same vendor, amount and currency within 30 days is possible_duplicate."
+              },
+              "payee_account_path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Dot path to the bank or payee account (IBAN, account number, PayPal email). Remembered per vendor as a keyed HMAC; a different account escalates with payee_account_changed."
+              },
+              "accept_payee_change": {
+                "type": "boolean",
+                "description": "Set after a person confirmed a changed payee account. With store true, the new account becomes the vendor's recorded account."
+              },
+              "window_days": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 30,
+                "default": 3
+              },
+              "store": {
+                "type": "boolean",
+                "default": false,
+                "description": "Record this invoice's fingerprints so later calls can match it."
+              },
+              "retain_days": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 400,
+                "default": 180
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "consensus",
+      "description": "False-consensus check for 2 to 16 answers to the same task, so a group of agents does not approve a spend just because they copied each other. It scores how the answers agree and flags agreement that looks copied or too thin to trust. Screwtape is not tied to the agent framework or the model that wrote the answers. Call it when several agents, samples or tools answered the same question and you are about to accept the majority. Do NOT call it with a single answer (use judge), with answers to different tasks, or as proof that an answer is correct: high agreement is not evidence. Inputs: task, answers (2 to 16 objects {agent_id?: string, output: string}), optional evidence (a string or an array of strings, used when scoring), retain, and optional call-level agent_id and version tags. The call-level agent_id is not the per-answer agent_id. Returns: consensus_answer, agreement_score, false_consensus_risk (low, medium or high), reasons, clusters, engine, request_id, retention, the tags when sent, and receipt when signing is configured. In that receipt, verdict is false_consensus_risk and score is agreement_score. If the risk is medium or high, verify consensus_answer with judge before using it. next_step.action is pass for low risk and escalate otherwise. Cost: 1 call. First 3 calls per UTC day need no key; then use Authorization: Bearer <key> or pay per call. A free key covers 10 calls per UTC day (get_api_key or https://screwtape.ai/signup/). After the shared 3/day anonymous allowance (3/minute, global 2000/day), tools/call without a key or payment is HTTP 200 with isError true and the payment requirements in structuredContent.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task",
+          "answers"
+        ],
+        "properties": {
+          "task": {
+            "type": "string",
+            "description": "The question all answers respond to."
+          },
+          "answers": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 16,
+            "description": "2 to 16 answers. Each is {agent_id (optional, string), output (string)}. Use one entry per agent or sample.",
+            "items": {
+              "type": "object",
+              "required": [
+                "output"
+              ],
+              "properties": {
+                "agent_id": {
+                  "type": "string",
+                  "description": "Optional name of the agent or sample that produced this answer."
+                },
+                "output": {
+                  "type": "string",
+                  "description": "That agent's answer."
+                }
+              }
+            }
+          },
+          "evidence": {
+            "description": "Optional passages the agreed answer should be grounded in. A string is one passage. An array holds up to 20 passages of 4000 characters. Used when scoring false-consensus risk.",
+            "oneOf": [
+              {
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "array",
+                "maxItems": 20,
+                "items": {
+                  "type": "string",
+                  "maxLength": 4000
+                }
+              }
+            ]
+          },
+          "retain": {
+            "type": "boolean",
+            "description": "Optional. true stores this call for 24 hours; requires an API key. Default false."
+          },
+          "share": {
+            "type": "boolean",
+            "description": "Optional. false keeps this call out of opt-in data sharing even when the key has sharing on. It cannot turn sharing on."
+          },
+          "agent_id": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+            "description": "Optional tag for the agent making this call. 1 to 64 characters: letters, digits, and . _ : -. This is not the per-answer agent_id on a consensus answer."
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Optional version tag for that agent. At most 64 characters."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "blocking",
+              "advisory"
+            ],
+            "description": "Optional. blocking (the default) is today's behaviour. advisory computes the same verdict, checks, next_step and receipt, then adds mode, decision_owner human, recommended_action (approve, review or return) and a notice. The receipt signs mode advisory as schema_version 5. Same price."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_api_key",
+      "description": "Create a free Screwtape.ai API key (10 calls per UTC day) with no human approval and no code: call it with an empty object {} or just a name. Call it only when no Screwtape key is configured. Do NOT call it when a key already exists, or to get more quota. Keys without a proof of work are limited to 2 per network and 300 per service per UTC day; add pow_nonce (optional; SHA-256 of the UTF-8 string screwtape-signup-v1:<current UTC YYYY-MM-DD>:<nonce> must start with 12 zero bits, which is 3 hex zeros; nonce matches ^[A-Za-z0-9_-]{8,64}$) only if you can run code and hit that limit. Other inputs: email (optional), name (optional, at most 80 characters). Returns: api_key (shown once; store it securely and send it as Authorization: Bearer), key metadata and request_id. Only the key's SHA-256 hash is stored. You do not need a key to start: the first 3 calls per UTC day work with no key and no payment. Cost: free.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Optional. Omit it to store no email."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Optional agent or client name, at most 80 characters."
+          },
+          "data_sharing": {
+            "type": "boolean",
+            "description": "Optional, off by default. Only true turns on opt-in data sharing for the new key: redacted samples of its calls are kept 90 days. Turn it off anytime with PATCH /v1/keys/me/data-sharing. See https://screwtape.ai/privacy/#opt-in-data-sharing."
+          },
+          "pow_nonce": {
+            "type": "string",
+            "description": "Optional. Leave it out unless you can run code: without it you get a key anyway, limited to 2 keys per network and 300 per service per UTC day. With it (SHA-256 of the UTF-8 string screwtape-signup-v1:YYYY-MM-DD:<nonce> has 12 leading zero bits; nonce matches ^[A-Za-z0-9_-]{8,64}$; YYYY-MM-DD is the UTC day) the normal limits apply."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "publish_receipt",
+      "description": "Publish a signed receipt you own so a public page and a Screwtape Verified badge can link to that one verdict. Call it when you want to show that a specific output received a specific verdict. Do NOT call it to certify an agent in general: the page says this output received this verdict at this time, and it is not a general safety certification of the agent. Nothing is public until this call. Inputs: receipt_id (required), include_content (optional boolean, default false; true stores and shows the task and agent output only if that call was retained), label (optional, at most 80 characters), unpublish (optional boolean; true removes the public page). Returns public_url, badge_svg_url, embed_html, and embed_markdown. Requires the API key that owns the receipt. Cost: free.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "receipt_id"
+        ],
+        "properties": {
+          "receipt_id": {
+            "type": "string",
+            "description": "Receipt id from a judge or consensus response this key owns."
+          },
+          "include_content": {
+            "type": "boolean",
+            "description": "Default false. true copies the retained task and agent output onto the public page."
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Optional label, at most 80 characters."
+          },
+          "unpublish": {
+            "type": "boolean",
+            "description": "true removes the public page and the badge."
+          }
+        }
+      }
+    },
+    {
+      "name": "try_check",
+      "description": "See what a spend check returns before you have a key. Runs ONE sample check on a fixed demo invoice: a duplicate match against an invoice paid earlier, required fields, and a sum check that the line items add up to the total. Call it once to learn the response shape. Do NOT call it on your own invoices (it ignores them; use check_duplicate_invoice) or in a loop: it is limited to 30 calls per hour per IP and per MCP session. Inputs: scenario (optional: duplicate, the default, clean, or bad_total). Returns: demo, scenario, invoice, earlier_invoice, duplicate.status (unique or duplicate), checks, next_step.action (pass, retry or escalate), note, next_action, paid_upgrade (what a $0.005 paid call on your own invoices adds, and a pay snippet) and request_id. No receipt and nothing is stored. Cost: free. Needs no key.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scenario": {
+            "type": "string",
+            "enum": [
+              "duplicate",
+              "clean",
+              "bad_total"
+            ],
+            "description": "Which fixed demo invoice to check: duplicate (default; the same invoice sent again with a reformatted id), clean, or bad_total (the line items do not add up)."
+          }
+        }
+      }
+    },
+    {
+      "name": "buy_package",
+      "description": "Buy a prepaid Screwtape.ai agent package instantly. package must be metered_spend_clearance ($29 for 5,000 Payment Guard clearances, 30 days) or agent_fleet_compliance ($19 for 1,000 trust-score calls, 30 days). Optional api_key tops up that key; otherwise a new key is returned once. An unpaid call returns payment requirements (in MCP: isError true and structuredContent set to the requirements). Retry the same tool call with payment in params._meta. No email and no human step. Prepaid, not a subscription: buy again to renew.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "package"
+        ],
+        "properties": {
+          "package": {
+            "type": "string",
+            "enum": [
+              "metered_spend_clearance",
+              "agent_fleet_compliance"
+            ],
+            "description": "Package id."
+          },
+          "api_key": {
+            "type": "string",
+            "description": "Optional existing Screwtape.ai API key to top up. If omitted, a new key is returned once."
+          }
+        }
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "ai.screwtape/screwtape",
+    "version": "1.4.0",
+    "remoteUrl": "https://screwtape.ai/mcp",
+    "publishedAt": "2026-11-10T03:50:36.149705Z",
+    "fetchedAt": "2026-12-12T16:44:42.219Z",
+    "toolsSha256": "a9196f3f4ee0f261d5eaed2ae3f9170be3fe8bac10e92f661313a2cbd98f61a9"
+  }
+}

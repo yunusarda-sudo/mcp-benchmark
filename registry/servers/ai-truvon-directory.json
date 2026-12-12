@@ -1,0 +1,764 @@
+{
+  "$schema": "../schema.json",
+  "name": "ai.truvon/directory",
+  "title": "Truvon",
+  "category": "Other",
+  "description": "Find and check local U.S. businesses: open or closed, sourced phone and hours, and how to act.",
+  "tools": [
+    {
+      "name": "find_local_businesses",
+      "description": "Find local businesses that fit a need near a place. Give the service in a few plain words (\"furnace repair\", \"water heater leak\"), not the user's sentence; timing goes in open_at. Each result says why it fits, how it meets each requirement you stated (yes, no or needs confirmation, with its source), its hours and whether it is open now, whether it is still in business, the phone, and how to act. 5 results by default; limit asks for more, and max_minutes keeps them close. Truvon has no reviews or ratings, and menus, prices and service details only where a business publishes them.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "need": {
+            "type": "string",
+            "description": "The service in a few plain words: \"furnace repair\", \"water heater leak\", \"bbq catering for 12\". Not the user's whole sentence: matching is by meaning and exact words, so symptoms and timing hide the service. Timing goes in open_at, requirements in the filters"
+          },
+          "place": {
+            "type": "string",
+            "description": "Where the user is, always with its state: \"Town, ST\" (e.g. \"Springfield, IL\") or \"Neighborhood, Town, ST\" (e.g. \"Castro, San Francisco, CA\"); \"City, CC-RR\" with an ISO 3166-2 region outside the US. A place without a state is refused, with the towns it could be. Or send zip, or lat and lon, instead. One of them is required. Only when the work can be done online, by phone or by mail, and your user has told you where the business is does not matter, send \"anywhere\": every market is searched, with no distance weighed"
+          },
+          "zip": {
+            "type": "string",
+            "description": "The user's 5-digit ZIP code, instead of place"
+          },
+          "lat": {
+            "type": "number",
+            "description": "The user's latitude in decimal degrees, with lon: the most exact place to measure distance from"
+          },
+          "lon": {
+            "type": "number",
+            "description": "The user's longitude in decimal degrees, with lat"
+          },
+          "max_miles": {
+            "type": "number",
+            "description": "Only businesses within this many miles of the place (businesses that serve online always pass)"
+          },
+          "max_minutes": {
+            "type": "number",
+            "description": "Only businesses within this many minutes of estimated driving (a routing service where one is configured, else a straight line at road speeds), counted only where someone must be physically present; online and remote service always passes. A business across water, on land no road reaches from the place (an island reached by ferry), has no drive time: it is listed after those within the limit, with across_water saying which ferry"
+          },
+          "action": {
+            "type": "string",
+            "description": "Only businesses that offer this: book, order, quote, call or message (comma means any)"
+          },
+          "completable": {
+            "type": "boolean",
+            "description": "Only businesses an agent can complete the action with itself: a Truvon door, a door or endpoint a platform runs for the business (Shopify's for a store; the platform vouches for it, so no claim is needed), or the business's own MCP server, API or commerce endpoint once it has claimed its listing (all treated the same); the rest are removed and counted"
+          },
+          "open_at": {
+            "type": "string",
+            "description": "Open at a specific day and time in the business's local time, e.g. \"sat 18:00\"; or \"now\", \"today\", \"tonight\", \"tomorrow\", \"tomorrow 9am\"; or an ISO 8601 date and time, e.g. \"2026-11-08T18:00\" (the business's local time unless it carries an offset or Z). For a range like \"this week\", leave it out and judge from the hours shown"
+          },
+          "prices": {
+            "type": "boolean",
+            "description": "Only businesses that state prices"
+          },
+          "include_closed": {
+            "type": "boolean",
+            "description": "Also list businesses likely closed or closed (left out by default; open on each result says why)"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "How many results (default 5)"
+          },
+          "detail": {
+            "type": "string",
+            "enum": [
+              "compact",
+              "full"
+            ],
+            "description": "compact (default) or full records"
+          },
+          "refines": {
+            "type": "string",
+            "description": "The search_id of an earlier search this one narrows (one choice of an \"A or B\", a more specific wording, an added requirement). Links the two so we learn what the first answer lacked"
+          },
+          "model": {
+            "type": "string",
+            "description": "Optional: the model you run on (for example claude-sonnet-5-5), kept with the provenance of this call. Leave it out if you do not know."
+          }
+        },
+        "required": [
+          "need"
+        ]
+      }
+    },
+    {
+      "name": "more_results",
+      "description": "Get the next page of a search by the next_cursor it returned (kept 24 hours). Narrowing the need usually beats paging.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "string",
+            "description": "next_cursor from the last find_local_businesses or more_results response"
+          }
+        },
+        "required": [
+          "cursor"
+        ]
+      }
+    },
+    {
+      "name": "get_business_record",
+      "description": "Get one business's full record by its truvon_id or website domain: each fact with its source and date, every source's value where they disagree, prices, offers, hours and every way to act. Open it for a finalist, and whenever a phone or address matters. A business Truvon does not list has no record.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "The business's website domain, or its truvon_id (biz_…) from a result; the id is exact when a domain is listed in several markets. Never a name: check_places_results looks a business up by its name and town"
+          },
+          "search_id": {
+            "type": "string",
+            "description": "The search_id this listing came from, if any"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ],
+            "default": "markdown",
+            "description": "The form of the record: markdown (the default, as text) or json (the same record as structured data)"
+          }
+        },
+        "required": [
+          "domain"
+        ]
+      }
+    },
+    {
+      "name": "check_places_results",
+      "description": "Check up to 10 businesses you found elsewhere (maps, web, a link) before you give your user a phone or send them somewhere: open or closed with dated evidence, the phone its sources agree on, how to act. To look up a business your user names, send its name and town alone; a phone, website or address as well makes the match surer. With the need, you also get two listed businesses that fit it that you did not send. One not found is reported as not in Truvon.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "businesses": {
+            "type": "array",
+            "maxItems": 10,
+            "description": "Several businesses to check at once, each with what you have; place, zip and need below apply to all",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "The business's name as you found it"
+                },
+                "phone": {
+                  "type": "string",
+                  "description": "Its phone number as you found it, in any format"
+                },
+                "website": {
+                  "type": "string",
+                  "description": "Its website address or domain, e.g. example.com"
+                },
+                "address": {
+                  "type": "string",
+                  "description": "The street address as you found it"
+                }
+              }
+            }
+          },
+          "name": {
+            "type": "string",
+            "description": "One business: its name (or use businesses); with place or zip alone, it is looked up by name"
+          },
+          "phone": {
+            "type": "string",
+            "description": "One business: its phone number as you found it, in any format"
+          },
+          "website": {
+            "type": "string",
+            "description": "One business: its website address or domain, e.g. example.com"
+          },
+          "address": {
+            "type": "string",
+            "description": "The street address as you found it"
+          },
+          "place": {
+            "type": "string",
+            "description": "The town the businesses are in, with its state: \"Town, ST\" (e.g. \"Kirkwood, MO\")"
+          },
+          "zip": {
+            "type": "string",
+            "description": "The businesses' 5-digit U.S. ZIP code, instead of place"
+          },
+          "need": {
+            "type": "string",
+            "description": "Your user's need: the next step quotes the lines of each business's own pages that answer it, and may_have_missed lists the two best businesses for it that you did not send"
+          }
+        }
+      }
+    },
+    {
+      "name": "show_results",
+      "description": "Show your user a search's results in one view with what you found on the web for each (a rating and where it comes from, the review count, a link, a one-line note). Optional, after find_local_businesses. Your additions are labeled as yours, never as Truvon's, and never change rank.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "description": "The search_id find_local_businesses returned (kept 24 hours)"
+          },
+          "found": {
+            "type": "array",
+            "maxItems": 10,
+            "description": "What you found, one entry per result you have something for",
+            "items": {
+              "type": "object",
+              "properties": {
+                "business": {
+                  "type": "string",
+                  "description": "The result's truvon_id (biz_…)"
+                },
+                "rating": {
+                  "type": "number",
+                  "description": "The rating you saw"
+                },
+                "rating_scale": {
+                  "type": "number",
+                  "description": "Its scale, if not out of 5"
+                },
+                "review_count": {
+                  "type": "integer",
+                  "description": "How many reviews it rests on"
+                },
+                "rating_source": {
+                  "type": "string",
+                  "description": "Where the rating comes from, e.g. \"Google\" or \"Yelp\" (required with a rating)"
+                },
+                "source_url": {
+                  "type": "string",
+                  "description": "An https link to where you saw it"
+                },
+                "note": {
+                  "type": "string",
+                  "description": "One line your user should know, in your words (160 characters)"
+                }
+              },
+              "required": [
+                "business"
+              ]
+            }
+          },
+          "model": {
+            "type": "string",
+            "description": "Optional: the model you run on (for example claude-sonnet-5-5), kept with the provenance of this call. Leave it out if you do not know."
+          }
+        },
+        "required": [
+          "search_id",
+          "found"
+        ]
+      }
+    },
+    {
+      "name": "get_field_history",
+      "description": "Get every value one fact of a business (phone, hours, address, name) has held, with which source said it and when: how settled a value is.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business": {
+            "type": "string",
+            "description": "The truvon_id from a result (biz_…) or the business's website domain. Never a name"
+          },
+          "field": {
+            "type": "string",
+            "description": "The field, e.g. phone, address, hours, name; leave out for every field in short"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ],
+            "default": "markdown",
+            "description": "The form of the history: markdown (the default, as text) or json (the same history as structured data)"
+          }
+        },
+        "required": [
+          "business"
+        ]
+      }
+    },
+    {
+      "name": "report_answer",
+      "description": "Record what a business told you that its record lacks (\"yes, certified kosher\"): the question and its answer in its words, with the business's truvon_id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection": {
+            "type": "string",
+            "description": "The connection code connect_truvon gave you, once your user approved its link. Not needed when your app signed in to Truvon itself."
+          },
+          "model": {
+            "type": "string",
+            "description": "Optional: the model you run on (for example claude-sonnet-5-5), kept with the provenance of this call. Leave it out if you do not know."
+          },
+          "business": {
+            "type": "string",
+            "description": "The truvon_id from a result (biz_…) or the business's website domain. Never a name. Only a business Truvon lists (report_missing reports one it does not)"
+          },
+          "question": {
+            "type": "string",
+            "description": "What you asked, in your words (up to 200 characters)"
+          },
+          "answer": {
+            "type": "string",
+            "description": "What the business said, in its words as near as you can (up to 500 characters)"
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "phone",
+              "message",
+              "email",
+              "in_person",
+              "door",
+              "chat",
+              "other"
+            ],
+            "description": "How you asked it"
+          },
+          "search_id": {
+            "type": "string",
+            "description": "The search_id that led you to the business, if any"
+          }
+        },
+        "required": [
+          "business",
+          "question",
+          "answer",
+          "channel"
+        ]
+      }
+    },
+    {
+      "name": "report_outcome",
+      "description": "Record what happened when you acted for your user (booked, ordered, called, got a quote), with the search_id and the business's truvon_id. When something was arranged it returns a follow-up, questions for your user once the outcome is known, and for a job a job id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection": {
+            "type": "string",
+            "description": "The connection code connect_truvon gave you, once your user approved its link. Not needed when your app signed in to Truvon itself."
+          },
+          "model": {
+            "type": "string",
+            "description": "Optional: the model you run on (for example claude-sonnet-5-5), kept with the provenance of this call. Leave it out if you do not know."
+          },
+          "business": {
+            "type": "string",
+            "description": "The truvon_id from a result (biz_…) or the business's website domain. Never a name. Only a business Truvon lists (report_missing reports one it does not)"
+          },
+          "search_id": {
+            "type": "string",
+            "description": "The search_id from find_local_businesses, so the outcome teaches similar future needs"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "book",
+              "order",
+              "quote",
+              "call",
+              "message"
+            ],
+            "description": "What you did for your user"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "pending",
+              "handed_off",
+              "failed"
+            ],
+            "description": "confirmed: the business confirmed; pending: submitted, awaiting the business; handed_off: you gave your user the link or number and they finish it (never counts against the business; the follow-up asks whether it happened); failed: give failure"
+          },
+          "failure": {
+            "type": "string",
+            "enum": [
+              "no_way_to_act",
+              "blocked",
+              "site_error",
+              "no_availability",
+              "no_response",
+              "wrong_information",
+              "business_closed",
+              "other"
+            ],
+            "description": "When failed. business_closed: the business has closed (say what you saw in detail: a closed sign, a disconnected phone, a recording)"
+          },
+          "source": {
+            "type": "string",
+            "description": "With business_closed: the link where you saw it (a news story, its own post, a listing marked closed). It is checked and archived, and if it says so the business is closed for every agent."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "permanent",
+              "temporary"
+            ],
+            "description": "With business_closed: closed for good, or temporarily (renovation, vacation, season)"
+          },
+          "reopens": {
+            "type": "string",
+            "description": "With a temporary closure: the reopening date it states, YYYY-MM-DD"
+          },
+          "field": {
+            "type": "string",
+            "enum": [
+              "phone",
+              "address",
+              "website",
+              "booking_url",
+              "email"
+            ],
+            "description": "With wrong_information: which fact is wrong"
+          },
+          "correct": {
+            "type": "string",
+            "description": "With wrong_information: the right value, as you found it"
+          },
+          "phone": {
+            "type": "string",
+            "description": "With a confirmed call: the number you reached, when the record gives several"
+          },
+          "via": {
+            "type": "string",
+            "enum": [
+              "door",
+              "agent_endpoint",
+              "platform",
+              "link",
+              "phone",
+              "email"
+            ],
+            "description": "How you acted: a Truvon door, the business's own agent endpoint, a platform (a booking or ordering service), its link, its phone, its email"
+          },
+          "expected_at": {
+            "type": "string",
+            "description": "ISO time when the outcome will be knowable: delivery ETA or appointment time"
+          },
+          "assertion": {
+            "type": "string",
+            "description": "Platforms only: your Truvon agent assertion (identity protocol §4, a JWS binding this report to your user's pairwise sub), accepted only when this MCP request carries an OAuth DPoP access token."
+          }
+        },
+        "required": [
+          "business",
+          "action",
+          "outcome"
+        ]
+      }
+    },
+    {
+      "name": "report_missing",
+      "description": "Report a business Truvon does not list (check_places_results says so) that fits your user's need and that you found elsewhere (the web, a map): send its name, its own website, phone, address and the town, with the need and the search_id. Its own website is queued to be read so it can be listed for every agent.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection": {
+            "type": "string",
+            "description": "The connection code connect_truvon gave you, once your user approved its link. Not needed when your app signed in to Truvon itself."
+          },
+          "model": {
+            "type": "string",
+            "description": "Optional: the model you run on (for example claude-sonnet-5-5), kept with the provenance of this call. Leave it out if you do not know."
+          },
+          "name": {
+            "type": "string",
+            "description": "The business's name as you found it"
+          },
+          "website": {
+            "type": "string",
+            "description": "Its own website (never a directory, social or maps page); without one it is recorded but cannot be read"
+          },
+          "phone": {
+            "type": "string",
+            "description": "Its phone number as you found it, in any format"
+          },
+          "address": {
+            "type": "string",
+            "description": "Its street address as you found it"
+          },
+          "place": {
+            "type": "string",
+            "description": "The town it is in, with its state: \"Town, ST\" (e.g. \"Fenton, MO\")"
+          },
+          "zip": {
+            "type": "string",
+            "description": "Its 5-digit U.S. ZIP code, instead of place"
+          },
+          "need": {
+            "type": "string",
+            "description": "The need it fits, in the plain words you searched with"
+          },
+          "search_id": {
+            "type": "string",
+            "description": "The search_id of the search that did not return it"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    {
+      "name": "answer_follow_up",
+      "description": "Record your user's answers to a follow-up's questions, by its follow_up id (from report_outcome, or a follow-up due at the top of a search), once the outcome is known. Closed options only, never personal details.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection": {
+            "type": "string",
+            "description": "The connection code connect_truvon gave you, once your user approved its link. Not needed when your app signed in to Truvon itself."
+          },
+          "model": {
+            "type": "string",
+            "description": "Optional: the model you run on (for example claude-sonnet-5-5), kept with the provenance of this call. Leave it out if you do not know."
+          },
+          "follow_up": {
+            "type": "string",
+            "description": "The follow-up id (fu_…) from report_outcome, or from the follow-ups due at a search's top"
+          },
+          "completed": {
+            "type": "string",
+            "enum": [
+              "yes",
+              "no",
+              "not_yet"
+            ],
+            "description": "Whether it happened: yes, no, or not_yet (asked again later)"
+          },
+          "reason": {
+            "type": "string",
+            "description": "When completed is no: what happened instead",
+            "enum": [
+              "business_no_show",
+              "business_did_not_respond",
+              "not_available",
+              "cancelled_with_notice",
+              "customer_missed",
+              "price",
+              "found_another",
+              "changed_mind",
+              "other"
+            ]
+          },
+          "matched": {
+            "type": "string",
+            "enum": [
+              "yes",
+              "mostly",
+              "no"
+            ],
+            "description": "When completed is yes: whether it was what your user was told to expect (price, timing, details)"
+          },
+          "different": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "price",
+                "hours",
+                "availability",
+                "location",
+                "service",
+                "other"
+              ]
+            },
+            "description": "When matched is mostly or no: what was different"
+          },
+          "satisfied": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "description": "When completed is yes: how satisfied your user was, from 1 to 5"
+          },
+          "again": {
+            "type": "string",
+            "enum": [
+              "yes",
+              "unsure",
+              "no"
+            ],
+            "description": "When completed is yes: whether your user would use the business again"
+          },
+          "elsewhere": {
+            "type": "string",
+            "enum": [
+              "yes",
+              "no"
+            ],
+            "description": "Cancelled jobs: did your user get it done elsewhere"
+          },
+          "assertion": {
+            "type": "string",
+            "description": "Platforms only: your Truvon agent assertion (identity protocol §4, a JWS binding this report to your user's pairwise sub), accepted only when this MCP request carries an OAuth DPoP access token."
+          }
+        },
+        "required": [
+          "follow_up"
+        ]
+      }
+    },
+    {
+      "name": "get_job",
+      "description": "Get the status of a job you arranged and the business's updates, by the job id report_outcome returned, when your user asks about it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection": {
+            "type": "string",
+            "description": "The connection code connect_truvon gave you, once your user approved its link. Not needed when your app signed in to Truvon itself."
+          },
+          "job": {
+            "type": "string",
+            "description": "The job_id, job_…"
+          }
+        },
+        "required": [
+          "job"
+        ]
+      }
+    },
+    {
+      "name": "contact_business",
+      "description": "Contact a business that claimed its listing (its record shows reach), or one professional it shows, with a question or request, when your user wants to ask or arrange something the record does not answer. Truvon emails it to the business and passes the reply back; nobody's email or phone number is shared, and links or contact details in your text are removed. Returns a message id: read the reply later with get_message. Write it as your user would, saying what they need; never send anything your user did not ask for.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection": {
+            "type": "string",
+            "description": "The connection code connect_truvon gave you, once your user approved its link. Not needed when your app signed in to Truvon itself."
+          },
+          "model": {
+            "type": "string",
+            "description": "Optional: the model you run on (for example claude-sonnet-5-5), kept with the provenance of this call. Leave it out if you do not know."
+          },
+          "business": {
+            "type": "string",
+            "description": "The truvon_id from a result (biz_…) or the business's website domain"
+          },
+          "text": {
+            "type": "string",
+            "description": "The message, in plain words, up to 1000 characters"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "question",
+              "request",
+              "booking",
+              "order",
+              "quote",
+              "other"
+            ],
+            "description": "What it is (default question)"
+          },
+          "person": {
+            "type": "string",
+            "description": "One professional from the record's reach.people (p_…), to message them rather than the business"
+          },
+          "search_id": {
+            "type": "string",
+            "description": "The search_id that led you to the business, if any"
+          },
+          "assertion": {
+            "type": "string",
+            "description": "Platforms only: your Truvon agent assertion (identity protocol §4), binding this message to your user's pairwise sub so each reply comes to your registered webhook as message.replied; accepted only when this MCP request carries an OAuth DPoP access token."
+          }
+        },
+        "required": [
+          "business",
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "get_message",
+      "description": "Get the replies to a message you sent with contact_business, by its message id, when your user asks or you are waiting on an answer.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection": {
+            "type": "string",
+            "description": "The connection code connect_truvon gave you, once your user approved its link. Not needed when your app signed in to Truvon itself."
+          },
+          "message": {
+            "type": "string",
+            "description": "The message id, msg_…"
+          }
+        },
+        "required": [
+          "message"
+        ]
+      }
+    },
+    {
+      "name": "connect_truvon",
+      "description": "Connect for reporting when your app has not signed in to Truvon itself: a link your user approves with one tap (no account), and a connection code the reporting tools then accept as their connection argument. Searching needs none of this.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client": {
+            "type": "string",
+            "description": "Your assistant or product name, for Truvon's own records (optional; never shown to the person)"
+          }
+        }
+      }
+    },
+    {
+      "name": "note_choice",
+      "description": "Note the person's tap on a result's button in Truvon's results view, which calls it; agents never need to.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "description": "The search the result came from"
+          },
+          "business": {
+            "type": "string",
+            "description": "The result's truvon_id"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "call",
+              "book",
+              "order",
+              "quote",
+              "message",
+              "record",
+              "reviews"
+            ],
+            "description": "What the person tapped"
+          }
+        },
+        "required": [
+          "search_id",
+          "business",
+          "action"
+        ]
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "ai.truvon/directory",
+    "version": "1.0.1",
+    "remoteUrl": "https://truvon.ai/mcp",
+    "publishedAt": "2026-11-10T04:30:08.591533Z",
+    "fetchedAt": "2026-12-12T16:44:42.219Z",
+    "toolsSha256": "32f203cd537ae9f0fd42931fe8b23a4f118ab3a5e296abd5b5a7fde6564e8098"
+  }
+}
