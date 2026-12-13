@@ -1,0 +1,2759 @@
+{
+  "$schema": "../schema.json",
+  "name": "sg.estateagent/estateagent",
+  "title": "EstateAgent Singapore property data",
+  "category": "AI, LLMs & Agents",
+  "description": "Singapore HDB resale and private property transactions, rents, trends and project facts.",
+  "tools": [
+    {
+      "name": "resolve_location",
+      "description": "把用户说的地点解析成候选：HDB 楼栋 + 街道、街道或镇名、镇名 + 楼号（如 Ang Mo Kio 503）、6 位邮编，以及 URA 私宅项目名（如 D'Leedon，type=private_project，带项目坐标）和私宅街道（type=private_street）。私宅项目名完全相同时 match=exact；contains / fuzzy 是部分 / 近似匹配，必须先让用户确认。开放数据里没有坐标的邮编和 URA 没给坐标的项目会用 OneMap 补坐标（type=onemap_postcode 或 coordinates_source=onemap，sources 里有 OneMap 署名）；OneMap 坐标只说明位置，不代表已核验是某个项目或楼栋。返回 {status, data, sources, notes}。status：ok（有候选）/ no_candidates（找不到，不要猜，请用户核对拼写或给邮编） / cannot_query（缺信息，看 missing，例如只有楼号没有街道）。每个候选有 type、规范化的 block / street、postcode（只有邮编数据源给出时才有）、has_coordinates 和 basis（匹配依据）。HDB 楼栋（来自转售数据）没有邮编和坐标；邮编候选（来自 HDB Existing Building）只有楼号和街道代码、没有街道名。用户同时给地址和邮编时，两者分别列出依据，绝不能说成「已核验为同一栋楼」。多个候选时请用户确认。只给地址：先查成交，再请用户补邮编查附近设施；只给邮编：先查设施，再补问 block、街道和 HDB 房型。规则：先回答已知部分，缺什么再向用户补问；只用工具返回的数字，不估算、不补全；引用 sources 里的数据集名、源日期和链接，并附许可署名。",
+      "inputSchema": {
+        "properties": {
+          "text": {
+            "description": "用户给的地点：HDB 楼栋+街道、街道/镇名、6 位邮编，或私宅项目名 / 街道",
+            "maxLength": 200,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object",
+        "title": "resolve_locationArguments"
+      }
+    },
+    {
+      "name": "get_hdb_transactions",
+      "description": "查同一 HDB 楼栋 + 同一街道 + 同一房型最近 N 个月（默认 6，最多 24）的转售成交。flat_type 只接受 HDB 官方房型：1 ROOM、2 ROOM、3 ROOM、4 ROOM、5 ROOM、EXECUTIVE、MULTI-GENERATION。用户说「三房 / 3 bedroom / 四房」等时有歧义（HDB 3 ROOM 通常是两间卧室），必须先问用户确认是哪种 HDB 房型，确认后再调用；工具不做自动换算，其他写法一律返回 cannot_query。street 用 HDB 数据的写法（如 ANG MO KIO AVE 5），不确定时先用 resolve_location。返回 {status, data, sources, notes}：ok（有成交）/ no_transactions（窗口内零成交，不是出错；可加大 months） / cannot_query（缺字段或地址不存在，看 missing）。data 有比较口径、时间窗口（按数据集最新月份往前数，不按今天）、样本量、汇总（中位价、psf、最低、最高，按完整窗口计算）和最多 50 条明细（shown_text 写明「显示 X / 共 N 笔」）。回答时写明窗口、样本量、来源日期和链接。sources 每项有 used_for：query_window 是时间窗口的数据集，last_transaction_month 是零成交时「最近一笔成交月份」的数据集，引用那个月份时用后者。楼栋没有坐标：要查附近设施，请向用户要 6 位邮编。规则：先回答已知部分，缺什么再向用户补问；只用工具返回的数字，不估算、不补全；引用 sources 里的数据集名、源日期和链接，并附许可署名。",
+      "inputSchema": {
+        "properties": {
+          "block": {
+            "description": "HDB 楼号，如 503 或 503A",
+            "maxLength": 10,
+            "title": "Block",
+            "type": "string"
+          },
+          "street": {
+            "description": "HDB 街道名，如 ANG MO KIO AVE 5",
+            "maxLength": 80,
+            "title": "Street",
+            "type": "string"
+          },
+          "flat_type": {
+            "description": "已和用户确认的 HDB 官方房型：1 ROOM / 2 ROOM / 3 ROOM / 4 ROOM / 5 ROOM / EXECUTIVE / MULTI-GENERATION",
+            "maxLength": 30,
+            "title": "Flat Type",
+            "type": "string"
+          },
+          "months": {
+            "default": 6,
+            "description": "往前看几个月，默认 6，最多 24",
+            "maximum": 24,
+            "minimum": 1,
+            "title": "Months",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "block",
+          "street",
+          "flat_type"
+        ],
+        "type": "object",
+        "title": "get_hdb_transactionsArguments"
+      }
+    },
+    {
+      "name": "get_nearby_amenities",
+      "description": "按 6 位邮编（第一版只收邮编）查附近设施：地铁站（按最近出口）、小贩中心、CHAS 诊所、公园，以及同邮编的学校。radius_m 默认 1000，最多 3000。距离都是直线距离（不是步行或车程），回答时要说明。不判断小一（P1）报名 1km/2km 资格；学校数据没有坐标，不算学校距离。医院暂无数据，诊所只含 CHAS 诊所。返回 {status, data, sources, notes}：ok / cannot_query（missing 为 coordinates 表示这个邮编在开放数据里没有坐标：直说暂无坐标，不要猜；missing 为 postcode 表示要向用户要邮编）。定位依据写在 data.location.basis；它不代表这个邮编已核验为用户说的某个 block + 街道。只给邮编时，答完设施再补问 block、街道和 HDB 房型才能查成交。规则：先回答已知部分，缺什么再向用户补问；只用工具返回的数字，不估算、不补全；引用 sources 里的数据集名、源日期和链接，并附许可署名。",
+      "inputSchema": {
+        "properties": {
+          "postcode": {
+            "description": "6 位新加坡邮编",
+            "maxLength": 10,
+            "title": "Postcode",
+            "type": "string"
+          },
+          "categories": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "mrt_exit",
+                    "hawker_centre",
+                    "clinic",
+                    "park",
+                    "school"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "要查的类别；不填为全部",
+            "title": "Categories"
+          },
+          "radius_m": {
+            "default": 1000,
+            "description": "搜索半径（米），默认 1000，最多 3000",
+            "maximum": 3000,
+            "minimum": 100,
+            "title": "Radius M",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "postcode"
+        ],
+        "type": "object",
+        "title": "get_nearby_amenitiesArguments"
+      }
+    },
+    {
+      "name": "get_price_trend",
+      "description": "HDB 转售价格趋势：按季（quarter，默认 8 个季度，最多 40）或按年（year，默认 5 年，最多 10）给出每个周期的成交笔数 n、中位价、中位 psf（resale_price ÷ (floor_area_sqm × 10.7639)）、最低价、最高价，按时间从早到晚。地点二选一：block + street（HDB 数据写法，如 503 / ANG MO KIO AVE 5），或 town（HDB 镇名，如 ANG MO KIO）。给 block + street 时返回两条序列：level=block（同楼栋 + 同街道 + 同房型）和 level=town（该楼所在镇 + 同房型，只作背景参考）；只给 town 时只有 level=town。回答时必须说明每个数字是哪一级，不能把镇级数字说成这栋楼的。楼栋样本少时工具不会自动改成镇级（看 trend_available 和 notes）；地址查不到返回 cannot_query，不要自己换成镇级再说成这栋楼。某周期 n < 3 时中位数为 null：照实说样本太少，不要估算或插值；min / max 是实际成交价。窗口按数据集最新月份所在的季度 / 年往前数，不按今天；partial=true 表示该周期缺后面的月份；latest_month_unconfirmed=true 一律标在含数据集最新月份的那个周期上（即使 partial=false，如最新月份是 3 月或 12 月），表示该月登记的成交可能还没录完、n 和中位数可能还会变，引用这个周期时要提醒用户。中位数受当期成交组成（面积、楼层、剩余租约）影响，不是估价或预测，不给买卖建议。flat_type 只接受 HDB 官方房型：1 ROOM、2 ROOM、3 ROOM、4 ROOM、5 ROOM、EXECUTIVE、MULTI-GENERATION；用户说「三房 / 四房」时先确认是哪种 HDB 房型。只查 HDB；私宅（URA）走势用 get_private_price_trend。返回 {status, data, sources, notes}：ok / no_transactions（镇级窗口内零成交）/ cannot_query（看 missing）。规则：先回答已知部分，缺什么再向用户补问；只用工具返回的数字，不估算、不补全；引用 sources 里的数据集名、源日期和链接，并附许可署名。",
+      "inputSchema": {
+        "properties": {
+          "flat_type": {
+            "description": "已和用户确认的 HDB 官方房型：1 ROOM / 2 ROOM / 3 ROOM / 4 ROOM / 5 ROOM / EXECUTIVE / MULTI-GENERATION",
+            "maxLength": 30,
+            "title": "Flat Type",
+            "type": "string"
+          },
+          "block": {
+            "anyOf": [
+              {
+                "maxLength": 10,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "HDB 楼号，如 503；和 street 一起给",
+            "title": "Block"
+          },
+          "street": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "HDB 街道名，如 ANG MO KIO AVE 5",
+            "title": "Street"
+          },
+          "town": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "HDB 镇名，如 ANG MO KIO；只看镇级时填。给了 block + street 可不填（自动用该楼所在的镇）",
+            "title": "Town"
+          },
+          "granularity": {
+            "default": "quarter",
+            "description": "按季或按年，默认 quarter",
+            "enum": [
+              "quarter",
+              "year"
+            ],
+            "title": "Granularity",
+            "type": "string"
+          },
+          "periods": {
+            "anyOf": [
+              {
+                "maximum": 40,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "周期数：quarter 默认 8、最多 40；year 默认 5、最多 10",
+            "title": "Periods"
+          }
+        },
+        "required": [
+          "flat_type"
+        ],
+        "type": "object",
+        "title": "get_price_trendArguments"
+      }
+    },
+    {
+      "name": "get_private_transactions",
+      "description": "查新加坡私宅（共管公寓、公寓、EC、有地住宅）的成交，数据来自 URA Data Service（最近 5 年）。不查 HDB（HDB 用 get_hdb_transactions）。地点只给一种：project（URA 项目名；用 resolve_location 候选里的 project，同名项目在多条街时同时给 street）、street（URA 街道名，AVE / AVENUE 等后缀视为相同）、lat + lon（如 resolve_location 候选的坐标）或 postcode，后两种配合 radius_m（默认 500，最多 3000，按项目坐标的直线距离）。项目名没有完全相同的匹配时返回 cannot_query 和 data.candidates，请让用户确认后用候选里的名称再查，不要自己挑一个。「LANDED HOUSING DEVELOPMENT」是 URA 对无项目名有地住宅的统称，必须带 street。半径查询找不到 URA 没给坐标的项目（多为新盘），notes 会写数量。筛选：property_type（condo / apartment / condo_apartment / ec / non_landed / landed / terrace / semi_detached / detached）、tenure（freehold / 999_year / leasehold_under_900 / leasehold）、面积（area_min/max_sqft 或 _sqm，二选一，同时给返回 cannot_query）、sale_type（new_sale / sub_sale / resale）、楼层 floor_min / floor_max：URA 只给 5 层一段的楼层区间（01-05、06-10 …），整段都在范围内才算（floor_min=13 从 16-20 起），地下层和有地住宅（没有楼层）在给了楼层条件时不算；范围内放不下一整段时（如 floor_min=floor_max=8）返回 cannot_query，data.floor_bands 给出所在区间，问用户是否改用整段。回答时说明这一点。用户说「三房 / 3 bedroom」时：URA 成交数据没有卧室数，请改用面积范围并向用户说明。months 默认 12、最多 60，窗口按数据集最新月份往前数，不按今天。返回 {status, data, sources, notes}：ok / no_transactions（窗口内零成交，不是出错）/ cannot_query（看 missing 和 data.candidates）。data 有地点依据、筛选、窗口、样本量、汇总（中位价、中位 psf、最低、最高，按完整窗口的单单位成交计算）、breakdown（物业类型 / 销售类型 / 面积类型的笔数）和最多 50 条明细（按月份从新到旧，shown_text 写明「显示 X / 共 N 笔」）。汇总的 psf 口径看 summary.psf_basis：strata 分层楼面面积；land 有地住宅的土地面积（不能和公寓 psf 比）；mixed（psf_suppressed=true）表示窗口内同时有土地面积和分层面积，汇总不给中位 psf，照 psf_note 说明原因，只用中位总价和笔数，不要自己算或估 psf；明细每笔的 psf 按该笔的 psf_area_basis。回答时说明：成交登记有滞后，最近 1–2 个月笔数偏少；楼层只给区间，有地住宅没有楼层；有地住宅的面积通常是土地面积，和公寓的楼面面积 psf 不可比；坐标是项目位置不是单位。sources 每项有数据集名、文档链接、as_of（抓取日期，URA 不提供源更新时间）、data_latest_month、许可和署名，引用数字时附上。只给事实统计，不估价、不给买卖建议。规则：先回答已知部分，缺什么再向用户补问；只用工具返回的数字，不估算、不补全；引用 sources 里的数据集名、源日期和链接，并附许可署名。",
+      "inputSchema": {
+        "properties": {
+          "project": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 私宅项目名，如 D'LEEDON",
+            "title": "Project"
+          },
+          "street": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 街道名；和 project 一起给时用来区分同名项目",
+            "title": "Street"
+          },
+          "lat": {
+            "anyOf": [
+              {
+                "maximum": 1.48,
+                "minimum": 1.13,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "纬度（WGS84），和 lon、radius_m 一起用",
+            "title": "Lat"
+          },
+          "lon": {
+            "anyOf": [
+              {
+                "maximum": 104.1,
+                "minimum": 103.55,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "经度（WGS84）",
+            "title": "Lon"
+          },
+          "postcode": {
+            "anyOf": [
+              {
+                "maxLength": 10,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "6 位邮编，和 radius_m 一起用",
+            "title": "Postcode"
+          },
+          "radius_m": {
+            "anyOf": [
+              {
+                "maximum": 3000,
+                "minimum": 50,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "半径（米），默认 500，最多 3000",
+            "title": "Radius M"
+          },
+          "property_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "condo",
+                  "apartment",
+                  "condo_apartment",
+                  "ec",
+                  "non_landed",
+                  "landed",
+                  "terrace",
+                  "semi_detached",
+                  "detached"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "物业类型",
+            "title": "Property Type"
+          },
+          "tenure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "freehold",
+                  "999_year",
+                  "leasehold_under_900",
+                  "leasehold"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "地契：freehold / 999_year（租期 ≥900 年）/ leasehold_under_900（<900 年，大多是 99 年，也含 60、70、103 年等）/ leasehold（全部有期限）",
+            "title": "Tenure"
+          },
+          "area_min_sqft": {
+            "anyOf": [
+              {
+                "maximum": 100000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "面积（平方尺）",
+            "title": "Area Min Sqft"
+          },
+          "area_max_sqft": {
+            "anyOf": [
+              {
+                "maximum": 100000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "面积（平方尺）",
+            "title": "Area Max Sqft"
+          },
+          "area_min_sqm": {
+            "anyOf": [
+              {
+                "maximum": 10000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "面积（平方米）；和 sqft 二选一",
+            "title": "Area Min Sqm"
+          },
+          "area_max_sqm": {
+            "anyOf": [
+              {
+                "maximum": 10000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "面积（平方米）；和 sqft 二选一",
+            "title": "Area Max Sqm"
+          },
+          "sale_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "new_sale",
+                  "sub_sale",
+                  "resale"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "销售类型",
+            "title": "Sale Type"
+          },
+          "floor_min": {
+            "anyOf": [
+              {
+                "maximum": 99,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "最低楼层；只算整段在范围内的 URA 5 层区间，放不下一整段时返回 cannot_query",
+            "title": "Floor Min"
+          },
+          "floor_max": {
+            "anyOf": [
+              {
+                "maximum": 99,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "最高楼层，规则同上",
+            "title": "Floor Max"
+          },
+          "months": {
+            "default": 12,
+            "description": "数据集最新月份往前数几个月，默认 12，最多 60",
+            "maximum": 60,
+            "minimum": 1,
+            "title": "Months",
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "title": "get_private_transactionsArguments"
+      }
+    },
+    {
+      "name": "get_private_rentals",
+      "description": "查新加坡私宅的租约（向 IRAS 申报印花税的租约，数据来自 URA Data Service，本库约最近 5 个季度）。地点只给一种：project（URA 项目名；用 resolve_location 候选里的 project，同名项目在多条街时同时给 street）、street（URA 街道名，AVE / AVENUE 等后缀视为相同）、lat + lon（如 resolve_location 候选的坐标）或 postcode，后两种配合 radius_m（默认 500，最多 3000，按项目坐标的直线距离）。项目名没有完全相同的匹配时返回 cannot_query 和 data.candidates，请让用户确认后用候选里的名称再查，不要自己挑一个。「LANDED HOUSING DEVELOPMENT」是 URA 对无项目名有地住宅的统称，必须带 street。半径查询找不到 URA 没给坐标的项目（多为新盘），notes 会写数量。筛选：property_type（non_landed / condo_apartment / ec / landed / terrace / semi_detached / detached；URA 租约不区分公寓和共管公寓）、bedrooms（卧室数列表，只有非有地住宅有）、面积（area_min/max_sqft 或 _sqm，按 URA 的面积区间整段落在范围内筛选；平方米和平方尺区间是 URA 各自的标签，不是换算，平方尺用 URA 的平方尺区间；二选一）。months 默认 12，窗口按数据集最新月份往前数。返回 {status, data, sources, notes}：ok / no_transactions / cannot_query。data 有总体汇总（笔数、中位月租、最低、最高）、by_bedroom_and_area_band（按物业类型 + 卧室数 + 面积段分组；n < 3 的分组 median_rent_sgd 为 null，照实说样本太少）和最多 50 条明细。URA 只给面积区间，不算每平方尺租金。租金是已申报租约的统计，不是租金估价。规则：先回答已知部分，缺什么再向用户补问；只用工具返回的数字，不估算、不补全；引用 sources 里的数据集名、源日期和链接，并附许可署名。",
+      "inputSchema": {
+        "properties": {
+          "project": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 私宅项目名，如 D'LEEDON",
+            "title": "Project"
+          },
+          "street": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 街道名；和 project 一起给时用来区分同名项目",
+            "title": "Street"
+          },
+          "lat": {
+            "anyOf": [
+              {
+                "maximum": 1.48,
+                "minimum": 1.13,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "纬度（WGS84），和 lon、radius_m 一起用",
+            "title": "Lat"
+          },
+          "lon": {
+            "anyOf": [
+              {
+                "maximum": 104.1,
+                "minimum": 103.55,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "经度（WGS84）",
+            "title": "Lon"
+          },
+          "postcode": {
+            "anyOf": [
+              {
+                "maxLength": 10,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "6 位邮编，和 radius_m 一起用",
+            "title": "Postcode"
+          },
+          "radius_m": {
+            "anyOf": [
+              {
+                "maximum": 3000,
+                "minimum": 50,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "半径（米），默认 500，最多 3000",
+            "title": "Radius M"
+          },
+          "property_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "non_landed",
+                  "condo_apartment",
+                  "ec",
+                  "landed",
+                  "terrace",
+                  "semi_detached",
+                  "detached"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "物业类型",
+            "title": "Property Type"
+          },
+          "bedrooms": {
+            "anyOf": [
+              {
+                "items": {
+                  "maximum": 10,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "卧室数，如 [2, 3]；只有非有地住宅有",
+            "title": "Bedrooms"
+          },
+          "area_min_sqft": {
+            "anyOf": [
+              {
+                "maximum": 100000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "面积（平方尺）",
+            "title": "Area Min Sqft"
+          },
+          "area_max_sqft": {
+            "anyOf": [
+              {
+                "maximum": 100000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "面积（平方尺）",
+            "title": "Area Max Sqft"
+          },
+          "area_min_sqm": {
+            "anyOf": [
+              {
+                "maximum": 10000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "面积（平方米）；和 sqft 二选一",
+            "title": "Area Min Sqm"
+          },
+          "area_max_sqm": {
+            "anyOf": [
+              {
+                "maximum": 10000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "面积（平方米）；和 sqft 二选一",
+            "title": "Area Max Sqm"
+          },
+          "months": {
+            "default": 12,
+            "description": "数据集最新月份往前数几个月，默认 12，最多 60",
+            "maximum": 60,
+            "minimum": 1,
+            "title": "Months",
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "title": "get_private_rentalsArguments"
+      }
+    },
+    {
+      "name": "get_private_price_trend",
+      "description": "新加坡私宅（共管公寓、公寓、EC、有地住宅）价格趋势，数据来自 URA Data Service（最近约 5 年）。不查 HDB（HDB 用 get_price_trend）。按季（quarter，默认 8 个季度，最多 20）或按年（year，默认 5 年，最多 6）给出每个周期的单单位成交笔数 n、中位价、中位 psf（price ÷ (area_sqm × 10.7639)）、最低价、最高价，按时间从早到晚。地点只收 project（URA 项目名；用 resolve_location 候选里的 project，同名项目在多条街时同时给 street）；项目名没有完全相同的匹配时返回 cannot_query 和 data.candidates，请让用户确认，不要自己挑一个。「LANDED HOUSING DEVELOPMENT」是 URA 对无项目名有地住宅的统称，必须带 street。可选 property_type（condo / apartment / ec / non_landed / landed / terrace / semi_detached / detached）和 sale_type（new_sale / sub_sale / resale）。返回两条序列：level=project（这个项目）和 level=district（同一 URA 邮区 + 同物业类型的所有项目，含本项目，只作背景参考）。回答时必须说明每个数字是哪一级，不能把邮区数字说成这个项目的；邮区不是规划区（URA 数据没有规划区）。项目在窗口内没有成交时返回 no_transactions，工具不会改成邮区级，也不要自己把邮区数字说成这个项目的。某周期 n < 3 时中位数为 null：照实说样本太少，不要估算或插值；min / max 是实际成交价。整批买卖（no_of_units > 1，总价）不计入 n、中位数、最低、最高，单独给 bulk_records_excluded。每个周期有 sale_type_counts（新售 / 次售 / 转售笔数）：新售和转售价格结构不同，组成变化会让中位数变动，比较相邻周期时要提醒；需要时用 sale_type 只看一种。窗口按数据集最新合约月份所在的季度 / 年往前数，不按今天；partial=true 表示该周期缺后面的月份；latest_month_unconfirmed=true 一律标在含最新月份的周期上：URA 成交登记有滞后，n 和中位数可能还会变，引用时要提醒。before_coverage=true 表示该周期早于数据集第一个月，n 不完整。psf 口径看每条序列的 psf_basis：strata 是分层楼面面积；land 是有地住宅的土地面积（不能和公寓 psf 比）；mixed（psf_suppressed=true）表示窗口内同时有土地面积和分层面积的成交，这条序列不给中位 psf，照 psf_note 告诉用户原因，只用中位总价和笔数，不要自己算或估 psf。URA 成交数据只有面积、没有卧室数：用户说「三房」时说明这一点，不要把面积换算成卧室数。中位数受当期成交组成（面积、楼层、户型、新售比例）影响，不是估价或预测，不给买卖建议。sources 每项有数据集名、文档链接、as_of（抓取日期，URA 不提供源更新时间）、data_latest_month、许可和署名，引用数字时附上。返回 {status, data, sources, notes}：ok / no_transactions / cannot_query（看 missing 和 data.candidates）。规则：先回答已知部分，缺什么再向用户补问；只用工具返回的数字，不估算、不补全；引用 sources 里的数据集名、源日期和链接，并附许可署名。",
+      "inputSchema": {
+        "properties": {
+          "project": {
+            "description": "URA 私宅项目名，如 D'LEEDON",
+            "maxLength": 120,
+            "title": "Project",
+            "type": "string"
+          },
+          "street": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 街道名；和 project 一起给时用来区分同名项目",
+            "title": "Street"
+          },
+          "property_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "condo",
+                  "apartment",
+                  "condo_apartment",
+                  "ec",
+                  "non_landed",
+                  "landed",
+                  "terrace",
+                  "semi_detached",
+                  "detached"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "物业类型",
+            "title": "Property Type"
+          },
+          "sale_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "new_sale",
+                  "sub_sale",
+                  "resale"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "只看一种销售类型；不填为全部",
+            "title": "Sale Type"
+          },
+          "granularity": {
+            "default": "quarter",
+            "description": "按季或按年，默认 quarter",
+            "enum": [
+              "quarter",
+              "year"
+            ],
+            "title": "Granularity",
+            "type": "string"
+          },
+          "periods": {
+            "anyOf": [
+              {
+                "maximum": 20,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "周期数：quarter 默认 8、最多 20；year 默认 5、最多 6",
+            "title": "Periods"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "type": "object",
+        "title": "get_private_price_trendArguments"
+      }
+    },
+    {
+      "name": "get_private_project_profile",
+      "description": "查一个 URA 私宅楼盘的主档和当前官方数据：稳定 project_id、规范项目名/街道、开发商（项目公司 developer，以及开发商项目页写的集团/品牌 developer_group，两者都有时写成「集团（项目公司）」）、物业类型、市场分部、邮区、地契、总套数、预计 TOP、字段级来源，以及开发商月报、Pipeline、成交摘要、租约摘要、开发商项目页写的竣工年份 completion_year、BCA 管理法团成立日 mcst_formed_on（项目在这一天或更早已完工，不是 TOP 日期）、URA 2019 总体规划的 planning_area / subzone / region、URA 项目季度中位租金 p25/median/p75（S$/平方尺/月），项目与全库截止月都明确的时间窗口和（样本足够时的）指示性毛收益率。只按规范化后完全相同的项目名 + 街道匹配，不自动模糊合并；没有唯一精确匹配时返回 cannot_query 和 data.candidates，必须让用户确认项目/街道后再查。developer_sales 的 median/lowest/highest 是 S$/sqft，不是总价；units_total（原始 unitsAvail）是项目总套数；没有成交的月份 URA 写 0，工具保留 raw_psf_values 但把 price_psf_available 标为 false，不能说成零元成交。rental_median 是项目季度非有地住宅分位数，不是每套每月总租，也没有卧室拆分；launched_but_unsold_units 只按同月已推出减已售计算，不等于实时可售库存。Pipeline 的预计 TOP 是年份不是实际竣工日；expectedTOPYear=na 表示开发商未同意披露。字段覆盖里明确列出当前官方源没有精确地址、邮编、户型、stack、逐单位库存、折扣、实际竣工等，不要猜测。字段优先用 URA 官方值，其次开发商项目页，最后 BCA（总套数来自 BCA 时是分层地契数，可能含商铺；两级管理法团的总法团、或地契数少于近 5 年成交里不同的已售单位数（按楼层段和面积区分）时不用，原因在 field_provenance.total_units.reason）；用的是哪个源看 field_provenance（来自开发商项目页的值带 source_urls，必须引用这些页面；合资各方页面写法不一致的字段留空并标 conflicting_developer_pages）。回答必须引用 sources 的数据集、抓取日期、链接和许可；开发商月报和成交登记可能滞后。返回 {status, data, sources, notes}：ok / cannot_query（看 missing 和 data.candidates）。只给事实统计，不是估价、预测或买卖建议。规则：先回答已知部分，缺什么再向用户补问；只用工具返回的数字，不估算、不补全；引用 sources 里的数据集名、源日期和链接，并附许可署名。",
+      "inputSchema": {
+        "properties": {
+          "project": {
+            "description": "URA 私宅项目名，如 D'LEEDON",
+            "maxLength": 120,
+            "title": "Project",
+            "type": "string"
+          },
+          "street": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 街道名；和 project 一起给时用来区分同名项目",
+            "title": "Street"
+          },
+          "months": {
+            "default": 12,
+            "description": "成交和租约各自按该项目最后一笔记录的月份往前数；响应同时给出全库最新月和同长度市场窗口，默认 12，最多 60",
+            "maximum": 60,
+            "minimum": 1,
+            "title": "Months",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "type": "object",
+        "title": "get_private_project_profileArguments"
+      }
+    },
+    {
+      "name": "screen_projects",
+      "description": "按条件筛选新加坡私宅项目（读预先汇总的项目卡片，市场窗口 = 成交数据最新月份往前 12 个月）。条件可组合：district（项目的 URA 邮区）、planning_area、region、market_segment（CCR / RCR / OCR）、property_type（项目有过这种类型的成交才算；排序和价格条件只用这种类型的成交，见 property_type_figures）、tenure、completed_within_years 或 completion_year_min/max（已建成年份：开发商页面或 MCST 成立年份，不是 TOP）、near_mrt（站名，如 TAMPINES）或 lat+lon（地点用 resolve_location 得到坐标）配 within_m（默认 500 米，直线距离）；只给 within_m 表示离任一地铁站出口不超过该距离；min_gross_yield_pct、selling_now（开发商还有已推出未售单位）、bedrooms（卧室数按 URA 最近 36 个月租约推出的面积段换算，覆盖至少 80% 的租约；notes 写明面积段，回答时必须告诉用户；列出在该面积段有成交的项目，少于 3 笔的中位数为空）、min/max_price、min/max_psf（中位价：给 bedrooms 时是该面积段的，给 property_type 时是该类型的；没有中位数的项目不参与价格条件，数量写在 notes）。URA 的无名有地住宅统称（LANDED HOUSING DEVELOPMENT 等）不算项目。sort：sales（默认，有地点时 distance）/ median_price / median_psf / gross_yield / mrt_distance / distance / completion_year / name；按某字段排序时没有该值的项目不列出，数量见 matched_without_sort_value；有地点条件时没有坐标的项目数见 without_coordinates。limit 默认 20、最多 200，data.total 是符合条件的总数。返回 {status, data, sources, notes}：ok / no_candidates（没有符合的项目）/ cannot_query（看 missing 和候选）。毛租金回报是指示性数字。开发商：developer 是 URA 给的项目公司，developer_group 是开发商项目页写的集团 / 品牌；回答时先写 developer_group，两者都有且不同时写成「集团（项目公司）」，两个都没有才说不知道。规则：先回答已知部分，缺什么再向用户补问；只用工具返回的数字，不估算、不补全；引用 sources 里的数据集名、源日期和链接，并附许可署名。",
+      "inputSchema": {
+        "properties": {
+          "district": {
+            "anyOf": [
+              {
+                "maxLength": 4,
+                "type": "string"
+              },
+              {
+                "items": {
+                  "maxLength": 4,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 邮区，如 \"15\"、\"D15\" 或 [\"09\", \"10\"]",
+            "title": "District"
+          },
+          "planning_area": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 规划区，如 BISHAN",
+            "title": "Planning Area"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "enum": [
+                  "central",
+                  "east",
+                  "north",
+                  "north_east",
+                  "west"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 区域",
+            "title": "Region"
+          },
+          "market_segment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "CCR",
+                  "RCR",
+                  "OCR"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 细分市场",
+            "title": "Market Segment"
+          },
+          "property_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "condo",
+                  "apartment",
+                  "condo_apartment",
+                  "ec",
+                  "non_landed",
+                  "landed",
+                  "terrace",
+                  "semi_detached",
+                  "detached"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "物业类型",
+            "title": "Property Type"
+          },
+          "tenure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "freehold",
+                  "999_year",
+                  "leasehold_under_900",
+                  "leasehold"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "地契：freehold / 999_year（租期 ≥900 年）/ leasehold_under_900（<900 年，大多是 99 年）/ leasehold（全部有期限）",
+            "title": "Tenure"
+          },
+          "completed_within_years": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "最近 N 年内建成（按新加坡时间的今年）",
+            "title": "Completed Within Years"
+          },
+          "completion_year_min": {
+            "anyOf": [
+              {
+                "maximum": 2100,
+                "minimum": 1900,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Completion Year Min"
+          },
+          "completion_year_max": {
+            "anyOf": [
+              {
+                "maximum": 2100,
+                "minimum": 1900,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Completion Year Max"
+          },
+          "near_mrt": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "地铁 / 轻轨站名，如 TAMPINES；和 within_m 一起用",
+            "title": "Near Mrt"
+          },
+          "lat": {
+            "anyOf": [
+              {
+                "maximum": 1.48,
+                "minimum": 1.13,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "纬度（WGS84），和 lon、radius_m 一起用",
+            "title": "Lat"
+          },
+          "lon": {
+            "anyOf": [
+              {
+                "maximum": 104.1,
+                "minimum": 103.55,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "经度（WGS84）",
+            "title": "Lon"
+          },
+          "within_m": {
+            "anyOf": [
+              {
+                "maximum": 3000,
+                "minimum": 50,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "直线距离上限（米）；配 near_mrt 或 lat/lon（默认 500），单独给时是离任一地铁站出口的距离",
+            "title": "Within M"
+          },
+          "min_gross_yield_pct": {
+            "anyOf": [
+              {
+                "maximum": 20,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "最低毛租金回报（%）",
+            "title": "Min Gross Yield Pct"
+          },
+          "selling_now": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "true：开发商还有已推出未售单位的项目",
+            "title": "Selling Now"
+          },
+          "bedrooms": {
+            "anyOf": [
+              {
+                "maximum": 10,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "卧室数（非有地住宅），按 URA 最近 36 个月租约推出的面积段换算",
+            "title": "Bedrooms"
+          },
+          "min_price": {
+            "anyOf": [
+              {
+                "maximum": 1000000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "新元",
+            "title": "Min Price"
+          },
+          "max_price": {
+            "anyOf": [
+              {
+                "maximum": 1000000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "新元",
+            "title": "Max Price"
+          },
+          "min_psf": {
+            "anyOf": [
+              {
+                "maximum": 100000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "新元每平方尺",
+            "title": "Min Psf"
+          },
+          "max_psf": {
+            "anyOf": [
+              {
+                "maximum": 100000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "新元每平方尺",
+            "title": "Max Psf"
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sales",
+                  "median_price",
+                  "median_psf",
+                  "gross_yield",
+                  "mrt_distance",
+                  "distance",
+                  "completion_year",
+                  "name"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "排序字段",
+            "title": "Sort"
+          },
+          "order": {
+            "anyOf": [
+              {
+                "enum": [
+                  "asc",
+                  "desc"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "升序 / 降序；不填按排序字段的默认方向",
+            "title": "Order"
+          },
+          "limit": {
+            "default": 20,
+            "description": "最多返回几个项目，默认 20",
+            "maximum": 200,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "title": "screen_projectsArguments"
+      }
+    },
+    {
+      "name": "compare_projects",
+      "description": "把 2–5 个私宅项目放在同一个窗口里比较：成交笔数、中位价、中位 psf（含口径）、最低最高、新售 / 次售 / 转售笔数、中位月租、毛租金回报，以及地契、建成年份、总户数、开发商、最近地铁站、已推出未售。months 默认 12、最多 60；窗口按数据集最新月份往前数，所有项目 / 镇同一个窗口，不按今天。每个项目的 window 相同。项目名没有唯一匹配时返回 cannot_query 和 data.unresolved 的候选，请用户确认后再查。返回 {status, data, sources, notes}。开发商：developer 是 URA 给的项目公司，developer_group 是开发商项目页写的集团 / 品牌；回答时先写 developer_group，两者都有且不同时写成「集团（项目公司）」，两个都没有才说不知道。规则：先回答已知部分，缺什么再向用户补问；只用工具返回的数字，不估算、不补全；引用 sources 里的数据集名、源日期和链接，并附许可署名。",
+      "inputSchema": {
+        "properties": {
+          "projects": {
+            "description": "2–5 个 URA 项目名（或 project_id）",
+            "items": {
+              "maxLength": 120,
+              "type": "string"
+            },
+            "maxItems": 5,
+            "minItems": 2,
+            "title": "Projects",
+            "type": "array"
+          },
+          "months": {
+            "default": 12,
+            "description": "窗口月数：数据集最新月份往前数",
+            "maximum": 60,
+            "minimum": 1,
+            "title": "Months",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "projects"
+        ],
+        "type": "object",
+        "title": "compare_projectsArguments"
+      }
+    },
+    {
+      "name": "screen_hdb_towns",
+      "description": "按房型筛选 HDB 镇：窗口内转售笔数、中位价、中位 psf、最低最高。flat_type 只接受 HDB 官方房型（三房等说法先确认）。median_price_below 严格小于，median_price_from 大于等于。months 默认 12；窗口按数据集最新月份往前数，所有项目 / 镇同一个窗口，不按今天。sort：median_price（默认）/ median_psf / sales / town。按价格筛选或排序时，少于 3 笔、没有中位数的镇列在 data.towns_without_median。返回 data.towns。规则：先回答已知部分，缺什么再向用户补问；只用工具返回的数字，不估算、不补全；引用 sources 里的数据集名、源日期和链接，并附许可署名。",
+      "inputSchema": {
+        "properties": {
+          "flat_type": {
+            "description": "已和用户确认的 HDB 官方房型：1 ROOM / 2 ROOM / 3 ROOM / 4 ROOM / 5 ROOM / EXECUTIVE / MULTI-GENERATION",
+            "maxLength": 30,
+            "title": "Flat Type",
+            "type": "string"
+          },
+          "months": {
+            "default": 12,
+            "description": "窗口月数：数据集最新月份往前数",
+            "maximum": 60,
+            "minimum": 1,
+            "title": "Months",
+            "type": "integer"
+          },
+          "median_price_below": {
+            "anyOf": [
+              {
+                "maximum": 1000000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "新元",
+            "title": "Median Price Below"
+          },
+          "median_price_from": {
+            "anyOf": [
+              {
+                "maximum": 1000000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "新元",
+            "title": "Median Price From"
+          },
+          "sort": {
+            "default": "median_price",
+            "description": "排序字段，默认 median_price",
+            "enum": [
+              "median_price",
+              "median_psf",
+              "sales",
+              "town"
+            ],
+            "title": "Sort",
+            "type": "string"
+          },
+          "order": {
+            "anyOf": [
+              {
+                "enum": [
+                  "asc",
+                  "desc"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "升序 / 降序；不填按排序字段的默认方向",
+            "title": "Order"
+          },
+          "limit": {
+            "default": 30,
+            "description": "最多返回几个镇，默认 30",
+            "maximum": 50,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "flat_type"
+        ],
+        "type": "object",
+        "title": "screen_hdb_townsArguments"
+      }
+    },
+    {
+      "name": "compare_hdb_towns",
+      "description": "把 2–5 个 HDB 镇的同一房型放在同一个窗口比较：窗口笔数、中位价、中位 psf、最低最高，加逐月笔数和中位价。flat_type 只接受 HDB 官方房型。months 默认 12；窗口按数据集最新月份往前数，所有项目 / 镇同一个窗口，不按今天。返回 data.towns。规则：先回答已知部分，缺什么再向用户补问；只用工具返回的数字，不估算、不补全；引用 sources 里的数据集名、源日期和链接，并附许可署名。",
+      "inputSchema": {
+        "properties": {
+          "towns": {
+            "description": "2–5 个 HDB 镇名，如 TAMPINES",
+            "items": {
+              "maxLength": 40,
+              "type": "string"
+            },
+            "maxItems": 5,
+            "minItems": 2,
+            "title": "Towns",
+            "type": "array"
+          },
+          "flat_type": {
+            "description": "已和用户确认的 HDB 官方房型：1 ROOM / 2 ROOM / 3 ROOM / 4 ROOM / 5 ROOM / EXECUTIVE / MULTI-GENERATION",
+            "maxLength": 30,
+            "title": "Flat Type",
+            "type": "string"
+          },
+          "months": {
+            "default": 12,
+            "description": "窗口月数：数据集最新月份往前数",
+            "maximum": 60,
+            "minimum": 1,
+            "title": "Months",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "towns",
+          "flat_type"
+        ],
+        "type": "object",
+        "title": "compare_hdb_townsArguments"
+      }
+    },
+    {
+      "name": "market_top_transactions",
+      "description": "私宅市场报告：窗口内最贵的单单位成交。order=psf（默认，只比同一种面积口径：有地类型比土地面积，其余比分层面积）或 price。可按 district / planning_area / market_segment / property_type / sale_type 过滤；district / market_segment 按每笔成交自己登记的邮区和细分市场筛选（不是项目的邮区列表）。months 默认 1（数据集最新月份），limit 默认 10、最多 50。返回 data.transactions（含楼层区间，没有单位号）。end_month（YYYY-MM）选窗口的最后一个月，问某个具体月份时用它，不要用更长的 months 再自己筛。规则：先回答已知部分，缺什么再向用户补问；只用工具返回的数字，不估算、不补全；引用 sources 里的数据集名、源日期和链接，并附许可署名。",
+      "inputSchema": {
+        "properties": {
+          "district": {
+            "anyOf": [
+              {
+                "maxLength": 4,
+                "type": "string"
+              },
+              {
+                "items": {
+                  "maxLength": 4,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 邮区，如 \"15\"、\"D15\" 或 [\"09\", \"10\"]",
+            "title": "District"
+          },
+          "planning_area": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 规划区，如 BISHAN",
+            "title": "Planning Area"
+          },
+          "market_segment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "CCR",
+                  "RCR",
+                  "OCR"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 细分市场",
+            "title": "Market Segment"
+          },
+          "property_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "condo",
+                  "apartment",
+                  "condo_apartment",
+                  "ec",
+                  "non_landed",
+                  "landed",
+                  "terrace",
+                  "semi_detached",
+                  "detached"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "物业类型",
+            "title": "Property Type"
+          },
+          "sale_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "new_sale",
+                  "sub_sale",
+                  "resale"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "销售类型",
+            "title": "Sale Type"
+          },
+          "months": {
+            "default": 1,
+            "description": "窗口月数：数据集最新月份往前数",
+            "maximum": 60,
+            "minimum": 1,
+            "title": "Months",
+            "type": "integer"
+          },
+          "order": {
+            "default": "psf",
+            "description": "psf（默认）或总价",
+            "enum": [
+              "psf",
+              "price"
+            ],
+            "title": "Order",
+            "type": "string"
+          },
+          "limit": {
+            "default": 10,
+            "description": "最多返回几条，默认 10",
+            "maximum": 50,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "end_month": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "窗口的最后一个月 YYYY-MM（可选）：问「上个月」「2026 年 11 月」时填这个月，months=1 就只看这一个月；不填 = 数据集最新月份；不能晚于数据集最新月份",
+            "title": "End Month"
+          }
+        },
+        "type": "object",
+        "title": "market_top_transactionsArguments"
+      }
+    },
+    {
+      "name": "market_trend",
+      "description": "私宅市场（全岛或某邮区 / 规划区 / 细分市场，可加 property_type、sale_type）按季或按年的成交笔数、中位价、中位 psf。quarter 默认 8、最多 20；year 默认 5、最多 6。窗口的最后一期含数据集最新月份（登记滞后，可能不完整）。窗口内同时有土地面积和分层面积的成交时不给 psf（psf_suppressed），请加 property_type。district / market_segment 按每笔成交自己登记的邮区和细分市场筛选（不是项目的邮区列表）。返回 data.periods。规则：先回答已知部分，缺什么再向用户补问；只用工具返回的数字，不估算、不补全；引用 sources 里的数据集名、源日期和链接，并附许可署名。",
+      "inputSchema": {
+        "properties": {
+          "district": {
+            "anyOf": [
+              {
+                "maxLength": 4,
+                "type": "string"
+              },
+              {
+                "items": {
+                  "maxLength": 4,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 邮区，如 \"15\"、\"D15\" 或 [\"09\", \"10\"]",
+            "title": "District"
+          },
+          "planning_area": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 规划区，如 BISHAN",
+            "title": "Planning Area"
+          },
+          "market_segment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "CCR",
+                  "RCR",
+                  "OCR"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 细分市场",
+            "title": "Market Segment"
+          },
+          "property_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "condo",
+                  "apartment",
+                  "condo_apartment",
+                  "ec",
+                  "non_landed",
+                  "landed",
+                  "terrace",
+                  "semi_detached",
+                  "detached"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "物业类型",
+            "title": "Property Type"
+          },
+          "sale_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "new_sale",
+                  "sub_sale",
+                  "resale"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "销售类型",
+            "title": "Sale Type"
+          },
+          "granularity": {
+            "default": "quarter",
+            "description": "按季或按年，默认 quarter",
+            "enum": [
+              "quarter",
+              "year"
+            ],
+            "title": "Granularity",
+            "type": "string"
+          },
+          "periods": {
+            "anyOf": [
+              {
+                "maximum": 20,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "周期数：quarter 默认 8、最多 20；year 默认 5、最多 6",
+            "title": "Periods"
+          }
+        },
+        "type": "object",
+        "title": "market_trendArguments"
+      }
+    },
+    {
+      "name": "market_most_traded",
+      "description": "私宅市场报告：窗口内单单位成交笔数最多的项目（不含 URA 的无名有地住宅统称），带窗口中位价和中位 psf。months 默认 3；可按 district / planning_area / market_segment / property_type / sale_type 过滤；district / market_segment 按每笔成交自己登记的邮区和细分市场筛选（不是项目的邮区列表）。limit 默认 10、最多 50。返回 data.projects。end_month（YYYY-MM）选窗口的最后一个月，问某个具体月份时用它，不要用更长的 months 再自己筛。规则：先回答已知部分，缺什么再向用户补问；只用工具返回的数字，不估算、不补全；引用 sources 里的数据集名、源日期和链接，并附许可署名。",
+      "inputSchema": {
+        "properties": {
+          "months": {
+            "default": 3,
+            "description": "窗口月数：数据集最新月份往前数",
+            "maximum": 60,
+            "minimum": 1,
+            "title": "Months",
+            "type": "integer"
+          },
+          "district": {
+            "anyOf": [
+              {
+                "maxLength": 4,
+                "type": "string"
+              },
+              {
+                "items": {
+                  "maxLength": 4,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 邮区，如 \"15\"、\"D15\" 或 [\"09\", \"10\"]",
+            "title": "District"
+          },
+          "planning_area": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 规划区，如 BISHAN",
+            "title": "Planning Area"
+          },
+          "market_segment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "CCR",
+                  "RCR",
+                  "OCR"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 细分市场",
+            "title": "Market Segment"
+          },
+          "property_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "condo",
+                  "apartment",
+                  "condo_apartment",
+                  "ec",
+                  "non_landed",
+                  "landed",
+                  "terrace",
+                  "semi_detached",
+                  "detached"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "物业类型",
+            "title": "Property Type"
+          },
+          "sale_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "new_sale",
+                  "sub_sale",
+                  "resale"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "销售类型",
+            "title": "Sale Type"
+          },
+          "limit": {
+            "default": 10,
+            "description": "最多返回几条，默认 10",
+            "maximum": 50,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "end_month": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "窗口的最后一个月 YYYY-MM（可选）：问「上个月」「2026 年 11 月」时填这个月，months=1 就只看这一个月；不填 = 数据集最新月份；不能晚于数据集最新月份",
+            "title": "End Month"
+          }
+        },
+        "type": "object",
+        "title": "market_most_tradedArguments"
+      }
+    },
+    {
+      "name": "market_new_sales",
+      "description": "私宅市场报告：窗口内各项目的新售（开发商卖出）登记记录数、单位数、中位价，加 URA 开发商销售数据里的已推出未售（该数据按项目最近一期，月份和成交不同，见 developer_sales_month）。months 默认 1（数据集最新月份）；可按 district / planning_area / market_segment 过滤；district / market_segment 按每笔成交自己登记的邮区和细分市场筛选（不是项目的邮区列表）。不含 URA 的无名有地住宅统称；limit 默认 10、最多 50。返回 data.projects。end_month（YYYY-MM）选窗口的最后一个月，问某个具体月份时用它，不要用更长的 months 再自己筛。开发商：developer 是 URA 给的项目公司，developer_group 是开发商项目页写的集团 / 品牌；回答时先写 developer_group，两者都有且不同时写成「集团（项目公司）」，两个都没有才说不知道。规则：先回答已知部分，缺什么再向用户补问；只用工具返回的数字，不估算、不补全；引用 sources 里的数据集名、源日期和链接，并附许可署名。",
+      "inputSchema": {
+        "properties": {
+          "months": {
+            "default": 1,
+            "description": "窗口月数：数据集最新月份往前数",
+            "maximum": 60,
+            "minimum": 1,
+            "title": "Months",
+            "type": "integer"
+          },
+          "district": {
+            "anyOf": [
+              {
+                "maxLength": 4,
+                "type": "string"
+              },
+              {
+                "items": {
+                  "maxLength": 4,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 邮区，如 \"15\"、\"D15\" 或 [\"09\", \"10\"]",
+            "title": "District"
+          },
+          "planning_area": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 规划区，如 BISHAN",
+            "title": "Planning Area"
+          },
+          "market_segment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "CCR",
+                  "RCR",
+                  "OCR"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "URA 细分市场",
+            "title": "Market Segment"
+          },
+          "limit": {
+            "default": 10,
+            "description": "最多返回几条，默认 10",
+            "maximum": 50,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "end_month": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "窗口的最后一个月 YYYY-MM（可选）：问「上个月」「2026 年 11 月」时填这个月，months=1 就只看这一个月；不填 = 数据集最新月份；不能晚于数据集最新月份",
+            "title": "End Month"
+          }
+        },
+        "type": "object",
+        "title": "market_new_salesArguments"
+      }
+    },
+    {
+      "name": "calc_stamp_duty",
+      "description": "新加坡住宅购买的印花税估算：买方印花税 BSD（按 IRAS 住宅累进分档）+ 额外买方印花税 ABSD（按买家身份和已拥有的新加坡住宅数）。只适用于住宅购买；不含卖方印花税 SSD、按揭印花税、律师费，不做非住宅 / 混合用途分摊，不适用于开发商和信托。输入：price 成交价（新元，数字或 \"1,500,000\" / \"S$1,500,000\"，最多 2 位小数）；market_value 市场价值（可选，同样格式；IRAS 按成交价和市场价值的较高者计税）；buyers 每位买家一项：profile（SC 公民 / SPR 永久居民 / foreigner 外国人 / entity 非开发商实体）和 properties_owned（这次购买之前已拥有几套新加坡住宅：0、1、2 或以上；部分产权、联名都算一套，海外房产不算；entity 可不填）。联名购买要列出全部买家：工具取其中最高的 ABSD 税率，按整个房产价值计算。purchase_date（YYYY-MM-DD，可选，默认今天）：IRAS 的购买日期指接受购房期权（OTP）、签买卖合同（S&P）等日期中最早的一个；按这一天选当时生效的税率，最早 2013-01-12，最晚今天起 12 个月。不知道买家身份或已有住宅数时先问用户，不要假设是第一套或是公民。回答时必须：说明这是估算、不是 IRAS 评税结果；分别写明 BSD 税率的生效日期（data.bsd.rule_valid_from）和 ABSD 税率的生效日期（data.absd.rule_valid_from）——两者调整日期不同，不要合并成一个日期；BSD 的 rule_valid_from 为 null 时说「2018-02-20 之前的税率」；并附 sources 里的 IRAS 链接；建议用户以 IRAS 印花税计算器或律师核算为准。可按 data.bsd.tiers 列出分档明细。notes 里的减免 / 退税提示（已婚夫妻首套全免、第二套卖旧退税、55 岁以上单身 SC、HDB 组屋、FTA 国民）都没有计入金额，只能说「可能符合，需向 IRAS 确认」，不能说已减免。不给购买建议：不评论该不该买、用谁的名义买、怎样安排产权来少交 ABSD。返回 {status, data, sources, notes}：ok / cannot_query（看 missing：price、market_value、buyers、profile、properties_owned、purchase_date；缺什么就向用户补问）。规则：先回答已知部分，缺什么再补问；只用工具返回的数字，不估算、不补全。",
+      "inputSchema": {
+        "properties": {
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "maxLength": 30,
+                "type": "string"
+              }
+            ],
+            "description": "成交价（新元）：数字，或 \"1,500,000\" / \"S$1,500,000\" 这样的文字；最多 2 位小数",
+            "title": "Price"
+          },
+          "buyers": {
+            "description": "全部买家（联名时列出每一位）",
+            "items": {
+              "$ref": "#/$defs/Buyer"
+            },
+            "maxItems": 6,
+            "minItems": 1,
+            "title": "Buyers",
+            "type": "array"
+          },
+          "market_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "maxLength": 30,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "市场价值（新元，可选，格式同 price）；高于成交价时按市场价值计税",
+            "title": "Market Value"
+          },
+          "purchase_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "购买日期 YYYY-MM-DD：接受 OTP、签 S&P 等日期中最早的一个（IRAS 定义）；可选，默认今天（新加坡时间）",
+            "title": "Purchase Date"
+          }
+        },
+        "required": [
+          "price",
+          "buyers"
+        ],
+        "type": "object",
+        "$defs": {
+          "Buyer": {
+            "properties": {
+              "profile": {
+                "description": "SC 新加坡公民 / SPR 永久居民 / foreigner 外国人 / entity 非开发商实体（以购买当天的身份为准）",
+                "enum": [
+                  "SC",
+                  "SPR",
+                  "foreigner",
+                  "entity"
+                ],
+                "title": "Profile",
+                "type": "string"
+              },
+              "properties_owned": {
+                "anyOf": [
+                  {
+                    "maximum": 99,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "这次购买之前已拥有的新加坡住宅数（0、1、2 或以上；部分产权、联名都算）。个人必填，entity 可不填",
+                "title": "Properties Owned"
+              }
+            },
+            "required": [
+              "profile"
+            ],
+            "title": "Buyer",
+            "type": "object"
+          }
+        },
+        "title": "calc_stamp_dutyArguments"
+      }
+    },
+    {
+      "name": "lookup_stamp_duty_rules",
+      "description": "查新加坡住宅现行 ABSD 完整税率表和 IRAS 官方自由贸易协定（FTA）ABSD 减免名单。返回每位买家身份（SC / SPR / foreigner / entity）按已拥有 0、1、2 套及以上住宅的 `rate_pct`，以及冰岛、列支敦士登、挪威、瑞士的国民和永久居民、美国国民可享与 SC 相同印花税待遇的结构化规则。FTA 减免不是自动的，需通过 myTax Portal 申请；本工具不判断某个人是否符合条件，也不计算具体房产税额。需要具体价格和买家身份的税额时用 calc_stamp_duty。`as_of` 可选 YYYY-MM-DD，默认今天，按该日期选 ABSD 规则。回答规则数字时说明 `data.rule_valid_from`、规则表版本和 sources 的 IRAS 页面。返回 {status, data, sources, notes}：ok / cannot_query。先回答已知部分，缺什么再补问；不估算、不补全。",
+      "inputSchema": {
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "可选日期 YYYY-MM-DD；默认今天，按该日期选已核实的 ABSD 税率",
+            "title": "As Of"
+          }
+        },
+        "type": "object",
+        "title": "lookup_stamp_duty_rulesArguments"
+      }
+    },
+    {
+      "name": "calc_mortgage_affordability",
+      "description": "按 MAS 规则确定性计算新加坡家庭买房的可承担月供和最高贷款额，并计算卖房前的可用回笼。HDB 和新 EC 同时检查 MSR 30% 与 TDSR 55%；private 只检查 TDSR 55%。物业贷款月供全部计入 MSR，全部债务计入 TDSR；住宅贷款按 4% 年利率压力测试，使用给定 term_months 反推最高贷款。输入 gross monthly income、现有非物业月债、现有物业贷款月供、物业类型；卖出计算可选售价、剩余贷款、CPF OA 已用本金和应计利息。输出 affordability.max_monthly_payment_sgd、max_loan_sgd，以及 sale_proceeds 的售价减贷款、CPF 退款后金额。`data.rule_table` 把这次计算使用的法定参数逐项列出，可用 `msr_pct`、`tdsr_pct`、`stress_test_rate_pct`、`ec_income_ceiling_sgd` 登记并引用；这些参数各自对应 sources 里的 MAS 或 MND/HDB 出处。CPF 本金和应计利息退回 CPF，不是可用现金；未给齐 CPF 两项时，不输出扣 CPF 后的金额。新 EC 另给默认 S$16,000 家庭月入顶线提示，并注明 2026-08-24 起新招标项目可能适用 S$18,000，需核对具体项目。这是服务能力上限，不是贷款批准；不含 LTV、信用、年龄、项目限制、律师费、经纪费和税费。佣金、奖金、租金收入通常要 haircut，回答时提醒用户。返回 {status, data, sources, notes}：ok / cannot_query（看 missing）。先回答已知部分，缺什么再补问；不估算、不补全。",
+      "inputSchema": {
+        "properties": {
+          "monthly_income_sgd": {
+            "description": "家庭税前 gross monthly income（新元）",
+            "exclusiveMinimum": 0,
+            "maximum": 10000000,
+            "title": "Monthly Income Sgd",
+            "type": "number"
+          },
+          "property_type": {
+            "description": "hdb / new_ec / private；new_ec 指尚未满 MOP、从开发商购买的新 EC",
+            "enum": [
+              "hdb",
+              "new_ec",
+              "private"
+            ],
+            "title": "Property Type",
+            "type": "string"
+          },
+          "existing_debt_payments_sgd": {
+            "default": 0,
+            "description": "现有非物业月债（信用卡、车贷、个人贷款等），默认 0",
+            "maximum": 10000000,
+            "minimum": 0,
+            "title": "Existing Debt Payments Sgd",
+            "type": "number"
+          },
+          "existing_property_loan_payments_sgd": {
+            "default": 0,
+            "description": "现有全部物业贷款的每月还款，默认 0",
+            "maximum": 10000000,
+            "minimum": 0,
+            "title": "Existing Property Loan Payments Sgd",
+            "type": "number"
+          },
+          "term_months": {
+            "default": 300,
+            "description": "贷款总月数，默认 300；不按年龄或项目自动改变",
+            "maximum": 420,
+            "minimum": 1,
+            "title": "Term Months",
+            "type": "integer"
+          },
+          "sale_price_sgd": {
+            "anyOf": [
+              {
+                "maximum": 10000000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "计划卖出旧房的售价；与剩余贷款一起填",
+            "title": "Sale Price Sgd"
+          },
+          "outstanding_loan_sgd": {
+            "anyOf": [
+              {
+                "maximum": 10000000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "旧房剩余贷款；与售价一起填",
+            "title": "Outstanding Loan Sgd"
+          },
+          "cpf_principal_used_sgd": {
+            "anyOf": [
+              {
+                "maximum": 10000000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "旧房已用的 CPF OA 本金（含可退 grant）",
+            "title": "Cpf Principal Used Sgd"
+          },
+          "cpf_accrued_interest_sgd": {
+            "anyOf": [
+              {
+                "maximum": 10000000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "旧房用 CPF 的应计利息",
+            "title": "Cpf Accrued Interest Sgd"
+          }
+        },
+        "required": [
+          "monthly_income_sgd",
+          "property_type"
+        ],
+        "type": "object",
+        "title": "calc_mortgage_affordabilityArguments"
+      }
+    },
+    {
+      "name": "create_listing_draft",
+      "description": "新建一条房源草稿（只建草稿，不会发布）。有 project_id 时会从数据层补地契、竣工年份和规划区（不覆盖经纪给的值）， 并给出与项目近期中位尺价的对比提示。不填幂等键时，24 小时内参数完全相同的重试不会重复建草稿。这里写的描述自动标为 AI 撰写。返回草稿和 confirm_url。",
+      "inputSchema": {
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sale",
+                  "rent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "sale 出售 / rent 出租",
+            "title": "Kind"
+          },
+          "property_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "hdb",
+                  "condo",
+                  "apartment",
+                  "ec",
+                  "terrace",
+                  "semi_detached",
+                  "detached"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "房产类型",
+            "title": "Property Type"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "数据层私宅项目 id（prj_ 开头，来自 get_private_project_profile）；有就填",
+            "title": "Project Id"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "街道和门牌号（block 号）；绝不要写单位号（单位号放 unit_no）：地址或描述里有单位号就无法发布",
+            "title": "Address"
+          },
+          "postal_code": {
+            "anyOf": [
+              {
+                "maxLength": 6,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "6 位邮编",
+            "title": "Postal Code"
+          },
+          "floor_band": {
+            "anyOf": [
+              {
+                "maxLength": 9,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "楼层段，如 06-10（公开显示的是楼层段）",
+            "title": "Floor Band"
+          },
+          "unit_no": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "单位号，如 #12-34（私密：只存档，从不公开）",
+            "title": "Unit No"
+          },
+          "area_sqft": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 200000,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "面积（平方英尺）",
+            "title": "Area Sqft"
+          },
+          "bedrooms": {
+            "anyOf": [
+              {
+                "maximum": 50,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Bedrooms"
+          },
+          "bathrooms": {
+            "anyOf": [
+              {
+                "maximum": 50,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Bathrooms"
+          },
+          "price_sgd": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 10000000000,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "价格（新币；出租为月租）",
+            "title": "Price Sgd"
+          },
+          "tenure": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Tenure"
+          },
+          "completion_year": {
+            "anyOf": [
+              {
+                "maximum": 2100,
+                "minimum": 1900,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Completion Year"
+          },
+          "planning_area": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Planning Area"
+          },
+          "descriptions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "maxLength": 6000,
+                  "type": "string"
+                },
+                "maxProperties": 8,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "房源描述，键是语言标签（如 en、zh），值是该语言的原文",
+            "title": "Descriptions"
+          },
+          "ai_labels": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "const": true,
+                  "type": "boolean"
+                },
+                "maxProperties": 40,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "标记 AI 写的字段：字段名、media 或 descriptions.<语言标签> -> true。只能标 true、不能取消（取消只能由经纪本人在 Studio 里做）；这里写入或改动的每种语言的描述都会自动标为 AI 撰写",
+            "title": "Ai Labels"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 8,
+                "pattern": "^[A-Za-z0-9_.:-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "幂等键：重试时用同一个键。不填时按这个连接、经纪账号和参数自动生成：24 小时内参数完全相同的调用只会建一条草稿（返回同一条），过了 24 小时视为新草稿",
+            "title": "Idempotency Key"
+          }
+        },
+        "type": "object",
+        "title": "create_listing_draftArguments"
+      }
+    },
+    {
+      "name": "update_listing_draft",
+      "description": "修改一条草稿的字段（只改给出的字段；只能改 status=draft 的房源，已提交或已发布的请经纪在 Studio 里改）。 这里写入或改动的描述自动标为 AI 撰写；AI 标记只能加、不能取消。",
+      "inputSchema": {
+        "properties": {
+          "listing_id": {
+            "maxLength": 48,
+            "minLength": 5,
+            "pattern": "^lst_[a-z0-9]+$",
+            "title": "Listing Id",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sale",
+                  "rent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "sale 出售 / rent 出租",
+            "title": "Kind"
+          },
+          "property_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "hdb",
+                  "condo",
+                  "apartment",
+                  "ec",
+                  "terrace",
+                  "semi_detached",
+                  "detached"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "房产类型",
+            "title": "Property Type"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "数据层私宅项目 id（prj_ 开头，来自 get_private_project_profile）；有就填",
+            "title": "Project Id"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "街道和门牌号（block 号）；绝不要写单位号（单位号放 unit_no）：地址或描述里有单位号就无法发布",
+            "title": "Address"
+          },
+          "postal_code": {
+            "anyOf": [
+              {
+                "maxLength": 6,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "6 位邮编",
+            "title": "Postal Code"
+          },
+          "floor_band": {
+            "anyOf": [
+              {
+                "maxLength": 9,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "楼层段，如 06-10（公开显示的是楼层段）",
+            "title": "Floor Band"
+          },
+          "unit_no": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "单位号，如 #12-34（私密：只存档，从不公开）",
+            "title": "Unit No"
+          },
+          "area_sqft": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 200000,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "面积（平方英尺）",
+            "title": "Area Sqft"
+          },
+          "bedrooms": {
+            "anyOf": [
+              {
+                "maximum": 50,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Bedrooms"
+          },
+          "bathrooms": {
+            "anyOf": [
+              {
+                "maximum": 50,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Bathrooms"
+          },
+          "price_sgd": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 10000000000,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "价格（新币；出租为月租）",
+            "title": "Price Sgd"
+          },
+          "tenure": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Tenure"
+          },
+          "completion_year": {
+            "anyOf": [
+              {
+                "maximum": 2100,
+                "minimum": 1900,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Completion Year"
+          },
+          "planning_area": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Planning Area"
+          },
+          "descriptions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "maxLength": 6000,
+                  "type": "string"
+                },
+                "maxProperties": 8,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "房源描述，键是语言标签（如 en、zh），值是该语言的原文",
+            "title": "Descriptions"
+          },
+          "ai_labels": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "const": true,
+                  "type": "boolean"
+                },
+                "maxProperties": 40,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "标记 AI 写的字段：字段名、media 或 descriptions.<语言标签> -> true。只能标 true、不能取消（取消只能由经纪本人在 Studio 里做）；这里写入或改动的每种语言的描述都会自动标为 AI 撰写",
+            "title": "Ai Labels"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 8,
+                "pattern": "^[A-Za-z0-9_.:-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "幂等键：同一个写操作重试时用同一个键（不填则每次视为新操作）",
+            "title": "Idempotency Key"
+          }
+        },
+        "required": [
+          "listing_id"
+        ],
+        "type": "object",
+        "title": "update_listing_draftArguments"
+      }
+    },
+    {
+      "name": "add_listing_media",
+      "description": "把经纪素材库里自己上传的一张照片或一段视频附到草稿上（只接受 asset_id，不能上传文件）。版权声明由经纪在 Studio 里做。",
+      "inputSchema": {
+        "properties": {
+          "listing_id": {
+            "maxLength": 48,
+            "minLength": 5,
+            "pattern": "^lst_[a-z0-9]+$",
+            "title": "Listing Id",
+            "type": "string"
+          },
+          "asset_id": {
+            "description": "经纪素材库里照片或视频的 asset_id",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "排序位置",
+            "title": "Position"
+          },
+          "ai_edited": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "这张照片或视频经过 AI 修改就填 true（只能填 true；没有经过 AI 修改由经纪本人在 Studio 里标）",
+            "title": "Ai Edited"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 8,
+                "pattern": "^[A-Za-z0-9_.:-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "幂等键：同一个写操作重试时用同一个键（不填则每次视为新操作）",
+            "title": "Idempotency Key"
+          }
+        },
+        "required": [
+          "listing_id",
+          "asset_id"
+        ],
+        "type": "object",
+        "title": "add_listing_mediaArguments"
+      }
+    },
+    {
+      "name": "list_my_listings",
+      "description": "列出经纪自己的房源（最近更新的在前）：状态、是否需要重新确认在售（needs_reconfirm）、confirm_url。",
+      "inputSchema": {
+        "properties": {},
+        "type": "object",
+        "title": "list_my_listingsArguments"
+      }
+    },
+    {
+      "name": "get_listing",
+      "description": "查看经纪自己的一条房源：全部字段、字段来源、数据层提示、照片视频、业主同意是否仍有效、发布版本和 confirm_url。",
+      "inputSchema": {
+        "properties": {
+          "listing_id": {
+            "maxLength": 48,
+            "minLength": 5,
+            "pattern": "^lst_[a-z0-9]+$",
+            "title": "Listing Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "listing_id"
+        ],
+        "type": "object",
+        "title": "get_listingArguments"
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "sg.estateagent/estateagent",
+    "version": "1.0.0",
+    "remoteUrl": "https://mcp.estateagent.sg/mcp",
+    "publishedAt": "2026-12-13T11:55:32.674363Z",
+    "fetchedAt": "2026-12-13T15:48:12.295Z",
+    "toolsSha256": "09dfa0941520cadf535c3aac1a95a4d9b9405d3c0cebf730c36a4a81a3d95663"
+  }
+}

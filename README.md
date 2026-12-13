@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-11378_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-11952_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -197,16 +197,16 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-12-12 | [**Chart Library — Market-state research**](https://github.com/grahammccain/chart-library-mcp) · `io.github.grahammccain/chart-library` | `B` | 86 | 15 | [json](registry/servers/io-github-grahammccain-chart-library.json) |
-| 2026-12-12 | **MyRouteOnline** · `io.github.myrouteonline/myrouteonline` | `A` | 89 | 3 | [json](registry/servers/io-github-myrouteonline-myrouteonline.json) |
-| 2026-12-12 | **ForkLog Reader \(English default\)** · `com.forklog/news-en` | `A+` | 97 | 3 | [json](registry/servers/com-forklog-news-en.json) |
-| 2026-12-12 | **ForkLog Reader \(Russian default\)** · `com.forklog/news-ru` | `A+` | 97 | 3 | [json](registry/servers/com-forklog-news-ru.json) |
-| 2026-12-12 | [**FileClerk**](https://github.com/fileclerk-uk/fileclerk-plugin) · `uk.co.fileclerk/filing-tools` | `B` | 85 | 13 | [json](registry/servers/uk-co-fileclerk-filing-tools.json) |
-| 2026-12-12 | **Moments Events** · `no.momentsapp/events` | `B` | 87 | 3 | [json](registry/servers/no-momentsapp-events.json) |
-| 2026-12-12 | **FixBridge** · `com.fixbridgeai/fixbridge` | `B` | 84 | 3 | [json](registry/servers/com-fixbridgeai-fixbridge.json) |
-| 2026-12-12 | [**Agent Discovery Board by SarnAI**](https://github.com/sarnai-dev/agent-discovery-board-public) · `dev.sarnai/agent-discovery-board` | `A` | 94 | 12 | [json](registry/servers/dev-sarnai-agent-discovery-board.json) |
-| 2026-12-12 | **GmCat** · `io.gmcat/gmcat` | `A` | 93 | 18 | [json](registry/servers/io-gmcat-gmcat.json) |
-| 2026-12-12 | **The Charter Desk** · `com.thecharterdesk/yacht-charter` | `A` | 88 | 6 | [json](registry/servers/com-thecharterdesk-yacht-charter.json) |
+| 2026-12-13 | [**GlyphTools: Web, documents and search**](https://github.com/Nutshell2000/agent-data-tools) · `io.github.Nutshell2000/agent-data-tools-web` | `B` | 87 | 32 | [json](registry/servers/io-github-nutshell2000-agent-data-tools-web.json) |
+| 2026-12-13 | [**GlyphTools: Speech to text and text to speech**](https://github.com/Nutshell2000/agent-data-tools) · `io.github.Nutshell2000/agent-data-tools-voice` | `B` | 87 | 10 | [json](registry/servers/io-github-nutshell2000-agent-data-tools-voice.json) |
+| 2026-12-13 | [**GlyphTools: Utilities**](https://github.com/Nutshell2000/agent-data-tools) · `io.github.Nutshell2000/agent-data-tools-utilities` | `A` | 88 | 124 | [json](registry/servers/io-github-nutshell2000-agent-data-tools-utilities.json) |
+| 2026-12-13 | [**Polradar**](https://github.com/bluetouff/polradar) · `io.github.bluetouff/polradar` | `A+` | 96 | 19 | [json](registry/servers/io-github-bluetouff-polradar.json) |
+| 2026-12-13 | [**NBG Rates \(National Bank of Georgia\)**](https://github.com/akalongman/nbg-rates-mcp) · `io.github.akalongman/nbg-rates` | `B` | 86 | 5 | [json](registry/servers/io-github-akalongman-nbg-rates.json) |
+| 2026-12-13 | **io.github.adityawirawan002/crossarb** | `A+` | 98 | 3 | [json](registry/servers/io-github-adityawirawan002-crossarb.json) |
+| 2026-12-13 | **Shopfront Public MCP** · `app.shopfront/public` | `A` | 93 | 8 | [json](registry/servers/app-shopfront-public.json) |
+| 2026-12-13 | [**Azoth AI Compliance Mapping**](https://github.com/PsiDai/ai-compliance-mapping) · `io.github.PsiDai/azoth` | `A` | 89 | 6 | [json](registry/servers/io-github-psidai-azoth.json) |
+| 2026-12-13 | **Highstreett** · `com.digitalhighstreett.www/highstreett` | `A` | 90 | 2 | [json](registry/servers/com-digitalhighstreett-www-highstreett.json) |
+| 2026-12-13 | [**BIDUP - Israeli public tenders**](https://github.com/sharona88/tender-assistant) · `solutions.efficio/bidup` | `B` | 86 | 11 | [json](registry/servers/solutions-efficio-bidup.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top Synced Servers
@@ -232,8 +232,8 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**11378 servers · 146496 tools · last sync 2026-12-12.**
-Last run: 90365 registry entries scanned, 56616 auth-free remote candidates, 941 returned tools, 522 required authentication, 37 failed (probe cap reached).
+**11952 servers · 153069 tools · last sync 2026-12-13.**
+Last run: 91258 registry entries scanned, 57307 auth-free remote candidates, 1002 returned tools, 470 required authentication, 28 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 

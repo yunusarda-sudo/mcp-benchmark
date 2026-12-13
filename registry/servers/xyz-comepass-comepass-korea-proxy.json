@@ -1,0 +1,281 @@
+{
+  "$schema": "../schema.json",
+  "name": "xyz.comepass/comepass-korea-proxy",
+  "title": "ComePass Korea Proxy",
+  "category": "E-Commerce & Retail",
+  "description": "Buy from Korean online stores with Sui USDC. Busan inspection, EMS shipping, verifiable record.",
+  "tools": [
+    {
+      "name": "quote_korea_item",
+      "description": "Get an instant deterministic quote (item + domestic shipping + service fee + official Korea Post EMS rate + prepaid customs duty where the sender must prepay it, i.e. the United States: breakdown_usdc.duties_prepaid, explained in duties; elsewhere duties are collected from the recipient on delivery) in Sui Native USDC for a new item from a Korean online store (Naver SmartStore, Musinsa, OliveYoung, 29CM). Second-hand marketplaces (Bunjang, Daangn) are not supported yet. If needs_operator_review is true (price typed by the buyer or not read from a verified source: price_needs_operator_review; weight_grams below the 500 g default: weight_needs_operator_review; destination with prepaid duty, where the item's origin sets the duty: duty_needs_operator_review), the order will wait for an operator check before payment opens. Every quote is screened by a deterministic item rule table (version 2026-12-12.1): the answer carries item_screen with rules_version, action (allow, allow_with_condition or review) and matched_rule (id, reason, source). A refused item is a 400 whose error names the rule and whose body carries item_rule; action review means the order waits as pending_review for an operator. The screen is a first check, not a guarantee that customs will admit the item. If an item rule asks for a check, item_needs_operator_review is true and the order waits for the operator. The quote also carries destination_rules_version: destinations Korea Post is not accepting EMS for are refused.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Product URL from a Korean online store or marketplace"
+          },
+          "destination_country": {
+            "description": "ISO 2-letter destination country code (e.g. US, JP, SG, GB, FR). Default US",
+            "type": "string"
+          },
+          "item_price_krw": {
+            "description": "Unit price in Korean won as an integer from 1000 to 50000000 (not USD, no decimals). Send it, with item_title, when the answer has code price_unreadable or the store is another Korean shop on a .kr domain (stores outside Korea are refused). Typed prices are verified by an operator",
+            "type": "number"
+          },
+          "item_title": {
+            "description": "Product title (required together with item_price_krw)",
+            "type": "string"
+          },
+          "weight_grams": {
+            "description": "Estimated shipping weight per unit in grams, an integer from 50 to 30000 (default 500). A value below 500 is verified by an operator before payment opens",
+            "type": "number"
+          },
+          "quantity": {
+            "description": "Number of units, an integer from 1 to 20 (default 1)",
+            "type": "number"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "name": "create_order",
+      "description": "Create a Korea proxy purchase order from a quote_id. If status is awaiting_payment, the result contains Sui Mainnet Native USDC payment instructions: amount_usdc is unique to the order, so send exactly that amount (6 decimals, no rounding) before pay_before. When payment.auto_confirm is true that transfer is all that is needed: poll track_order until status is paid (confirm_sui_payment with the digest is optional and faster). If status is pending_review, an operator must verify the price or weight first: do NOT pay, and poll track_order until status is awaiting_payment and a payment object is returned. Pass idempotency_key so a retry returns the original order (idempotent_replay: true) instead of creating a second one.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "Quote ID returned by quote_korea_item"
+          },
+          "buyer_contact": {
+            "type": "string",
+            "description": "Email, Telegram handle, or webhook contact"
+          },
+          "recipient_name": {
+            "type": "string",
+            "description": "Full recipient name for international customs"
+          },
+          "shipping_address": {
+            "type": "string",
+            "description": "Full international shipping address with postal code"
+          },
+          "item_options": {
+            "description": "Size, color, or other option notes",
+            "type": "string"
+          },
+          "accept_terms": {
+            "type": "boolean",
+            "description": "Must be true: the buyer accepts the policies at /terms, /privacy and /refund-policy"
+          },
+          "access_code": {
+            "description": "Invite code, needed only while ordering is not open to the public",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "description": "Your own unique key for this order (8-80 chars of A-Z a-z 0-9 _ -). Reuse it only to retry the same request",
+            "type": "string"
+          }
+        },
+        "required": [
+          "quote_id",
+          "buyer_contact",
+          "recipient_name",
+          "shipping_address",
+          "accept_terms"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "name": "confirm_sui_payment",
+      "description": "Optional when the order's payment.auto_confirm is true (the transfer is then found on-chain by its exact amount, normally within 10 minutes): reporting the digest confirms the payment at once. Verifies a Sui Mainnet Native USDC transaction digest on-chain and moves the order into the Busan fulfillment queue. The transaction must be made after payment opened and deliver exactly the order's amount_usdc. Calling it again for a settled order changes nothing and reports the order's status.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order ID returned by create_order"
+          },
+          "sui_tx_digest": {
+            "type": "string",
+            "description": "Sui Mainnet transaction digest sending Native USDC"
+          }
+        },
+        "required": [
+          "order_id",
+          "sui_tx_digest"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "name": "track_order",
+      "description": "Check order status. While awaiting_payment it returns the payment object (recipient, exact amount, deadline) and looks on-chain for the payment: after sending the exact amount, poll this until status is paid (normally within 10 minutes; no digest needed when payment.auto_confirm is true). Also returns the Korean purchase note, Busan inspection photo URL, Korea Post tracking number, and proof_url: the public tamper-evident record of the order.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order ID to track"
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "name": "get_trust_ledger",
+      "description": "Before buying, check ComePass's public track record. Returns totals (paid orders, shipped, completed, refunded, buyer-signed reviews, average rating), the hash-chain head, the Walrus checkpoints that seal the ledger (blob ids and Sui object ids), and recent order records. Every paid order is listed, including refunds. Nothing here needs to be taken on trust: how_to_verify explains how to recompute it from Walrus and Sui.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {},
+        "additionalProperties": {}
+      }
+    },
+    {
+      "name": "get_fulfillment_proof",
+      "description": "Get the public, tamper-evident record of one order: verified Sui payment, purchase, Busan inspection (photo hashes on Walrus), shipment, refund, and the buyer's wallet-signed review. Look it up by proof_id, or by the Sui payment transaction digest (any payment to the merchant address must have a record). Contains no personal data.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "proof_id": {
+            "description": "Proof id (prf_...) from track_order or the trust ledger",
+            "type": "string"
+          },
+          "sui_tx_digest": {
+            "description": "Sui Mainnet digest of the payment transaction",
+            "type": "string"
+          }
+        },
+        "additionalProperties": {}
+      }
+    },
+    {
+      "name": "prepare_review",
+      "description": "Step 1 of reviewing an order you paid for. Returns the exact `message` to sign as a Sui personal message with the wallet that paid (no transaction, no gas). Set received=false if the parcel has not arrived. Rating, receipt and the fact of the review are public and permanent: nobody, including ComePass, can edit or remove them. The text is public too; the permanent record holds only a salted hash of it (the message names that hash; check it with the returned text and text_salt, and keep both to prove the text later). ComePass may stop showing a text only for personal data, a legal order, abusive content or the author's own request, always with a public note in the record. Read `notice` in the result before signing.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "proof_id": {
+            "type": "string",
+            "description": "Proof id of the order (prf_...)"
+          },
+          "rating": {
+            "type": "number",
+            "description": "Integer from 1 (bad) to 5 (excellent)"
+          },
+          "received": {
+            "type": "boolean",
+            "description": "Whether the parcel reached the buyer. true is accepted only after the order is shipped"
+          },
+          "text": {
+            "description": "Up to 600 characters. No links, emails or phone numbers",
+            "type": "string"
+          },
+          "disclose": {
+            "description": "Values of your own order to make public, so others can check them",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "tracking_number",
+                "item"
+              ]
+            }
+          }
+        },
+        "required": [
+          "proof_id",
+          "rating",
+          "received"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "name": "submit_review",
+      "description": "Step 2: submit the same fields as prepare_review plus `signature`, the base64 signature from signPersonalMessage over the returned message. The signature is verified against the wallet that paid for the order, then the review is appended to the public ledger.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "proof_id": {
+            "type": "string"
+          },
+          "rating": {
+            "type": "number"
+          },
+          "received": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          },
+          "disclose": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "tracking_number",
+                "item"
+              ]
+            }
+          },
+          "signature": {
+            "type": "string",
+            "description": "Base64 Sui personal-message signature by the paying wallet"
+          }
+        },
+        "required": [
+          "proof_id",
+          "rating",
+          "received",
+          "signature"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "name": "cancel_order",
+      "description": "Cancel an order before payment. Works only while status is pending_review or awaiting_payment and no payment is recorded. After payment the refund policy (/refund-policy) applies instead. Never send payment for a cancelled order.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order ID to cancel"
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "additionalProperties": {}
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "xyz.comepass/comepass-korea-proxy",
+    "version": "0.3.1",
+    "remoteUrl": "https://comepass.xyz/mcp",
+    "publishedAt": "2026-12-13T03:22:39.477612Z",
+    "fetchedAt": "2026-12-13T15:48:12.295Z",
+    "toolsSha256": "ca9133929ba5bfc98f5dc92701be4007167b90fcb882b03ea07312d4cc5afb1e"
+  }
+}
