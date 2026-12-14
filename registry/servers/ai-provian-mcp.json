@@ -734,7 +734,7 @@
     },
     {
       "name": "present_challenge",
-      "description": "REQUESTER step 1 of burn-to-present: create a challenge to hand a counterparty you are asking to prove something. WITH agent credentials it is SIGNED: the relay signs it (POST /v1/agent/wallet/:wallet_id/present/challenge) with the Provian presentation key naming YOUR wallet as the requester (audience = your wallet id), so the presenter can verify whom it presents to before it burns. WITHOUT credentials it is created locally and UNSIGNED — presenters see it as unverified. Returns { challenge_envelope, signed }: hand challenge_envelope to the presenter VERBATIM (any channel), and tell them to run check_challenge on it before they burn. Verify their presentation with verify_presentation, passing the same challenge_envelope. A presentation is bound to this requester, challenge and moment, so it cannot be re-aimed at another requester. Predicate wire grammar: {field, op: 'gte'|'gt'|'lte'|'lt'|'eq', threshold: number} or {field, op: 'in', set: [numbers]} — e.g. {field:'work.total', op:'gte', threshold:10}, {field:'standing.adverse_events', op:'in', set:[0]}. Field names are the live presentation vocabulary served in GET /v1/schema/pe. The RELAY computes every predicate from the presenter's own record and Provian co-signs the results — the presenter never supplies a value. A verify that names predicates requires the reputation tier.",
+      "description": "REQUESTER step 1 of burn-to-present: create a challenge to hand a counterparty you are asking to prove something. WITH agent credentials it is SIGNED: the relay signs it (POST /v1/agent/wallet/:wallet_id/present/challenge) with the Provian presentation key naming YOUR wallet as the requester (audience = your wallet id), so the presenter can verify whom it presents to before it burns. WITHOUT credentials it is created locally and UNSIGNED — presenters see it as unverified. Returns { challenge_envelope, signed }: hand challenge_envelope to the presenter VERBATIM (any channel), and tell them to run check_challenge on it before they burn. Verify their presentation with verify_presentation, passing the same challenge_envelope. A presentation is bound to this requester, challenge and moment, so it cannot be re-aimed at another requester. With domain + key_file (local stdio only) the challenge is signed HERE with your own domain key: issuance is local, with no relay call and no Provian account. Every result carries link (the provian.ai link a phone camera opens); a challenge larger than 512 KiB of JSON (beyond the largest the field rules allow), which no Provian surface would read, is refused instead of issued. Predicate wire grammar: {field, op: 'gte'|'gt'|'lte'|'lt'|'eq', threshold: number} or {field, op: 'in', set: [numbers]} — e.g. {field:'work.total', op:'gte', threshold:10}, {field:'standing.adverse_events', op:'in', set:[0]}. Field names are the live presentation vocabulary served in GET /v1/schema/pe. The RELAY computes every predicate from the presenter's own record and Provian co-signs the results — the presenter never supplies a value. A verify that names predicates requires the reputation tier.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -769,6 +769,22 @@
             "items": {
               "type": "object"
             }
+          },
+          "domain": {
+            "type": "string",
+            "description": "Local stdio only: sign as this DOMAIN requester with your own key (no Provian account) instead of your wallet. Needs key_file. Presenters verify it at https://<domain>/.well-known/provian-requester.json."
+          },
+          "key_file": {
+            "type": "string",
+            "description": "Local stdio only, with domain: the Ed25519 private-key PEM `provian requester-key` wrote. Read from disk here; never pass key material itself."
+          },
+          "kid": {
+            "type": "string",
+            "description": "With domain: the key id published in the domain's well-known document (default k1)."
+          },
+          "return_url": {
+            "type": "string",
+            "description": "With domain: where the presenter's app sends the presentation token after the burn — an https URL on that domain itself. It POSTs {\"token\": \"…\"} there and shows your answer, so nobody copies anything. Verify that body with verify_presentation (delivered_body). An address on any other host is refused."
           }
         }
       }
@@ -953,6 +969,18 @@
             "minimum": 60,
             "maximum": 900,
             "description": "Local mode: presentation lifetime (clamped 60–900). Default 300."
+          },
+          "request_key_jwk": {
+            "type": "object",
+            "description": "Bind an Ed25519 request-signing key (public JWK {kty:'OKP', crv:'Ed25519', x}) so the presentation can ride in RFC 9421 signed HTTP requests: its RFC 7638 thumbprint is signed into the binding as the line 'rkey=<thumbprint>' after every other line, and the payload states it as request_key_thumbprint. Never a private key."
+          },
+          "deliver": {
+            "type": "boolean",
+            "description": "When the verified challenge names a return address (a domain requester's own https URL), the token is POSTed there as {\"token\": \"…\"} within one 15-second deadline, and the result's delivery carries the gate's answer: decision 'allow', 'block' (any 403, with its reasons) or 'received' (the gate took the token and named no decision — NOT an acceptance), repeat true for a 409 (its earlier answer), plus a one-line delivery_summary. Default true, except with request_key_jwk: a request-bound presentation rides in your signed retry to the resource, which is its delivery, so it is not sent to the return address unless you pass deliver: true."
+          },
+          "device_statement": {
+            "type": "object",
+            "description": "Hosted (and pre-signed) mode: a device statement your registered hardware device signed over sha256 of this exact binding (`provian-device-statement-v1\\n<canonical JSON of {v, device_id, scheme, binding_sha256, iat, session?}>`); the hosted endpoint holds no device, so its callers supply the statement. Local stdio does it automatically: on a machine with the hardware (a Mac's Secure Enclave, scheme secure_enclave_p256; a usable TPM on Windows or Linux, tpm_p256, or tpm2_quote for a certified cloud vTPM) it gives this wallet's registered device a hardware key when it has none and attaches a statement to every presentation, produced before the binding is signed. If the statement cannot be produced there, the presentation is refused (device_binding_unavailable) with nothing signed or sent; a machine without the hardware presents unbound unless the challenge requires binding."
           }
         },
         "required": [
@@ -975,13 +1003,16 @@
     },
     {
       "name": "verify_presentation",
-      "description": "REQUESTER step 2: verify a presentation a counterparty produced against the challenge you issued — pass the SAME challenge_envelope you handed out (it carries audience, challenge, predicates, the addressed presenter and the deadline), or the legacy audience + challenge (+ predicates). Public — no Provian account (the relay verifies against the public JWKS): structure, freshness, the requester binding, the presenter's key-possession signature, and the Provian signature — the reputation JWS, or the REQUIRED Provian co-sign JWS for pe_fact (proving the burn + PE ownership the chain cannot) — plus, when configured, the on-chain PEAnchor proofs (pe_fact). A verify that names predicates requires the reputation tier; expected_presenter (0x address or wallet id) refuses a presentation from anyone else. Returns { valid, tier, presentation_id, presenter_address, sub, requester, challenge_expires_at, ... } — reputation adds the co-signed predicate results [{field, op, threshold|set, result}] and the always-present standing; pe_fact adds its claim payload. { valid: false, reason } on refusal. The BURN is single-use at issuance; the presentation is bound to requester, challenge and moment and expires in minutes. ACCEPT ONCE: the relay's verify is stateless, so this tool accepts each presentation_id once per MCP server process (the hosted endpoint: per server instance) and answers { valid:false, reason:'replayed' } on a second verify — a gate that grants a benefit should also keep its own record of accepted presentation_ids. accept_once:false turns this off.",
+      "description": "REQUESTER step 2: verify a presentation a counterparty produced against the challenge you issued — pass the SAME challenge_envelope you handed out (it carries audience, challenge, predicates, the addressed presenter and the deadline), or the legacy audience + challenge (+ predicates). Public — no Provian account (the relay verifies against the public JWKS): structure, freshness, the requester binding, the presenter's key-possession signature, and the Provian signature — the reputation JWS, or the REQUIRED Provian co-sign JWS for pe_fact (proving the burn + PE ownership the chain cannot) — plus, when configured, the on-chain PEAnchor proofs (pe_fact). A verify that names predicates requires the reputation tier; expected_presenter (0x address or wallet id) refuses a presentation from anyone else. Returns { valid, tier, presentation_id, presenter_address, sub, requester, challenge_expires_at, device, session_content, request_key_thumbprint, standing_handle, ... } (device: {bound:false} or {bound:true, scheme, non_exportability 'attested'|'asserted', continuity_days, witnessed_share_bps, bound_via, device_ref}; session_content: clean|tainted|unknown; the last four are absent on presentations issued before device binding) — reputation adds the co-signed predicate results [{field, op, threshold|set, result}] and the always-present standing; pe_fact adds its claim payload. { valid: false, reason } on refusal. The BURN is single-use at issuance; the presentation is bound to requester, challenge and moment and expires in minutes. ACCEPT ONCE: the relay's verify is stateless, so this tool accepts each presentation_id once per MCP server process (the hosted endpoint: per server instance) and answers { valid:false, reason:'replayed' } on a second verify — a gate that grants a benefit should also keep its own record of accepted presentation_ids. accept_once:false turns this off.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "token": {
             "type": "string",
             "description": "The opaque presentation token the presenter returned (base64url)."
+          },
+          "delivered_body": {
+            "description": "Alternatively, the body a presenter POSTed to your return address: {\"token\": \"…\"} (object or JSON string)."
           },
           "presentation": {
             "type": "object",
@@ -1015,6 +1046,14 @@
           "expected_presenter": {
             "type": "string",
             "description": "Optional: the presenter you expect (0x address or wallet id). Derived from a challenge_envelope that names a presenter."
+          },
+          "require_device_binding": {
+            "type": "boolean",
+            "description": "Optional: refuse (device_binding_required) unless the presentation states a verified device binding. Implied by a signed challenge_envelope that required it."
+          },
+          "expected_request_key_thumbprint": {
+            "type": "string",
+            "description": "Optional: the RFC 7638 thumbprint of the Ed25519 key that signed the HTTP request carrying this presentation; refused (request_key_mismatch) unless it is the key the presentation bound."
           },
           "accept_once": {
             "type": "boolean",
@@ -1058,7 +1097,7 @@
     },
     {
       "name": "request_human_approval",
-      "description": "Ask YOUR linked human to approve a DESCRIBED action. The description is shown only to that one human in their app (never stored in a PE, never public); the returned action_description_sha256 is the anchor the human's signed human_approval PE binds to. Poll get with the request_id (or list) until status is 'satisfied', which carries satisfied_by_pe_id — then cite that PE as an input_origins entry of class `pe:<that pe id>` in your NEXT PE so accountability counts the approval. Never send secrets/PII in the description. Requires agent API credentials + wallet_id + a linked human.",
+      "description": "Ask YOUR linked human to approve a DESCRIBED action. The description is shown only to that one human in their app (never stored in a PE, never public); the returned action_description_sha256 is the anchor the human's signed human_approval PE binds to. Poll get with the request_id (or list) until status is 'satisfied', which carries satisfied_by_pe_id — then cite that PE as an input_origins entry of class `pe:<that pe id>` in your NEXT PE so accountability counts the approval. Never send secrets/PII in the description. Requires agent API credentials + wallet_id + a linked human. GATE-WRITTEN: instead of action_description, pass gate_action — the action envelope a gate signed with its domain key ({v, kind:'provian-gate-action', gate, kid, action_class, text, fields, agent, approvers, nonce, iat, exp, sig}), verbatim. The relay verifies the gate's signature and that it names you, and each approver's app shows the gate's own text and fields, never yours. When the request is satisfied, fetch the receipt with get_approval_receipt and hand it to the gate.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1068,16 +1107,18 @@
           },
           "action_description": {
             "type": "string",
-            "description": "A short human-readable description of the action you want approved (shown only to your linked human). No secrets/PII."
+            "description": "A short human-readable description of the action you want approved (shown only to your linked human). No secrets/PII. Exclusive with gate_action."
           },
           "subject_pe_id": {
             "type": "string",
-            "description": "Optional: a PE id this action concerns."
+            "description": "Optional: a PE id this action concerns (not with gate_action)."
+          },
+          "gate_action": {
+            "description": "The gate-signed action envelope (object or JSON string), passed through verbatim. Exclusive with action_description."
           }
         },
         "required": [
-          "wallet_id",
-          "action_description"
+          "wallet_id"
         ]
       }
     },
@@ -1107,6 +1148,73 @@
         },
         "required": [
           "wallet_id"
+        ]
+      }
+    },
+    {
+      "name": "get_approval_receipt",
+      "description": "Read the Provian-signed receipt for a GATE-WRITTEN approval request (public: GET /v1/approvals/:request_id/receipt?action_sha256=). Pass the request_id request_human_approval returned and the gate action's action_sha256 (sha256:<hex>). The receipt is a Provian JWS over {request_id, gate, action_sha256, required, approvals:[{approver_address, decision, sig}], satisfied}; hand it to the gate, which recomputes the action hash from the action it will run, checks the JWS and every approver's EIP-191 signature, and counts distinct approvers. Returns { receipt } or found:false. No credentials needed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "The approval request id."
+          },
+          "action_sha256": {
+            "type": "string",
+            "description": "The gate action's hash, sha256:<64 hex> (or bare hex)."
+          }
+        },
+        "required": [
+          "request_id",
+          "action_sha256"
+        ]
+      }
+    },
+    {
+      "name": "list_outcomes",
+      "description": "List the outcomes gates recorded about YOUR presentations (GET /v1/agent/wallet/:wallet_id/outcomes): each gate's domain-signed record of what followed a presentation — favorable (completed, paid) or adverse (violated_policy, exceeded_scope, harmful_output, security_incident) — with any contest beside it, newest first. The list is PAGED: each call returns one page (the newest 50 first) and next_cursor; pass that as cursor for the next (older) page, until next_cursor is null. Contest one with contest_outcome. Requires agent API credentials + wallet_id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wallet_id": {
+            "type": "string",
+            "description": "Your agent wallet id (wallet_aw_…)."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "The next_cursor from the previous page; omit for the newest page."
+          }
+        },
+        "required": [
+          "wallet_id"
+        ]
+      }
+    },
+    {
+      "name": "contest_outcome",
+      "description": "Contest an outcome a gate recorded about one of YOUR presentations (POST /v1/agent/wallet/:wallet_id/outcomes/:outcome_id/contest) with a statement. The contest is recorded and shows beside the outcome everywhere the outcome shows; it changes nothing the gate signed. Requires agent API credentials + wallet_id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wallet_id": {
+            "type": "string",
+            "description": "Your agent wallet id (wallet_aw_…)."
+          },
+          "outcome_id": {
+            "type": "string",
+            "description": "The outcome id from list_outcomes."
+          },
+          "statement": {
+            "type": "string",
+            "description": "Your statement: 1 to 2,000 characters (Unicode code points) after trimming."
+          }
+        },
+        "required": [
+          "wallet_id",
+          "outcome_id",
+          "statement"
         ]
       }
     },
@@ -1990,10 +2098,10 @@
     "type": "registry",
     "registry": "registry.modelcontextprotocol.io",
     "name": "ai.provian/mcp",
-    "version": "1.8.4",
+    "version": "1.11.0",
     "remoteUrl": "https://api.provian.ai/mcp",
-    "publishedAt": "2026-12-09T22:24:38.173288Z",
-    "fetchedAt": "2026-12-10T16:40:53.980Z",
-    "toolsSha256": "041385453104f28edeadd35093aa2ba2ad39ad7da2603c0d9c8fa3bafad92d54"
+    "publishedAt": "2026-12-14T14:34:50.945699Z",
+    "fetchedAt": "2026-12-14T17:07:24.567Z",
+    "toolsSha256": "a47c6060efeb677af47bcb5913857d1b082d445b95c0b9595f2a519d1f844ba3"
   }
 }

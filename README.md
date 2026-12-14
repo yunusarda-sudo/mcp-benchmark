@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-11952_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-12444_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -197,16 +197,16 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-12-13 | [**GlyphTools: Web, documents and search**](https://github.com/Nutshell2000/agent-data-tools) · `io.github.Nutshell2000/agent-data-tools-web` | `B` | 87 | 32 | [json](registry/servers/io-github-nutshell2000-agent-data-tools-web.json) |
-| 2026-12-13 | [**GlyphTools: Speech to text and text to speech**](https://github.com/Nutshell2000/agent-data-tools) · `io.github.Nutshell2000/agent-data-tools-voice` | `B` | 87 | 10 | [json](registry/servers/io-github-nutshell2000-agent-data-tools-voice.json) |
-| 2026-12-13 | [**GlyphTools: Utilities**](https://github.com/Nutshell2000/agent-data-tools) · `io.github.Nutshell2000/agent-data-tools-utilities` | `A` | 88 | 124 | [json](registry/servers/io-github-nutshell2000-agent-data-tools-utilities.json) |
-| 2026-12-13 | [**Polradar**](https://github.com/bluetouff/polradar) · `io.github.bluetouff/polradar` | `A+` | 96 | 19 | [json](registry/servers/io-github-bluetouff-polradar.json) |
-| 2026-12-13 | [**NBG Rates \(National Bank of Georgia\)**](https://github.com/akalongman/nbg-rates-mcp) · `io.github.akalongman/nbg-rates` | `B` | 86 | 5 | [json](registry/servers/io-github-akalongman-nbg-rates.json) |
-| 2026-12-13 | **io.github.adityawirawan002/crossarb** | `A+` | 98 | 3 | [json](registry/servers/io-github-adityawirawan002-crossarb.json) |
-| 2026-12-13 | **Shopfront Public MCP** · `app.shopfront/public` | `A` | 93 | 8 | [json](registry/servers/app-shopfront-public.json) |
-| 2026-12-13 | [**Azoth AI Compliance Mapping**](https://github.com/PsiDai/ai-compliance-mapping) · `io.github.PsiDai/azoth` | `A` | 89 | 6 | [json](registry/servers/io-github-psidai-azoth.json) |
-| 2026-12-13 | **Highstreett** · `com.digitalhighstreett.www/highstreett` | `A` | 90 | 2 | [json](registry/servers/com-digitalhighstreett-www-highstreett.json) |
-| 2026-12-13 | [**BIDUP - Israeli public tenders**](https://github.com/sharona88/tender-assistant) · `solutions.efficio/bidup` | `B` | 86 | 11 | [json](registry/servers/solutions-efficio-bidup.json) |
+| 2026-12-14 | **MCP security checks — WARDEN and HISTOR** · `dev.modelmarket/mcp-security` | `A` | 89 | 5 | [json](registry/servers/dev-modelmarket-mcp-security.json) |
+| 2026-12-14 | **atacadojá\!** · `com.atacadoja.www/atacadoja` | `A` | 89 | 3 | [json](registry/servers/com-atacadoja-www-atacadoja.json) |
+| 2026-12-14 | **BatchAtlas** · `com.batchatlas/reports` | `A` | 92 | 9 | [json](registry/servers/com-batchatlas-reports.json) |
+| 2026-12-14 | [**What Property Calculators**](https://github.com/whatproperty/ai-tools) · `uk.co.whatproperty/calculators` | `A` | 89 | 10 | [json](registry/servers/uk-co-whatproperty-calculators.json) |
+| 2026-12-14 | [**Wizard Watcher**](https://github.com/WizardWatcher/mcp) · `ai.wizardwatcher/account` | `B` | 80 | 5 | [json](registry/servers/ai-wizardwatcher-account.json) |
+| 2026-12-14 | [**InitArch**](https://github.com/loofare/initarch-mcp) · `com.initarch/mcp` | `A` | 92 | 6 | [json](registry/servers/com-initarch-mcp.json) |
+| 2026-12-14 | [**mdshare**](https://github.com/urbanmorph/mdshare) · `io.github.sathya-sankaran/mdshare` | `A+` | 95 | 10 | [json](registry/servers/io-github-sathya-sankaran-mdshare.json) |
+| 2026-12-14 | [**Polycool Polymarket MCP**](https://github.com/polycoolapp-mcp/polymarket-mcp) · `com.polycoolapp/polymarket` | `A` | 91 | 13 | [json](registry/servers/com-polycoolapp-polymarket.json) |
+| 2026-12-14 | **The Charter Desk** · `com.thecharterdesk/yacht-charter` | `A` | 90 | 6 | [json](registry/servers/com-thecharterdesk-yacht-charter.json) |
+| 2026-12-14 | **AI UNIVERSE** · `app.aiuniverse/catalog` | `A+` | 99 | 4 | [json](registry/servers/app-aiuniverse-catalog.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top Synced Servers
@@ -219,21 +219,21 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 | 3 | **Sidetrip GitHub** · `ai.sidetrip.connect/github` | `A+` | 100 | 6 | 163 | [json](registry/servers/ai-sidetrip-connect-github.json) |
 | 4 | **Sidetrip Hacker News** · `ai.sidetrip.connect/hackernews` | `A+` | 100 | 5 | 142 | [json](registry/servers/ai-sidetrip-connect-hackernews.json) |
 | 5 | **Sidetrip demo: Less Annoying CRM** · `ai.sidetrip.connect/lacrm` | `A+` | 100 | 2 | 189 | [json](registry/servers/ai-sidetrip-connect-lacrm.json) |
-| 6 | [**APICK 전자세금계산서 발급사실 확인**](https://github.com/lead788/apick-mcp-servers) · `app.apick/tax-invoice-third-party-check` | `A+` | 100 | 1 | 221 | [json](registry/servers/app-apick-tax-invoice-third-party-check.json) |
-| 7 | [**APICK 차량 적용부품 조회**](https://github.com/lead788/apick-mcp-servers) · `app.apick/vehicle-parts` | `A+` | 100 | 1 | 273 | [json](registry/servers/app-apick-vehicle-parts.json) |
-| 8 | **Lortu community apps** · `app.lortu/comunidad` | `A+` | 100 | 3 | 147 | [json](registry/servers/app-lortu-comunidad.json) |
-| 9 | **Crazy Golf Deals** · `au.com.crazygolfdeals/deals` | `A+` | 100 | 3 | 304 | [json](registry/servers/au-com-crazygolfdeals-deals.json) |
-| 10 | **Golfer** · `au.com.golfer/golf` | `A+` | 100 | 4 | 323 | [json](registry/servers/au-com-golfer-golf.json) |
-| 11 | **Thinkery** · `ch.thinkery/thinkery` | `A+` | 100 | 6 | 165 | [json](registry/servers/ch-thinkery-thinkery.json) |
-| 12 | **GoLive Software** · `co.golivesoftware/golivesoftware` | `A+` | 100 | 5 | 131 | [json](registry/servers/co-golivesoftware-golivesoftware.json) |
-| 13 | **DropFlow** · `co.stylecloud.dropflow/mcp` | `A+` | 100 | 5 | 124 | [json](registry/servers/co-stylecloud-dropflow-mcp.json) |
-| 14 | [**3GPP Scout \(pay per call, x402\)**](https://github.com/carrotlabsai/3gpp-scout-mcp) · `com.3gppscout/scout-x402` | `A+` | 100 | 4 | 170 | [json](registry/servers/com-3gppscout-scout-x402.json) |
-| 15 | **AI Song Station** · `com.ai-song-station/ai-song-station` | `A+` | 100 | 3 | 140 | [json](registry/servers/com-ai-song-station-ai-song-station.json) |
+| 6 | **Lortu community apps** · `app.lortu/comunidad` | `A+` | 100 | 3 | 147 | [json](registry/servers/app-lortu-comunidad.json) |
+| 7 | **Crazy Golf Deals** · `au.com.crazygolfdeals/deals` | `A+` | 100 | 3 | 304 | [json](registry/servers/au-com-crazygolfdeals-deals.json) |
+| 8 | **Golfer** · `au.com.golfer/golf` | `A+` | 100 | 4 | 323 | [json](registry/servers/au-com-golfer-golf.json) |
+| 9 | **Thinkery** · `ch.thinkery/thinkery` | `A+` | 100 | 6 | 165 | [json](registry/servers/ch-thinkery-thinkery.json) |
+| 10 | **GoLive Software** · `co.golivesoftware/golivesoftware` | `A+` | 100 | 5 | 131 | [json](registry/servers/co-golivesoftware-golivesoftware.json) |
+| 11 | **DropFlow** · `co.stylecloud.dropflow/mcp` | `A+` | 100 | 5 | 124 | [json](registry/servers/co-stylecloud-dropflow-mcp.json) |
+| 12 | [**3GPP Scout \(pay per call, x402\)**](https://github.com/carrotlabsai/3gpp-scout-mcp) · `com.3gppscout/scout-x402` | `A+` | 100 | 4 | 170 | [json](registry/servers/com-3gppscout-scout-x402.json) |
+| 13 | **AI Song Station** · `com.ai-song-station/ai-song-station` | `A+` | 100 | 3 | 140 | [json](registry/servers/com-ai-song-station-ai-song-station.json) |
+| 14 | **AI ReFounder Shopping** · `com.airefounder/shopping` | `A+` | 100 | 1 | 286 | [json](registry/servers/com-airefounder-shopping.json) |
+| 15 | **com.bedtimecoach/baby-sleep-schedule** | `A+` | 100 | 1 | 126 | [json](registry/servers/com-bedtimecoach-baby-sleep-schedule.json) |
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**11952 servers · 153069 tools · last sync 2026-12-13.**
-Last run: 91258 registry entries scanned, 57307 auth-free remote candidates, 1002 returned tools, 470 required authentication, 28 failed (probe cap reached).
+**12444 servers · 158622 tools · last sync 2026-12-14.**
+Last run: 92449 registry entries scanned, 58193 auth-free remote candidates, 948 returned tools, 536 required authentication, 16 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 

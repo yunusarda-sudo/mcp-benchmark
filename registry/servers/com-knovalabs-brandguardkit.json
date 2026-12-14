@@ -1,0 +1,711 @@
+{
+  "$schema": "../schema.json",
+  "name": "com.knovalabs/brandguardkit",
+  "title": "BrandGuardKit: Amazon, Walmart & Google MAP Price Monitoring MCP",
+  "category": "E-Commerce & Retail",
+  "description": "E-commerce MAP price monitoring for Amazon, Walmart & Google Shopping with 3-lane noise filtering.",
+  "repository": "https://github.com/inohill/brandguardkit-toolkit",
+  "tools": [
+    {
+      "name": "pricing",
+      "description": "Current price version, active cleared retail channels, per-operation credits, and prepaid pack tiers. (0 credits; auth=none)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "balance",
+      "description": "Available credits, held credits, daily cap remaining, and top-up URL. (0 credits; auth=bearer_only)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "quote",
+      "description": "Validate scan or diff inputs, inspect 24h tenant cache status, and issue a signed quote_id. (0 credits; auth=bearer_or_demo)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": [
+              "scan",
+              "diff"
+            ],
+            "description": "Operation to quote before execution: 'scan' (15 credits live, 0 demo) or 'diff' (5 credits live, 0 demo)."
+          },
+          "demo": {
+            "type": "boolean",
+            "description": "Set true to request a keyless $0.00 sandbox quote using deterministic two-wave fixtures."
+          },
+          "input": {
+            "type": "object",
+            "description": "Either ScanInput (brand_id, asin, map_floor_cents, allowlist, required_tokens, forbidden_tokens) for op='scan', or DiffInput (from_snapshot_id, to_snapshot_id) for op='diff'."
+          }
+        },
+        "required": [
+          "op",
+          "input"
+        ]
+      }
+    },
+    {
+      "name": "scan",
+      "description": "Capture and deterministically classify advertised offers into comparable, needs_review, and excluded buckets. (15 credits; auth=bearer_or_demo)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "demo": {
+            "description": "Set true to run the keyless $0.00 two-wave sandbox without an API key or credits.",
+            "type": "boolean"
+          },
+          "quote_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Binding quote_id returned by the quote tool before executing this scan."
+          },
+          "max_credits": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Hard spend ceiling in credits (1 credit = $0.01); call fails closed if actual cost exceeds max_credits."
+          },
+          "format": {
+            "default": "json",
+            "description": "Response payload format: structured 'json' or concise 'markdown'.",
+            "type": "string",
+            "enum": [
+              "json",
+              "markdown"
+            ]
+          },
+          "view": {
+            "default": "summary",
+            "description": "Detail level: 'summary' (token-efficient, <700 tokens) or 'full' (complete offer arrays).",
+            "type": "string",
+            "enum": [
+              "summary",
+              "full"
+            ]
+          },
+          "max_items": {
+            "default": 20,
+            "description": "Maximum number of violation rows to return per page (1..200).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "offset": {
+            "default": 0,
+            "description": "Zero-based pagination offset for large violation lists.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "fields": {
+            "description": "Optional comma-separated allowlist of response fields to keep agent context lean.",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "description": "Logical per-purchase key (e.g. brand-asin-2026-W50) guaranteeing $0 replay on retries; never use random UUIDs on retry.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "input": {
+            "type": "object",
+            "properties": {
+              "brand_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9_-]{1,64}$",
+                "description": "Tenant-scoped brand slug matching ^[a-z0-9_-]{1,64}$ (e.g. demo_brand or client_kitchen_us)."
+              },
+              "asin": {
+                "type": "string",
+                "pattern": "^(B0[A-Z0-9]{8}|[0-9]{9}[0-9X])$",
+                "description": "10-character Amazon ASIN or ISBN-10 to monitor across US marketplaces (e.g. B0758JHZM3)."
+              },
+              "walmart_item_id": {
+                "description": "Optional numeric Walmart item ID from walmart.com/ip/<id> for exact Walmart US product matching.",
+                "type": "string",
+                "pattern": "^[0-9]{4,20}$"
+              },
+              "map_floor_cents": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000000,
+                "description": "Minimum Advertised Price (MAP) floor in whole USD cents (e.g. 34995 for $349.95)."
+              },
+              "currency": {
+                "type": "string",
+                "const": "USD",
+                "description": "ISO currency code (strictly USD in v1)."
+              },
+              "market": {
+                "type": "string",
+                "const": "US",
+                "description": "Marketplace country code (strictly US in v1)."
+              },
+              "advertised_price_basis": {
+                "type": "string",
+                "enum": [
+                  "item_price_only",
+                  "item_plus_shipping"
+                ],
+                "description": "Whether MAP policy compares item_price_only or item_plus_shipping landed price."
+              },
+              "channels": {
+                "description": "Optional subset of US channels to scan; defaults to all active channels (Amazon, Walmart, Google Shopping).",
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "amazon_us",
+                    "walmart_us",
+                    "google_shopping_us"
+                  ],
+                  "description": "US retail marketplace channel identifier: amazon_us, walmart_us, or google_shopping_us."
+                }
+              },
+              "freshness_max_age_sec": {
+                "description": "Maximum acceptable snapshot cache age in seconds (0 forces a fresh live marketplace capture).",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 86400
+              },
+              "required_tokens": {
+                "default": [],
+                "description": "Tokens that MUST appear in an offer title (e.g. model number or size like 'E310' or '20 oz') to avoid wrong-variant noise.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "forbidden_tokens": {
+                "default": [],
+                "description": "Tokens that quarantine or exclude non-comparable listings (e.g. 'Refurbished', 'Used', 'Lid', 'Case', '30 oz').",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "allowlist": {
+                "type": "object",
+                "properties": {
+                  "amazon_seller_ids": {
+                    "default": [],
+                    "description": "Authorized Amazon permanent Merchant/Seller IDs (e.g. ATVPDKIKX0DER for Amazon.com 1P).",
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "walmart_seller_ids": {
+                    "default": [],
+                    "description": "Authorized Walmart Marketplace seller IDs (e.g. walmart_com).",
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "authorized_domains": {
+                    "default": [],
+                    "description": "Authorized retailer domains permitted to advertise this SKU on Google Shopping.",
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "allowlist_complete": {
+                    "type": "boolean",
+                    "description": "True if the authorized dealer roster is complete; false routes unrecognized sellers to needs_review."
+                  },
+                  "effective_at_utc": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                    "description": "UTC timestamp when this authorized dealer allowlist took effect."
+                  }
+                },
+                "required": [
+                  "amazon_seller_ids",
+                  "walmart_seller_ids",
+                  "authorized_domains",
+                  "allowlist_complete",
+                  "effective_at_utc"
+                ],
+                "additionalProperties": false,
+                "description": "Authorized seller roster used to separate approved dealers from unauthorized 3P resellers."
+              },
+              "promo_windows": {
+                "default": [],
+                "description": "Optional scheduled brand promotion windows that temporarily adjust the MAP floor.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+                      "description": "Unique identifier for this scheduled brand promotion window (e.g. bfcm_2026)."
+                    },
+                    "channels": {
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "amazon_us",
+                          "walmart_us",
+                          "google_shopping_us"
+                        ],
+                        "description": "US retail marketplace channel identifier: amazon_us, walmart_us, or google_shopping_us."
+                      },
+                      "description": "List of US marketplace channels where this temporary promotion floor applies."
+                    },
+                    "seller_scope": {
+                      "type": "string",
+                      "enum": [
+                        "authorized_only",
+                        "all"
+                      ],
+                      "description": "Whether the promotional floor applies only to allowlisted authorized dealers or to all sellers."
+                    },
+                    "promo_floor_cents": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000000,
+                      "description": "Temporary promotional MAP floor in integer USD cents (e.g. 29995 for $299.95)."
+                    },
+                    "start_utc": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "UTC start timestamp when the promotion window begins."
+                    },
+                    "end_utc": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "UTC end timestamp when the promotion window expires (must be after start_utc)."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "channels",
+                    "seller_scope",
+                    "promo_floor_cents",
+                    "start_utc",
+                    "end_utc"
+                  ],
+                  "additionalProperties": false,
+                  "description": "Authorized temporary promotional pricing window used to suppress false MAP alarms during brand sales."
+                }
+              },
+              "demo_fixture_wave": {
+                "description": "For demo: true sandbox runs only — select wave 1 or wave 2 deterministic fixtures to test week-over-week diffs.",
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "const": 1
+                  },
+                  {
+                    "type": "number",
+                    "const": 2
+                  }
+                ]
+              }
+            },
+            "required": [
+              "brand_id",
+              "asin",
+              "map_floor_cents",
+              "currency",
+              "market",
+              "advertised_price_basis",
+              "required_tokens",
+              "forbidden_tokens",
+              "allowlist",
+              "promo_windows"
+            ],
+            "additionalProperties": false,
+            "description": "SKU policy, MAP floor, token filters, and authorized dealer allowlist for a 3-channel MAP scan."
+          }
+        },
+        "required": [
+          "quote_id",
+          "max_credits",
+          "format",
+          "view",
+          "max_items",
+          "offset",
+          "input"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_snapshots",
+      "description": "List stored tenant snapshots sorted observed_at_utc DESC with since_utc/until_utc and cursor pagination. (0 credits; auth=bearer_or_demo)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9_-]{1,64}$",
+            "description": "Tenant-scoped brand slug matching ^[a-z0-9_-]{1,64}$ (e.g. demo_brand or client_kitchen_us)."
+          },
+          "asin": {
+            "type": "string",
+            "pattern": "^(B0[A-Z0-9]{8}|[0-9]{9}[0-9X])$",
+            "description": "10-character Amazon ASIN or ISBN-10 to monitor across US marketplaces (e.g. B0758JHZM3)."
+          },
+          "since_utc": {
+            "description": "Optional lower bound ISO-8601 UTC timestamp filter.",
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "until_utc": {
+            "description": "Optional upper bound ISO-8601 UTC timestamp filter (useful to find prior baseline snapshots).",
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "limit": {
+            "default": 50,
+            "description": "Maximum snapshot metadata items to return per page (1..100).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "description": "Opaque pagination cursor returned as next_cursor by the previous list_snapshots call.",
+            "type": "string"
+          },
+          "demo": {
+            "description": "Set true to list snapshots created in the keyless $0.00 demo sandbox.",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string",
+                "const": "true"
+              },
+              {
+                "type": "string",
+                "const": "false"
+              }
+            ]
+          }
+        },
+        "required": [
+          "limit"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "diff",
+      "description": "Read-only historical diff between two compatible ordered snapshots across ok-covered channels. (5 credits; auth=bearer_or_demo)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "demo": {
+            "description": "Set true to diff two keyless $0.00 sandbox snapshots.",
+            "type": "boolean"
+          },
+          "quote_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Binding quote_id returned by quote(op='diff') before running this diff."
+          },
+          "max_credits": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Hard spend ceiling in credits (5 for live diff, 0 for demo); fails closed if exceeded."
+          },
+          "from_snapshot_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Earlier baseline snapshot_id for wave-over-wave comparison."
+          },
+          "to_snapshot_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Newer target snapshot_id for wave-over-wave comparison."
+          },
+          "format": {
+            "default": "json",
+            "description": "Output format: 'json' or 'markdown' executive summary.",
+            "type": "string",
+            "enum": [
+              "json",
+              "markdown"
+            ]
+          },
+          "idempotency_key": {
+            "description": "Logical per-diff deduplication key (e.g. diff-fromId-toId) preventing duplicate charges on retry.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "quote_id",
+          "max_credits",
+          "from_snapshot_id",
+          "to_snapshot_id",
+          "format"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "evidence",
+      "description": "Retrieve immutable evidence dossier, JCS SHA-256 digest, HTML/MD export, and paginated neutral test-buy records. (0 credits; auth=bearer_or_demo)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket": {
+            "default": "all",
+            "type": "string",
+            "enum": [
+              "all",
+              "flagged_comparable",
+              "needs_review_offers",
+              "excluded_audit",
+              "evidence_capture_issues",
+              "prefilled_test_buy_records"
+            ],
+            "description": "Evidence slice to export: 'all', confirmed 'flagged_comparable', quarantined 'needs_review_offers', 'excluded_audit', 'evidence_capture_issues', or neutral 'prefilled_test_buy_records'."
+          },
+          "view": {
+            "default": "full",
+            "description": "Detail level for the exported evidence dossier ('summary' or 'full').",
+            "type": "string",
+            "enum": [
+              "summary",
+              "full"
+            ]
+          },
+          "format": {
+            "default": "json",
+            "description": "Export format: RFC 8785 verifiable 'json', 'markdown' brief, or print-ready white-label 'html' client report.",
+            "type": "string",
+            "enum": [
+              "json",
+              "markdown",
+              "html"
+            ]
+          },
+          "max_items": {
+            "default": 200,
+            "description": "Maximum evidence items to return when exporting a single bucket (1..200).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "offset": {
+            "default": 0,
+            "description": "Zero-based offset for paginating bucket evidence items.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "demo": {
+            "description": "Set true when exporting evidence from a keyless $0.00 demo sandbox snapshot.",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string",
+                "const": "true"
+              },
+              {
+                "type": "string",
+                "const": "false"
+              }
+            ]
+          },
+          "snapshot_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Immutable snapshot_id returned by a prior scan or list_snapshots call."
+          }
+        },
+        "required": [
+          "bucket",
+          "view",
+          "format",
+          "max_items",
+          "offset",
+          "snapshot_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_operation",
+      "description": "Reconcile paid operation state (COMPLETED|IN_FLIGHT|FAILED|NOT_FOUND) to prevent double-spend. (0 credits; auth=bearer_only)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Idempotency-Key previously submitted to scan or diff for deterministic crash/timeout reconciliation."
+          }
+        },
+        "required": [
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "report_issue",
+      "description": "Report parser bugs or unexpected needs_review anomalies (rate-limited 5/hr, zero secrets). (0 credits; auth=bearer_only)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snapshot_id": {
+            "description": "Optional snapshot_id associated with the classification or capture issue being reported.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "failed",
+              "slow",
+              "wrong_classification",
+              "needs_review_spike",
+              "ux"
+            ],
+            "description": "Issue category: 'failed', 'slow', 'wrong_classification', 'needs_review_spike', or 'ux'."
+          },
+          "note": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 2000,
+            "description": "Detailed description of the issue (5..2000 characters; never include API keys or PII)."
+          }
+        },
+        "required": [
+          "category",
+          "note"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "verify_receipt",
+      "description": "Independently verify any MAPReceipt RFC 8785 JCS SHA-256 receipt by share_token OR raw dossier + expected_sha256. Always $0.00 and requires no API key.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "share_token": {
+            "type": "string",
+            "description": "Optional public /r/:token receipt share token to fetch and cryptographically verify."
+          },
+          "dossier": {
+            "type": "object",
+            "description": "Optional canonical MAPReceipt dossier object to hash with RFC 8785 JCS SHA-256."
+          },
+          "expected_sha256": {
+            "type": "string",
+            "description": "Expected sha256:... digest printed on the MAPReceipt brief or JSON export."
+          }
+        }
+      }
+    },
+    {
+      "name": "quick_scan",
+      "description": "One-call Amazon US, Walmart US, and Google Shopping MAP check that auto-provisions brand_id, runs pre-flight quote + 3-State Noise Gate scan, and returns a signed /r/:token verification room URL. (15 credits live, 0 credits with demo=true).",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "asin",
+          "map_floor_usd"
+        ],
+        "properties": {
+          "asin": {
+            "type": "string",
+            "description": "10-character uppercase Amazon US ASIN (e.g., B0758JHZM3)."
+          },
+          "map_floor_usd": {
+            "type": "number",
+            "description": "Minimum Advertised Price floor in USD (e.g., 349.95)."
+          },
+          "brand_id": {
+            "type": "string",
+            "description": "Optional brand slug (auto-registered on first live call; defaults to 'default')."
+          },
+          "walmart_item_id": {
+            "type": "string",
+            "description": "Optional numeric Walmart item ID for exact Walmart US matching."
+          },
+          "required_tokens": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional model or pack-size tokens required in listing titles (e.g., ['E310', '48 oz'])."
+          },
+          "forbidden_tokens": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional accessory or wrong-size tokens to exclude cleanly (e.g., ['Refurbished', 'Replacement Lid'])."
+          },
+          "agency_name": {
+            "type": "string",
+            "description": "Optional agency name displayed on the signed /r/:token verification room."
+          },
+          "client_name": {
+            "type": "string",
+            "description": "Optional client brand display name for the verification room."
+          },
+          "demo": {
+            "type": "boolean",
+            "description": "Set true to run keyless at $0.00 against deterministic demo fixtures."
+          },
+          "create_share_link": {
+            "type": "boolean",
+            "description": "Set false to skip minting a public /r/:token permalink (defaults to true)."
+          }
+        }
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "com.knovalabs/brandguardkit",
+    "version": "1.3.3",
+    "remoteUrl": "https://brandguardkit.knovalabs.com/mcp",
+    "publishedAt": "2026-12-14T06:50:32.851954Z",
+    "fetchedAt": "2026-12-14T17:07:24.567Z",
+    "toolsSha256": "1abce9508d13ffffedd5208aa2e705e388e65f95b57eb1f86badec0f7a65994f"
+  }
+}

@@ -217,6 +217,32 @@
       }
     },
     {
+      "name": "check_reply_status",
+      "description": "Check one Odile Direct conversation as its original signed-in requester with direct:tasks. Returns status, business_reply_count and whether that count exceeds after_reply_count. Reads no message text and sends nothing. For scheduled checks, get explicit permission and an end time first. Stop on a new reply, closure, loss of access or the deadline. Never include private links, tokens or message text in a schedule.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "thread_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "The thread_id returned when you contacted the business while signed in."
+          },
+          "after_reply_count": {
+            "description": "The last business_reply_count you saw in this thread. Defaults to zero.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "thread_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "get_replies",
       "description": "Read the replies in a Direct conversation you started with send_to_business: its status and messages, newest last. Use it to find out whether the business has answered; it only reads and does not wait, so call it again later if there is no reply yet. For the outcome of a phone call use get_call_result. Pass the thread_id that send_to_business returned; sign in as the original requester with direct:tasks, or supply the private thread_token instead. Returns {thread_id, status (received, business_notified, business_replied, booked, waiting_for_you or closed), caller_name, callback_number, messages[{from: customer or business, text, at}]}. An unknown thread or a wrong token returns not_found, and a thread expires 90 days after its last message. Changes nothing and uses no credits. Example: thread_id='th_7c1' (with thread_token unless you started the thread while signed in) returns the status and messages so far.",
       "inputSchema": {
@@ -281,7 +307,7 @@
     },
     {
       "name": "call_business",
-      "description": "Place an outbound phone call to a business to ask for information on a named person’s behalf. Use it when find_business_agent returned not_found for a US or Canadian number; when a Direct card exists use send_to_business. It dials a real number and a call cannot be recalled once placed. Requires direct:tasks, human opt-in at https://odilelabs.com/developers#voice and the person’s permission for this call (on_behalf_consent true). Informational calls only: no sales, payments or account access. Calls run Monday to Friday, 9:00 to 17:00 in the business’s local time; outside that window the request is refused and the error includes next_window. A number is not called twice within 24 hours, and each account has a daily call cap. number and callback_number must be callable US or Canadian E.164 numbers, callback_number being the person’s own, never the business’s. message_id is required: reuse it unchanged on every retry so only one call is placed. Returns {task_id, state (queued, completed or failed), status}; read get_call_result for progress and answers. Voice credit costs: get_m2m_network. Example: number='+15615550123', business_name='Harbor Plumbing', caller_name='Ana Diaz', callback_number='+15615550199', need='Do you replace water heaters?', on_behalf_consent=true, message_id='call-8f2'.",
+      "description": "Place an outbound phone call to a business on a named person’s behalf, to ask for information or, with purpose message, to leave that person’s message with whoever answers or on the business’s voicemail. Use it when find_business_agent returned not_found for a US or Canadian number; when a Direct card exists use send_to_business. It dials a real number and a call cannot be recalled once placed. Requires direct:tasks and the person’s permission for this call (on_behalf_consent true). A signed-in account’s first 3 answered calls are free, up to 180 seconds each; after them, or for a longer call, it needs prepaid credits (calls are on by default; a person can switch them off at https://odilelabs.com/developers#voice). Informational calls only: no sales, payments or account access. Calls run every day, 8:00 to 21:00 in the business’s local time; outside that window the request is refused and the error includes next_window. Each account calls a number at most once in 24 hours, a number takes at most five calls a day from all callers, and each account has a daily call cap (50 by default). number and callback_number must be callable US or Canadian E.164 numbers, callback_number being the person’s own, never the business’s. message_id is required: reuse it unchanged on every retry so only one call is placed. A message call reserves 120 seconds unless max_seconds says otherwise, takes no questions, and counts as answered once its message is given to a person or left on voicemail. Returns {task_id, state (queued, completed or failed), status}; read get_call_result for progress and answers. Voice credit costs: get_m2m_network. Example: number='+15615550123', business_name='Harbor Plumbing', caller_name='Ana Diaz', callback_number='+15615550199', need='Do you replace water heaters?', on_behalf_consent=true, message_id='call-8f2'.",
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
@@ -312,7 +338,15 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 500,
-            "description": "The information the person wants from the business."
+            "description": "The information the person wants from the business or, with purpose message, the message to leave."
+          },
+          "purpose": {
+            "description": "information (default) asks the questions and gathers answers; message leaves need as the person’s message with whoever answers, or on voicemail, and asks for a callback.",
+            "type": "string",
+            "enum": [
+              "information",
+              "message"
+            ]
           },
           "on_behalf_consent": {
             "type": "boolean",
@@ -336,7 +370,7 @@
             "description": "A stable request id; reuse it unchanged on every retry."
           },
           "max_seconds": {
-            "description": "Maximum call duration, from 60 to 600 seconds, subject to available credits.",
+            "description": "Maximum call duration, from 60 to 600 seconds, subject to available credits. A free call ends within 180 seconds.",
             "type": "integer",
             "minimum": 60,
             "maximum": 600
@@ -354,8 +388,65 @@
       }
     },
     {
+      "name": "reach_business",
+      "description": "Get one message to a business by its phone number, whichever way reaches it, in a single call. When the number is on Odile Direct the message is delivered as a task (route direct, state delivered). When it is not, and the number is a US or Canadian business line, Odile phones it and leaves the message with whoever answers or on voicemail (route call, state calling; read get_call_result with the returned task_id): that needs business_name and follows every call_business rule, price and limit. Otherwise it returns route none with a reason (not_listed, sign_in_required or calls_unavailable) and what would make the number reachable. Use it instead of find_business_agent plus send_to_business or call_business when all you need is to leave a message; use those tools for bookings, availability or questions. It can contact a real business and a call cannot be recalled. Requires sign-in, direct:tasks and the person’s permission (on_behalf_consent true). message_id is required: reuse it unchanged on every retry so the business is reached once. Returns {route, reached, state, number, business, task_id, status_url, error, detail, next}. Example: number='+15615550123', need='Please call me about a leaking tap.', caller_name='Ana Diaz', callback_number='+15615550199', on_behalf_consent=true, message_id='reach-8f2', business_name='Harbor Plumbing'.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "string",
+            "pattern": "^\\+[1-9]\\d{6,14}$",
+            "description": "The business’s E.164 phone number, e.g. +15615550123."
+          },
+          "need": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "The message for the business."
+          },
+          "caller_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "The named person the message is from."
+          },
+          "callback_number": {
+            "type": "string",
+            "pattern": "^\\+[1-9]\\d{6,14}$",
+            "description": "That person’s own callback number in E.164, never the business’s."
+          },
+          "on_behalf_consent": {
+            "type": "boolean",
+            "const": true,
+            "description": "True only after that person asked for this."
+          },
+          "message_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "A stable request id; reuse it unchanged on every retry."
+          },
+          "business_name": {
+            "description": "Who Odile is calling. Needed only when the number is not on Direct.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        },
+        "required": [
+          "number",
+          "need",
+          "caller_name",
+          "callback_number",
+          "on_behalf_consent",
+          "message_id"
+        ]
+      }
+    },
+    {
       "name": "get_call_result",
-      "description": "Read the state and outcome of a business call you placed with call_business (an outbound call), using its task_id. Call it again until the state is final: queued, dialing and in_call are still in progress; completed, no_answer, voicemail, refused and failed are final; input_required means the business asked a question that answer_call_question can answer within 45 seconds. Requires direct:tasks and ownership of the call (another account’s task_id returns Not found). Returns {task_id, state, outcome, duration_seconds, transcript, answers, summary, cost {credits}}, plus pending_question {question, expires_at} while a question waits. Changes nothing, starts no call and is safe to repeat. Example: task_id='dv_9a3' from call_business; stop polling once state is completed, failed or no_answer.",
+      "description": "Read the state and outcome of a business call you placed with call_business (an outbound call), using its task_id. Call it again until the state is final: queued, dialing and in_call are still in progress; completed, no_answer, voicemail, refused and failed are final; input_required means the business asked a question that answer_call_question can answer within 45 seconds. Requires direct:tasks and ownership of the call (another account’s task_id returns Not found). Returns {task_id, state, outcome, duration_seconds, transcript, answers, summary, cost {credits}}; a message call adds purpose and delivered_to (person or voicemail); plus pending_question {question, expires_at} while a question waits. Changes nothing, starts no call and is safe to repeat. Example: task_id='dv_9a3' from call_business; stop polling once state is completed, failed or no_answer.",
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
@@ -438,10 +529,10 @@
     "type": "registry",
     "registry": "registry.modelcontextprotocol.io",
     "name": "com.odilelabs/odile",
-    "version": "1.9.3",
+    "version": "1.9.5",
     "remoteUrl": "https://odilelabs.com/mcp/direct",
-    "publishedAt": "2026-12-10T07:04:52.918045Z",
-    "fetchedAt": "2026-12-10T16:40:53.980Z",
-    "toolsSha256": "d6014a4c68308faccbce92dc97f6422b74c521bd331452d41a53b66e34d5ff22"
+    "publishedAt": "2026-12-14T12:04:51.153947Z",
+    "fetchedAt": "2026-12-14T17:07:24.567Z",
+    "toolsSha256": "e53869ed311a592ab33f0fd6ae6bb93e40428dae984add081e3bb737756e167e"
   }
 }
