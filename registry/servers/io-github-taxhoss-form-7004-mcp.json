@@ -1,0 +1,578 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.taxhoss/form-7004-mcp",
+  "title": "TaxHoss.com — IRS Form 7004 & Form 4868 MCP Server",
+  "category": "Developer Tools & DevOps",
+  "description": "IRS Form 7004 ($9) & 4868 ($5) tax extension validator & hosted filing MCP server (pre-launch).",
+  "repository": "https://github.com/taxhoss/form-7004-mcp",
+  "tools": [
+    {
+      "name": "validate_7004",
+      "description": "Stateless dry-run validator for IRS Form 7004 (1065 Code 09, 1120-S Code 25, 1120 Code 12). Checks EIN, 4-char Name Control, MeF 35/22 address limits, and IRC §7503 due dates. Skip if ready to call prepare_filing_draft directly (it validates automatically). Zero PII persisted.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "entity_name",
+          "ein",
+          "form_code",
+          "tax_year",
+          "address"
+        ],
+        "properties": {
+          "entity_name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 75,
+            "description": "Exact IRS legal name (CP 575 / SS-4); never a DBA."
+          },
+          "ein": {
+            "type": "string",
+            "pattern": "^\\d{2}-?\\d{7}$",
+            "description": "9-digit EIN (XX-XXXXXXX or XXXXXXXXX); never an SSN."
+          },
+          "name_control": {
+            "type": "string",
+            "pattern": "^[A-Z0-9&-]{1,4}$",
+            "description": "Optional 1-4 char IRS Name Control override."
+          },
+          "form_code": {
+            "type": "string",
+            "enum": [
+              "09",
+              "25",
+              "12"
+            ],
+            "description": "'09'=1065 (Partnership/MMLLC), '25'=1120-S (S-Corp), '12'=1120 (C-Corp)."
+          },
+          "tax_year": {
+            "type": "integer",
+            "minimum": 2025,
+            "maximum": 2027,
+            "description": "4-digit tax year (e.g., 2026)."
+          },
+          "is_fiscal_year": {
+            "type": "boolean",
+            "default": false,
+            "description": "True only for fiscal-year filers."
+          },
+          "tax_year_start": {
+            "type": "string",
+            "format": "date",
+            "description": "Fiscal start (YYYY-MM-DD)."
+          },
+          "tax_year_end": {
+            "type": "string",
+            "format": "date",
+            "description": "Fiscal end (YYYY-MM-DD)."
+          },
+          "address": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "street",
+              "city",
+              "state",
+              "zip"
+            ],
+            "properties": {
+              "street": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 35,
+                "description": "Street address (MeF max 35 chars)."
+              },
+              "street2": {
+                "type": "string",
+                "maxLength": 35,
+                "description": "Suite/unit (max 35 chars)."
+              },
+              "city": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 22,
+                "description": "US city (MeF max 22 chars)."
+              },
+              "state": {
+                "type": "string",
+                "pattern": "^[A-Z]{2}$",
+                "description": "2-letter US state/DC (e.g., TX, DE)."
+              },
+              "zip": {
+                "type": "string",
+                "pattern": "^\\d{5}(-?\\d{4})?$",
+                "description": "5-digit or ZIP+4."
+              }
+            }
+          },
+          "tentative_tax_usd": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0,
+            "description": "Line 6 tentative tax (USD)."
+          },
+          "payments_and_credits_usd": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0,
+            "description": "Line 7 payments/credits (USD)."
+          }
+        }
+      }
+    },
+    {
+      "name": "derive_name_control",
+      "description": "Computes the 1-4 char IRS Business Name Control per IRS Pub. 4163 (handling leading 'The', '&', '-', punctuation) to prevent R0000-900-01 rejections. Zero PII persisted.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "entity_name"
+        ],
+        "properties": {
+          "entity_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 75,
+            "description": "Exact IRS legal name (CP 575 / SS-4)."
+          }
+        }
+      }
+    },
+    {
+      "name": "explain_reject_code",
+      "description": "Returns cause and remediation steps for common IRS MeF Form 7004/4868 rejection codes (e.g., R0000-900-01, R0000-901-01, R0000-932-02, F7004-001, F7004-904).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rule_number"
+        ],
+        "properties": {
+          "rule_number": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 32,
+            "description": "IRS MeF reject code (e.g., R0000-900-01)."
+          }
+        }
+      }
+    },
+    {
+      "name": "prepare_filing_draft",
+      "description": "Validates Form 7004 inputs and creates a 30-min hosted taxhoss.com review URL + filing_id in one step ($9 flat retail; $0 balance-due V1). Call directly once you have all required fields + receipt_email (no prior validate_7004 needed). Payment and IRC §7216 consent happen in the browser, never in chat. Sandbox mode pending IRS MeF certification.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "entity_name",
+          "ein",
+          "form_code",
+          "tax_year",
+          "address",
+          "receipt_email"
+        ],
+        "properties": {
+          "entity_name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 75
+          },
+          "ein": {
+            "type": "string",
+            "pattern": "^\\d{2}-?\\d{7}$"
+          },
+          "name_control": {
+            "type": "string",
+            "pattern": "^[A-Z0-9&-]{1,4}$"
+          },
+          "form_code": {
+            "type": "string",
+            "enum": [
+              "09",
+              "25",
+              "12"
+            ]
+          },
+          "tax_year": {
+            "type": "integer",
+            "minimum": 2025,
+            "maximum": 2027
+          },
+          "is_fiscal_year": {
+            "type": "boolean",
+            "default": false
+          },
+          "tax_year_start": {
+            "type": "string",
+            "format": "date"
+          },
+          "tax_year_end": {
+            "type": "string",
+            "format": "date"
+          },
+          "address": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "street",
+              "city",
+              "state",
+              "zip"
+            ],
+            "properties": {
+              "street": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 35,
+                "description": "Street address (MeF max 35 chars)."
+              },
+              "street2": {
+                "type": "string",
+                "maxLength": 35,
+                "description": "Suite/unit (max 35 chars)."
+              },
+              "city": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 22,
+                "description": "US city (MeF max 22 chars)."
+              },
+              "state": {
+                "type": "string",
+                "pattern": "^[A-Z]{2}$",
+                "description": "2-letter US state/DC (e.g., TX, DE)."
+              },
+              "zip": {
+                "type": "string",
+                "pattern": "^\\d{5}(-?\\d{4})?$",
+                "description": "5-digit or ZIP+4."
+              }
+            }
+          },
+          "tentative_tax_usd": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0
+          },
+          "payments_and_credits_usd": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0
+          },
+          "receipt_email": {
+            "type": "string",
+            "format": "email",
+            "description": "Email for IRS Accepted PDF confirmation."
+          },
+          "sandbox_scenario": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "reject_name_control",
+              "reject_duplicate_ein"
+            ],
+            "default": "accepted",
+            "description": "Sandbox ack/reject simulator for check_status."
+          }
+        }
+      }
+    },
+    {
+      "name": "check_status",
+      "description": "Polls Form 7004 status by opaque filing_id (sandbox 'sbx_'), returning IRS MeF Submission ID, acceptance/rejection state, and remediation hints.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "filing_id"
+        ],
+        "properties": {
+          "filing_id": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 64,
+            "description": "Opaque filing_id from prepare_filing_draft."
+          }
+        }
+      }
+    },
+    {
+      "name": "validate_4868",
+      "description": "Stateless dry-run validator for IRS Form 4868 (Form 1040 individuals and default Single-Member LLCs on Schedule C). Checks Name Control, MeF address limits, Line 6 balance due, and IRC §7503 due dates. Skip if ready to call prepare_4868_draft directly. NEVER pass SSN/ITIN (rejected). Zero PII persisted.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "first_name",
+          "last_name",
+          "tax_year",
+          "address"
+        ],
+        "properties": {
+          "filing_status": {
+            "type": "string",
+            "enum": [
+              "single_or_hoh",
+              "married_filing_jointly"
+            ],
+            "default": "single_or_hoh",
+            "description": "'single_or_hoh' (individuals, HOH, default Single-Member LLC Schedule C); 'married_filing_jointly' requires spouse name."
+          },
+          "first_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "middle_initial": {
+            "type": "string",
+            "pattern": "^[A-Za-z]$"
+          },
+          "last_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "description": "Legal last name as on Social Security card."
+          },
+          "spouse_first_name": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "spouse_middle_initial": {
+            "type": "string",
+            "pattern": "^[A-Za-z]$"
+          },
+          "spouse_last_name": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "is_single_member_llc": {
+            "type": "boolean",
+            "default": false,
+            "description": "True for default Single-Member LLCs (Schedule C)."
+          },
+          "tax_year": {
+            "type": "integer",
+            "minimum": 2025,
+            "maximum": 2027
+          },
+          "address": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "street",
+              "city",
+              "state",
+              "zip"
+            ],
+            "properties": {
+              "street": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 35,
+                "description": "Street address (MeF max 35 chars)."
+              },
+              "street2": {
+                "type": "string",
+                "maxLength": 35,
+                "description": "Suite/unit (max 35 chars)."
+              },
+              "city": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 22,
+                "description": "US city (MeF max 22 chars)."
+              },
+              "state": {
+                "type": "string",
+                "pattern": "^[A-Z]{2}$",
+                "description": "2-letter US state/DC (e.g., TX, DE)."
+              },
+              "zip": {
+                "type": "string",
+                "pattern": "^\\d{5}(-?\\d{4})?$",
+                "description": "5-digit or ZIP+4."
+              }
+            }
+          },
+          "estimated_total_tax_usd": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0,
+            "description": "Line 4 estimated tax (whole USD)."
+          },
+          "total_payments_usd": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0,
+            "description": "Line 5 payments/withholding (whole USD)."
+          },
+          "is_out_of_country": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "prepare_4868_draft",
+      "description": "Validates Form 4868 inputs and creates a 30-min encrypted hosted /4868/<token> URL in one step ($5 flat retail; $0 balance-due V1). Call directly once you have required fields + receipt_email (no prior validate_4868 needed). Taxpayer enters SSN/ITIN, grants IRC §7216 consent, and pays in browser—NEVER send SSN/ITIN in chat (rejected). Sandbox mode pending IRS MeF certification.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "first_name",
+          "last_name",
+          "tax_year",
+          "address",
+          "receipt_email"
+        ],
+        "properties": {
+          "filing_status": {
+            "type": "string",
+            "enum": [
+              "single_or_hoh",
+              "married_filing_jointly"
+            ],
+            "default": "single_or_hoh",
+            "description": "'single_or_hoh' (individuals, HOH, default Single-Member LLC Schedule C); 'married_filing_jointly' requires spouse name."
+          },
+          "first_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "middle_initial": {
+            "type": "string",
+            "pattern": "^[A-Za-z]$"
+          },
+          "last_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "description": "Legal last name as on Social Security card."
+          },
+          "spouse_first_name": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "spouse_middle_initial": {
+            "type": "string",
+            "pattern": "^[A-Za-z]$"
+          },
+          "spouse_last_name": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "is_single_member_llc": {
+            "type": "boolean",
+            "default": false,
+            "description": "True for default Single-Member LLCs (Schedule C)."
+          },
+          "tax_year": {
+            "type": "integer",
+            "minimum": 2025,
+            "maximum": 2027
+          },
+          "address": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "street",
+              "city",
+              "state",
+              "zip"
+            ],
+            "properties": {
+              "street": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 35,
+                "description": "Street address (MeF max 35 chars)."
+              },
+              "street2": {
+                "type": "string",
+                "maxLength": 35,
+                "description": "Suite/unit (max 35 chars)."
+              },
+              "city": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 22,
+                "description": "US city (MeF max 22 chars)."
+              },
+              "state": {
+                "type": "string",
+                "pattern": "^[A-Z]{2}$",
+                "description": "2-letter US state/DC (e.g., TX, DE)."
+              },
+              "zip": {
+                "type": "string",
+                "pattern": "^\\d{5}(-?\\d{4})?$",
+                "description": "5-digit or ZIP+4."
+              }
+            }
+          },
+          "estimated_total_tax_usd": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0,
+            "description": "Line 4 estimated tax (whole USD)."
+          },
+          "total_payments_usd": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0,
+            "description": "Line 5 payments/withholding (whole USD)."
+          },
+          "is_out_of_country": {
+            "type": "boolean",
+            "default": false
+          },
+          "receipt_email": {
+            "type": "string",
+            "format": "email",
+            "description": "Email for IRS confirmation."
+          },
+          "sandbox_scenario": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "reject_ssn_name_control",
+              "reject_duplicate_ssn"
+            ],
+            "default": "accepted"
+          }
+        }
+      }
+    },
+    {
+      "name": "check_4868_status",
+      "description": "Polls Form 4868 status by opaque filing_id (sandbox 'sbx4868_'), returning acceptance/rejection state and remediation hints. Never returns SSNs.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "filing_id"
+        ],
+        "properties": {
+          "filing_id": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 64
+          }
+        }
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.taxhoss/form-7004-mcp",
+    "version": "0.4.0",
+    "remoteUrl": "https://www.taxhoss.com/api/mcp",
+    "publishedAt": "2026-12-14T20:43:34.367788Z",
+    "fetchedAt": "2026-12-15T21:27:55.667Z",
+    "toolsSha256": "9cc16d73df3ed10bfc4cdbfd441588f20b792692913abf286aa209ee54c2f40e"
+  }
+}

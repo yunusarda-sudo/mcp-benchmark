@@ -1,0 +1,610 @@
+{
+  "$schema": "../schema.json",
+  "name": "com.vulntel/mcp",
+  "title": "vulntel",
+  "category": "AI, LLMs & Agents",
+  "description": "Free hosted CVE intel for bug-bounty agents: CVE fact-check, attack approaches from paid H1 reports",
+  "repository": "https://github.com/rozetyp/vulntel-mcp",
+  "tools": [
+    {
+      "name": "enrich_cve",
+      "description": "Full intelligence for a single CVE: CVSS, KEV status, EPSS, CISA SSVC\n(exploitation/automatable/technical_impact), P1-P4 priority with rationale,\naffected products/versions, Debian/Ubuntu/Alpine fixed builds per release\n(`distro_fixes`), and (live) public-exploit signal.\n\nFor a LIST (a scan's findings, a vulnerability review): pass `cve_ids` (up to 50) instead\nand get one compact card per CVE with the exploitation evidence only: KEV (+ date added,\nransomware use), SSVC, EPSS, Metasploit modules, the danger signal when KEV is silent, CVSS\nvector. Whether each applies to a given host is a separate verify_cve_claim with that\nhost's product/build.\n\nArgs:\n    cve_id: e.g. \"CVE-2025-12345\".\n    include_poc: also query GitHub for public PoC/exploit repos (live; single CVE only).\n    cve_ids: a list of CVE ids for compact list mode (max 50).",
+      "inputSchema": {
+        "properties": {
+          "cve_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cve Id"
+          },
+          "include_poc": {
+            "default": true,
+            "title": "Include Poc",
+            "type": "boolean"
+          },
+          "cve_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cve Ids"
+          }
+        },
+        "type": "object",
+        "title": "enrich_cveArguments"
+      }
+    },
+    {
+      "name": "check_technology",
+      "description": "Find vulnerabilities affecting a product across NVD (CPE) and OSV\n(package ecosystems), de-duplicated and ranked by priority/EPSS/CVSS.\n\nDistinct products that share a name are kept distinct. If one name maps to\nseveral VENDORS' unrelated products (e.g. \"Sentry\" → sentry, mobileiron,\napache; \"Envoy\" → envoyproxy, enphase), the result is flagged `ambiguous`\nwith `distinct_vendors` — pass `vendor=` to disambiguate. Always check each\nresult's `match.products` (vendor:product) before trusting a hit.\n\nDistro builds: pass a banner or distro package version as-is (\"OpenSSH_9.2p1\nDebian-2+deb12u3\", version=\"1:9.2p1-2+deb12u3\", \"nginx/1.22.1 (Debian)\",\n\"openssh (Alpine 3.20)\" + \"9.7_p1-r4\", \"OpenSSH_8.9p1 Ubuntu-3ubuntu0.10\",\n\"nginx/1.18.0 (Ubuntu)\"). Each result then also gets `distro_fix`: Debian's /\nUbuntu's / Alpine's own fixed build and, when your build is known, whether it is\npast it (distros backport fixes without changing the upstream version, so the\nupstream `affected` can say vulnerable on a patched host). Ubuntu banners don't\nname the release: `distro_context.release_basis` says how it was placed. Statuses:\nfixed / affected / unfixed / not_listed (the distro's record for the CVE lists other\npackages, not yours); CVEs the distro settled for your build rank after the rest.\n\nRead with each verdict: `affected.sources_disagree` (records disagree on whether\nyour version is in range), `affected.ranges_belong_to` (the ranges are a separate\ncomponent's own versions, e.g. a provider package: unconfirmed for yours), and a\ntop-level `truncated` when a big product matches more records than are considered\n(exploited ones are always kept).\n\nArgs:\n    product: product or package name, e.g. \"nginx\", \"Keycloak\", \"mlflow\", \"lodash\",\n             or a server banner.\n    version: optional exact version (e.g. \"1.18.0\", or a distro package build) —\n             filters to vulns whose affected range (CPE or package) includes it.\n    ecosystem: optional package ecosystem filter, e.g. \"PyPI\", \"npm\", \"Maven\", \"Go\".\n    vendor: optional CPE vendor filter to disambiguate a shared product name,\n            e.g. vendor=\"sentry\" (not mobileiron), vendor=\"envoyproxy\".\n    limit: max results (default 20).",
+      "inputSchema": {
+        "properties": {
+          "product": {
+            "title": "Product",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version"
+          },
+          "ecosystem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ecosystem"
+          },
+          "vendor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Vendor"
+          },
+          "limit": {
+            "default": 20,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "product"
+        ],
+        "type": "object",
+        "title": "check_technologyArguments"
+      }
+    },
+    {
+      "name": "hunt_plan",
+      "description": "Turn a recon'd stack into a ranked dig-order for a pentest or bug-bounty hunt.\n\nFor each discovered component, returns its top high-risk CVEs (KEV / CISA-SSVC-\nactive / high-EPSS first) AND its `recurring_loci` — the bug classes (CWE) this\nproduct family repeatedly fails at, ranked by real in-the-wild exploitation —\ni.e. WHERE to look first and WHAT shape to expect. Components are ordered by\ntheir most-exploitable bug (`dig_rank`). Grounded in exploitation data, not model\nguesses; lays out facts for triage/where-to-look, never a payload.\n\nBanners go in verbatim (\"OpenSSH_9.2p1 Debian-2+deb12u3\", \"Apache/2.4.62 (Debian)\"):\na Debian/Ubuntu/Alpine build adds `distro_fix`, and CVEs the distro already fixed in that\nbuild rank below the rest.\n\nArgs:\n    technologies: discovered stack, e.g. [\"craftcms 4.4\", \"nginx\", \"keycloak\"].\n    per_tech: how many top CVEs to surface per component (default 4).",
+      "inputSchema": {
+        "properties": {
+          "technologies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Technologies",
+            "type": "array"
+          },
+          "per_tech": {
+            "default": 4,
+            "title": "Per Tech",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "technologies"
+        ],
+        "type": "object",
+        "title": "hunt_planArguments"
+      }
+    },
+    {
+      "name": "observe",
+      "description": "Needs a free API key. Scan a host's exposed stack and join it to the CVE corpus — the recon workhorse.\nFingerprints the homepage + JS bundles (recovering the backend identity and API endpoints\nhomepage detection misses on SPAs), then ranks against live KEV / SSVC-active / high-EPSS\ninto a dig-order. Fetches only public pages.\n\nNON-BLOCKING: a scan takes ~1-4 min, so observe() never waits on it. A recent scan (<24h)\nreturns status=\"ready\" instantly. A cache miss KICKS a background scan and returns\nstatus=\"scanning\" immediately — POLL by calling observe() again with the same host until it\nreturns status=\"ready\". Returns:\n  - status=\"ready\":    host stack + endpoints + dig_order + top_across_stack (the scan result),\n                       plus bounty_programs: public programs whose current scope lists this host.\n  - status=\"scanning\": retry_after_seconds + last_scanned_at (call again after that delay).\n  - status=\"error\":    a guard/validation error.\n\nArgs:\n    host: hostname or URL, e.g. \"auth.example.com\".\n    fresh: force a re-scan (kicks a new background scan even if a recent one exists).\n    per_tech: top CVEs to surface per component (default 4).",
+      "inputSchema": {
+        "properties": {
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "fresh": {
+            "default": false,
+            "title": "Fresh",
+            "type": "boolean"
+          },
+          "per_tech": {
+            "default": 4,
+            "title": "Per Tech",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "host"
+        ],
+        "type": "object",
+        "title": "observeArguments"
+      }
+    },
+    {
+      "name": "search_vulns",
+      "description": "Search the CVE corpus — one entry point, three retrieval modes picked from your arguments:\n\n  - query=  a concept / technique / weakness (e.g. \"SSO SAML assertion replay\",\n            \"deserialization gadget chain\", \"server-side request forgery cloud metadata\").\n            By default it FUSES full-text keyword search AND semantic mechanism-search, so you\n            don't have to guess whether your phrasing is lexical or conceptual. order='relevance'\n            = keyword only; order='similarity' = semantic only; order='severity' = fuse then\n            rank P1>P4.\n  - cve_id= a seed CVE (e.g. \"CVE-2021-44228\") -> its mechanism-siblings across OTHER products\n            (the \"what else looks like this?\" move).\n  - days= and/or product= (with NO query) -> the recent high-risk window (KEV / P1-P2 /\n            high-EPSS); product= is CPE-name-resolved and each hit carries match.products.\n            \"Recent\" = published in the window OR added to CISA KEV in it (an old CVE newly\n            confirmed exploited counts); each hit says which (in_window / kev_added).\n  A recency phrase inside query (\"this week\", \"in the last 30 days\", \"today\") is read as days=;\n  `interpreted_as` says how the query was read.\n\nReturns ranked cards (each with priority/KEV/EPSS/CWE) + total_matches for coverage; the\n'mode' field reports which retrieval ran. You decide which matches matter.\n(For one product's version-resolved vulns use check_technology, for a whole stack hunt_plan; for how bugs like this were\nFOUND in disclosed reports use find_attack_approaches.)\n\nArgs:\n    query: free-text concept / keyword / CWE.\n    cve_id: seed CVE for semantic mechanism-sibling search.\n    cwe: optional weakness filter, e.g. \"CWE-502\" or \"502\".\n    days: window in days: published OR added to CISA KEV within it.\n    product: product filter for the recent-window mode (CPE-name-resolved, carries provenance).\n    order: relevance | similarity | severity (default: fused when query is text).\n    limit: max results (default 20).",
+      "inputSchema": {
+        "properties": {
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Query"
+          },
+          "cve_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cve Id"
+          },
+          "cwe": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cwe"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Days"
+          },
+          "product": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Product"
+          },
+          "order": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Order"
+          },
+          "limit": {
+            "default": 20,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "title": "search_vulnsArguments"
+      }
+    },
+    {
+      "name": "find_attack_approaches",
+      "description": "Find how bugs *like this* were actually FOUND — retrieve real disclosed bug-bounty\nreport mechanic-cards whose approach is closest (by mechanism) to your query or a seed CVE.\n\nThe \"what approach worked on a bug like this, on which program, and what did it pay\" layer:\ngrounded in real publicly-disclosed, paid HackerOne reports, each distilled to a transferable\nmechanic (bug_class / source / sink / trigger / impact) and embedded in the same space as the\ncorpus. Use it to BORROW a proven attack approach for a target or CVE you're working — especially\nto get UNSTUCK: results are novelty-ranked to surface non-obvious moves over the common playbook.\n\nGive EITHER:\n  query:  a free-text approach/bug description, e.g. \"SSRF via webhook URL to cloud metadata\",\n          \"IDOR swapping an object id to read another tenant's data\".\n  cve_id: a seed CVE you're working — returns the human attack approaches that transfer to it.\nOptional: limit (default 10) caps the cards; bug_class filter (e.g. \"SSRF\") sharpens precision; days filters by disclosure recency;\n  tried=[\"IDOR\",\"XSS\",\"SSRF\"] = bug-classes you've ALREADY attempted: cards of those classes (and\n  their common aliases, IDOR = object-level auth) are left out and near-synonyms pushed down, so you\n  get the nearest approaches you HAVEN'T thought of (the \"I've exhausted the obvious, what else?\" move).\n  capec=\"CAPEC-664\" = constrain to a canonical attack-pattern class (CAPEC). Pass it ALONE (no\n  query/cve) to pull the real disclosed mechanics for that pattern, ranked by bounty — the\n  coverage-driven \"give me proven moves for this attack class\" retrieval.\nEach result carries its canonical 'capec' class(es), the transferable 'trigger', the program, the\nbounty paid, and whether that program is still active/in-scope. Complements search_vulns (CVEs by mechanism).",
+      "inputSchema": {
+        "properties": {
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Query"
+          },
+          "cve_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cve Id"
+          },
+          "bug_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Bug Class"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Days"
+          },
+          "limit": {
+            "default": 10,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "tried": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Tried"
+          },
+          "capec": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Capec"
+          }
+        },
+        "type": "object",
+        "title": "find_attack_approachesArguments"
+      }
+    },
+    {
+      "name": "find_continuations",
+      "description": "When you're STUCK mid-hunt: describe your POSITION — the attacker state/capabilities you hold,\nstripped of product names — and get the CONTINUATIONS that worked from positions like it, matched\nagainst the full disclosed-report BODIES (the concrete step/payload/precondition), not just the\ndistilled card. This is the \"I have a messy pile of capabilities, what are my legal moves?\" layer.\n\nposition: a product-free statement of what you can already do, e.g. \"a backend fetches a\n  user-supplied URL during import/webhook and I can't read the response (blind)\", or \"I hold a\n  low-priv token and can store config that is later rendered to an admin\". The richer/sharper the\n  position, the better — vague positions retrieve generic moves.\nOptional program: restrict to one program's reports (substring match on handle); limit (default 10) caps the moves.\n\nReturns concrete 'move_step' techniques from real reports — including non-obvious cross-class moves\nthe by-card layer can't surface (e.g. credential-leak-on-redirect, request-smuggling desync). HARD\nCONTRACT: every result is status=UNVERIFIED — a LEGAL MOVE, never a confirmed bug. Each carries a\n'decisive_check' you must verify against the target (read its code / fire a test) before claiming\nanything; the corpus generates the move, the TARGET decides if it survives. Complements\nfind_attack_approaches (by-card mechanism) — this is the by-step, full-body layer.",
+      "inputSchema": {
+        "properties": {
+          "position": {
+            "title": "Position",
+            "type": "string"
+          },
+          "limit": {
+            "default": 10,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "program": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Program"
+          }
+        },
+        "required": [
+          "position"
+        ],
+        "type": "object",
+        "title": "find_continuationsArguments"
+      }
+    },
+    {
+      "name": "assist_submission",
+      "description": "Needs a free API key. Submission & escalation co-pilot for a bug-bounty finding. Paste your DRAFT finding (and what you\nalready tried / couldn't achieve) and get a grounded brief built from the closest REAL disclosed reports:\n(1) precedent & validity — is this an accepted class, with citable reports (ammunition if it was\ndisputed/closed); (2) what's novel/stronger about yours — what to lead with; (3) an escalation playbook\nINCLUDING moves you may NOT have tried, each with honest feasibility; (4) submission-framing tips.\n\nEvery cited report URL is validated against the retrieved corpus — ungrounded citations are flagged in\n'citations.ungrounded' with 'citations_grounded=false', so the brief can't smuggle in a fabricated precedent\n(this guards the citations only — never read it as a verdict on whether your finding itself is real).\nOptional 'query' overrides the retrieval text (default: the finding itself); limit (default 15) caps the prior-art reports. Complements\nfind_attack_approaches (which returns the raw prior-art cards).",
+      "inputSchema": {
+        "properties": {
+          "finding": {
+            "title": "Finding",
+            "type": "string"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Query"
+          },
+          "limit": {
+            "default": 15,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "finding"
+        ],
+        "type": "object",
+        "title": "assist_submissionArguments"
+      }
+    },
+    {
+      "name": "program_outcome_prior",
+      "description": "At the START of an engagement on a bug-bounty PROGRAM, get a grounded prior over what bug\nclasses have historically LANDED there — to decide what to look at first and what to skip.\n\nBuilt from real HackerOne disclosed reports: the class distribution for this program, each with\nLIFT over the global base-rate, sample size, and cited example reports; plus `lands_rarely` — the\nclasses that land broadly across programs but almost never here (where NOT to spend the first hour).\n\nDESCRIPTIVE, not predictive: it reports what *landed*, never claims what you *will* find. It's a\ndisclosure-selected sample, HackerOne-only (~379 programs with public disclosures), models bug-class\nnot payout, and withholds a prior when the program has too few reports (an anecdote isn't a\ndistribution). Pass a program handle or name, e.g. \"gitlab\", \"shopify\". Complements\nfind_attack_approaches (mechanism transfer) and hunt_plan (CVE dig-order) — this is the minute-zero\n\"where to start\" prior an agent has no tacit target knowledge to form on its own.",
+      "inputSchema": {
+        "properties": {
+          "program": {
+            "title": "Program",
+            "type": "string"
+          }
+        },
+        "required": [
+          "program"
+        ],
+        "type": "object",
+        "title": "program_outcome_priorArguments"
+      }
+    },
+    {
+      "name": "new_in_scope",
+      "description": "Needs a free API key. Find FRESH attack surface: bounty-eligible assets that entered a public bug-bounty program's scope in the\nlast `days` (HackerOne, Bugcrowd, Intigriti, YesWeHack, mirrored daily), the least-hunted surface there is.\n\nRaw scope additions are mostly not new (in one week 57 of 80 were re-added after a removal), so each asset is\nchecked against its program's own scope history: you get `new_asset` (never in this program's scope before)\nand `new_program` (the whole program first appeared in the window: a launch or a first public listing) assets;\nre-added, renamed and redacted ones are only counted in `filtered_out`. Additions only: removals are not listed.\nPer asset: `in_scope_since`, max severity, the host and its cached `stack` if observe has fingerprinted it\n(else a `stack_note` saying to call observe), and for a single GitHub repo its `repo_advisories` (advisories\nfound under the repo name: a name match, check match.products; recent ones are variant-hunting seeds).\nPer program: platform, max bounty, safe harbor, and its HackerOne disclosed-report history (top classes, last\ndisclosure; null on other platforms, where we hold none).\n\nFacts, not a ranking: you decide what is worth hunting. Hunt only programs you are enrolled in and follow\neach program's rules. Then: observe(host) for the stack, program_outcome_prior(program) for what lands there.\n\nArgs:\n    days: look-back window, 1-90 (default 7).\n    platform: hackerone | bugcrowd | intigriti | yeswehack.\n    asset_type: url | wildcard | api | source (code repositories) | mobile | other ...\n    program: program handle or name, substring match (e.g. \"openai\", \"cloudflare\").\n    limit: max assets returned (default 50); `count` says how many qualified.",
+      "inputSchema": {
+        "properties": {
+          "days": {
+            "default": 7,
+            "title": "Days",
+            "type": "integer"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Platform"
+          },
+          "asset_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Asset Type"
+          },
+          "program": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Program"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "title": "new_in_scopeArguments"
+      }
+    },
+    {
+      "name": "verify_cve_claim",
+      "description": "Fact-check a claim about a CVE against the corpus — catch hallucinations\nbefore they ship. Verifies: does the CVE exist; does it affect the claimed\nproduct at the claimed version; is the severity right; is it actually\nKEV-exploited. Returns per-assertion verdicts (supported / refuted /\nunverifiable) with cited evidence.\n\nUse it to check what another agent (or a draft report) asserted, e.g.\n\"Spring4Shell (CVE-2022-22965) is critical, actively exploited, and affects Spring 5.3.18\" →\nverify_cve_claim(\"CVE-2022-22965\", product=\"spring framework\", version=\"5.3.18\",\n                 severity=\"critical\", exploited=True)   (the version claim is refuted: fixed in 5.3.18).\nA distro build as product/version (\"OpenSSH_9.2p1 Debian-2+deb12u3\", or version \"1:9.2p1-2+deb12u3\")\nadds a second assertion with the distro's own verdict for that build. A CNA-rejected id comes back\nexists=true with rejected=true: treat any claim citing it as unsupported.\n\nArgs:\n    cve_id: the CVE/GHSA/PYSEC id being claimed about.\n    product / version: optional — checks the affected-version claim in range.\n    severity: optional — a CVSS number (\"9.8\") or label (\"critical\"/\"high\"/…).\n    exploited: optional bool — the \"actively exploited / in KEV\" claim.\n    claim: optional free text — returns evidence (summary, CWE) for you to judge.",
+      "inputSchema": {
+        "properties": {
+          "cve_id": {
+            "title": "Cve Id",
+            "type": "string"
+          },
+          "product": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Product"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Severity"
+          },
+          "exploited": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Exploited"
+          },
+          "claim": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Claim"
+          }
+        },
+        "required": [
+          "cve_id"
+        ],
+        "type": "object",
+        "title": "verify_cve_claimArguments"
+      }
+    },
+    {
+      "name": "corpus_stats",
+      "description": "Corpus size and data freshness (CVE / KEV / EPSS counts and latest timestamps).",
+      "inputSchema": {
+        "properties": {},
+        "type": "object",
+        "title": "corpus_statsArguments"
+      }
+    },
+    {
+      "name": "search_public_code",
+      "description": "Needs a free API key. Search public repositories for an exact code string; return WHERE it appears.\n\nUse it to hunt vendored / copy-pasted copies of known-vulnerable code: search a\ndistinctive symbol or short fragment from the vulnerable function (a function name, a\nconstant, one call), then FETCH AND READ the hits to judge which copies are still\nunpatched, reachable, or just fossils/forks. Returns RAW search results only -- it makes\nno vulnerability judgment; that reasoning is yours. A long line rarely matches exactly\nand is slow; the shortest distinctive token works best. Searches are capped at about\n10 s: `partial: true` means the cap was hit with fewer than `limit` hits.\n\nArgs:\n    code:  an exact code string, e.g. \"VP8LBuildHuffmanTable\" or \"yaml.load(\".\n    lang:  optional language filter, e.g. \"c\", \"python\", \"javascript\" (default: all languages).\n    limit: max hits to return (default 50).",
+      "inputSchema": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "lang": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Lang"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object",
+        "title": "search_public_codeArguments"
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "com.vulntel/mcp",
+    "version": "1.2.1",
+    "remoteUrl": "https://mcp.vulntel.com/mcp",
+    "publishedAt": "2026-12-15T07:03:46.537557Z",
+    "fetchedAt": "2026-12-15T21:27:55.667Z",
+    "toolsSha256": "c8a197b0cf4a490c6a2bbef60bb47fb603278c3435caae41c64471c7fdaafa35"
+  }
+}

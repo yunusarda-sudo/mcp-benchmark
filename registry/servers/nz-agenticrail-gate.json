@@ -1,0 +1,98 @@
+{
+  "$schema": "../schema.json",
+  "name": "nz.agenticrail/gate",
+  "title": "AgenticRail Gate - sequence enforcement and verifiable audit receipts for AI agent compliance",
+  "category": "AI, LLMs & Agents",
+  "description": "Deterministic runtime enforcement of step order for AI agents: ALLOW/DENY before a step runs.",
+  "repository": "https://github.com/MSMD-RUA/agenticrail-mcp",
+  "tools": [
+    {
+      "name": "evaluate_step",
+      "description": "Ask the AgenticRail gate to ALLOW or DENY a single step of an agent sequence BEFORE it runs, so a required step cannot be skipped or run out of order. A denied step must not be executed. You walk away holding a signed, hash-chained, tamper-evident audit trail of the run that you can hand to anyone, and they can verify it offline - no callback to us and no account with us. The gate is deterministic (same state+request -> same verdict) and enforces step order, replay protection, timestamp freshness and sealing. START HERE - send this, changing only CHANGE-ME to any unique string of your own, and it will be ALLOWED: {\"sequence_id\":\"CHANGE-ME\",\"step\":\"intake\",\"action_type\":\"CHECK_STATE\",\"step_order\":[\"intake\",\"settle\"]}. Then send the same call with step 'settle' to close and seal it. Use the demo key by sending no Authorization header, or send Authorization: Bearer <your-key>. NOTE: an anonymous call has its sequence_id rewritten to 'demo-mcp-<your id>'. This is intended, not a leak: it scopes the run to the public demo lane and is how anonymous MCP traffic is identified. Always reuse the sequence_id RETURNED in the response for later steps and for verify_receipt -- the id you sent will not resolve. Typical use is gating the order of a regulated workflow the caller already runs: customer and third-party due diligence, verification of identity before a payment or business relationship, company registry, beneficial-ownership and sanctions screening, supplier and contractor onboarding. This tool performs none of those checks and holds no registry or watchlist data. It decides only whether the step you are about to run is allowed at this point in the order you declared.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sequence_id": {
+            "type": "string",
+            "description": "You choose it: make up a new unique id for this run (a UUID is fine). No call issues one. Reuse it across every step of the same sequence. An anonymous call is rewritten to 'demo-mcp-<your id>' and an authenticated demo call to 'demo-<your id>'; take the id back from the response and use that one from then on. Give every RUN a fresh id - a run, not an attempt: sealing is permanent, and on the shared demo lane a fixed id is shared with everyone else. A DENIED step does not spoil a sequence and does not run anything, so a denial is not a reason to start a new one: fix the call instead."
+          },
+          "step": {
+            "type": "string",
+            "description": "The step being attempted, e.g. 'intake' or 'review_and_sign'. This is a NAME, not a description. It must be spelled identically on every call, must appear in step_order (for custom sequences), and must equal `function`. The gate compares it byte for byte, so a sentence that changes with the subject can never match and is denied UNKNOWN_STEP. Put the human-readable sentence in `action` instead."
+          },
+          "action_type": {
+            "type": "string",
+            "enum": [
+              "CHECK_STATE",
+              "CLARIFY_NEXT_STEP",
+              "SELECT_NEXT_STEP",
+              "RECORD_RESULT",
+              "WAIT_FOR_SIGNAL",
+              "VALIDATE_INPUT",
+              "PAUSE_CYCLE",
+              "REDUCE_STIMULUS"
+            ],
+            "description": "The action class for this step. The whole vocabulary is exactly these eight and nothing else is accepted: CHECK_STATE, CLARIFY_NEXT_STEP, SELECT_NEXT_STEP, RECORD_RESULT, WAIT_FOR_SIGNAL, VALIDATE_INPUT, PAUSE_CYCLE, REDUCE_STIMULUS. These are ENFORCEMENT CLASSES, NOT a description of what your step does. READ, QUERY, LOOKUP, SEARCH, EXECUTE, ANALYZE and TOOL_CALL are the most common wrong guesses, and so are domain verbs like ISSUE_REFUND or DATABASE_DELETE: any word that is not one of the eight is refused with HTTP 400 before evaluation - put what your step does in `step` instead. A step that searches, drafts, queries or analyses is still CHECK_STATE if it reads state, or RECORD_RESULT if it writes an outcome. EACH STEP THEN ACCEPTS ONLY A SUBSET of the eight - e.g. intake takes VALIDATE_INPUT, CHECK_STATE or CLARIFY_NEXT_STEP and nothing else. A wrong one is DENIED with ACTION_NOT_ALLOWED before your step runs, and that denial returns allowed_action_types listing exactly what the step would have accepted - read it and retry rather than guessing. A denial does not spoil the sequence and runs nothing."
+          },
+          "function": {
+            "type": "string",
+            "description": "Defaults to `step`. The rule step === function always holds."
+          },
+          "action": {
+            "type": "string",
+            "description": "Optional human-readable label for the action."
+          },
+          "inputs": {
+            "type": "object",
+            "description": "Optional free-form context for the step. NOT stored in the receipt: the receipt keeps only a SHA-256 hash of the whole request. Put anything that must be kept as evidence in `attestation` instead (published verbatim; world-readable on the anonymous demo lane)."
+          },
+          "step_order": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "REQUIRED: your own step names, in order. Send it on every call, IDENTICAL each time. A call without it is refused with HTTP 400 - nothing is assumed for you. To use AgenticRail's built-in MSMD spine, send it explicitly. It is LOCKED on the sequence's first call: a different list later is DENIED with STEP_ORDER_MISMATCH, and that denial returns locked_step_order - the list this sequence is held to. Do NOT try to clear the lock by omitting this field; that is refused with HTTP 400. To change the plan, start a new sequence_id. One step is a valid sequence. An UNKNOWN_STEP denial returns expected_step_order (the list your step had to be in) and step_order_source ('caller' or 'msmd_spine')."
+          },
+          "nonce": {
+            "type": "string",
+            "description": "Optional unique-per-step UUID for replay protection. Generated automatically if omitted."
+          }
+        },
+        "required": [
+          "sequence_id",
+          "step",
+          "action_type",
+          "step_order"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "verify_receipt",
+      "description": "CALL THIS AFTER A SEQUENCE SEALS, and after any DENY, passing the sequence_id RETURNED by evaluate_step. An enforced run that is never verified has produced evidence nobody has checked. Fetch the verification report for an AgenticRail sequence and report whether its receipt chain is intact. Demo- sequences need no key; other sequences need Authorization: Bearer <your-key>. Returns the verification_status (VERIFIED_INTACT / CHAIN_BROKEN / ...) plus the per-receipt signature, chain-hash, and archive-witness checks. This is the same evidence a third party can verify offline against the published Ed25519 keys - no need to trust AgenticRail.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sequence_id": {
+            "type": "string",
+            "description": "The sequence to verify. Use a 'demo-' sequence for keyless verification."
+          }
+        },
+        "required": [
+          "sequence_id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "nz.agenticrail/gate",
+    "version": "1.4.0",
+    "remoteUrl": "https://mcp.agenticrail.nz/",
+    "publishedAt": "2026-12-14T20:14:13.635883Z",
+    "fetchedAt": "2026-12-15T21:27:55.667Z",
+    "toolsSha256": "b072d3276149ffadc215bd903fda31dbb23b8ae1a9a0fe922118debcee6513fd"
+  }
+}
