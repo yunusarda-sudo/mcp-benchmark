@@ -1,0 +1,1246 @@
+{
+  "$schema": "../schema.json",
+  "name": "com.optiongeometry/option-geometry",
+  "title": "Option Geometry MCP",
+  "category": "AI, LLMs & Agents",
+  "description": "Price options, calculate Greeks and implied volatility, and model multi-leg payoffs and scenarios.",
+  "tools": [
+    {
+      "name": "price_option",
+      "description": "Theoretical value per share, intrinsic value, time value and Greeks (delta, gamma, theta per day, vega per volatility point, rho per percentage point) of one call or put from explicit market assumptions. European exercise with a continuous dividend yield: Black-Scholes-Merton. American exercise or discrete cash dividends: finite-difference model with its validated uncertainty; outside its validated strike/spot ratios (0.2 to 5) the value is returned as unsupported. Unavailable Greeks are null with a reason.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "market": {
+            "type": "object",
+            "properties": {
+              "spot": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000000000,
+                "description": "Underlying price, currency per share (> 0)."
+              },
+              "valuationDate": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "Valuation (\"as of\") date, YYYY-MM-DD."
+              },
+              "expirationDate": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "Common expiration date of every option, YYYY-MM-DD, on or after the valuation date and at most 1095 calendar days after it."
+              },
+              "riskFreeRate": {
+                "type": "number",
+                "minimum": -0.2,
+                "maximum": 1,
+                "description": "Risk-free rate, annual continuously compounded decimal: 0.04 means 4%."
+              },
+              "volatility": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 20,
+                "description": "Annualized volatility as a decimal: 0.25 means 25%. At most 20 (2,000%)."
+              },
+              "exerciseStyle": {
+                "type": "string",
+                "enum": [
+                  "european",
+                  "american"
+                ],
+                "description": "European: closed-form Black-Scholes-Merton (continuous yield). American, or any cash-dividend schedule: the finite-difference model."
+              },
+              "dividends": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "continuous"
+                      },
+                      "yield": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Continuous dividend yield as an annual decimal: 0.01 means 1%. Use 0 for none."
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "yield"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "cash"
+                      },
+                      "payments": {
+                        "maxItems": 12,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "exDate": {
+                              "type": "string",
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                              "description": "Ex-dividend date, YYYY-MM-DD."
+                            },
+                            "amount": {
+                              "type": "number",
+                              "exclusiveMinimum": 0,
+                              "maximum": 1000000000,
+                              "description": "Announced cash dividend, currency per share (> 0)."
+                            }
+                          },
+                          "required": [
+                            "exDate",
+                            "amount"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "description": "Announced cash dividends (at most 12, distinct ex-dates). The modeled price drop for ex-date E is at the end of calendar day E − 1. Only payments with valuationDate < exDate ≤ expirationDate are modeled; others are accepted and reported as not used. The continuous yield is 0 in this mode."
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "payments"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "description": "Dividend assumption: a continuous yield or a schedule of cash dividends (exclusive)."
+              }
+            },
+            "required": [
+              "spot",
+              "valuationDate",
+              "expirationDate",
+              "riskFreeRate",
+              "volatility",
+              "exerciseStyle",
+              "dividends"
+            ],
+            "additionalProperties": false,
+            "description": "Market assumptions supplied by the caller. Time is calendar days / 365 (ACT/365)."
+          },
+          "option": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "call",
+                  "put"
+                ]
+              },
+              "strike": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000000000,
+                "description": "Strike, currency per share (> 0)."
+              }
+            },
+            "required": [
+              "kind",
+              "strike"
+            ],
+            "additionalProperties": false
+          },
+          "currency": {
+            "description": "Optional ISO 4217 code used as a label only; nothing is converted.",
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          }
+        },
+        "required": [
+          "market",
+          "option"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "calculate_implied_volatility",
+      "description": "Implied volatility of one option premium under the same model dispatch as price_option: numerical inversion of the closed-form Black-Scholes-Merton price for European exercise with a continuous yield, of the finite-difference price otherwise (within its validated strike/spot ratios, 0.2 to 5). Returns the solver status, the volatility only when it is identifiable, the uncertainty interval of the numerical model, and the supported volatility range. States such as below-intrinsic, exercise-plateau or not-available are returned instead of a number.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "market": {
+            "type": "object",
+            "properties": {
+              "spot": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000000000,
+                "description": "Underlying price, currency per share (> 0)."
+              },
+              "valuationDate": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "Valuation (\"as of\") date, YYYY-MM-DD."
+              },
+              "expirationDate": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "Common expiration date of every option, YYYY-MM-DD, on or after the valuation date and at most 1095 calendar days after it."
+              },
+              "riskFreeRate": {
+                "type": "number",
+                "minimum": -0.2,
+                "maximum": 1,
+                "description": "Risk-free rate, annual continuously compounded decimal: 0.04 means 4%."
+              },
+              "exerciseStyle": {
+                "type": "string",
+                "enum": [
+                  "european",
+                  "american"
+                ],
+                "description": "European: closed-form Black-Scholes-Merton (continuous yield). American, or any cash-dividend schedule: the finite-difference model."
+              },
+              "dividends": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "continuous"
+                      },
+                      "yield": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Continuous dividend yield as an annual decimal: 0.01 means 1%. Use 0 for none."
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "yield"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "cash"
+                      },
+                      "payments": {
+                        "maxItems": 12,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "exDate": {
+                              "type": "string",
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                              "description": "Ex-dividend date, YYYY-MM-DD."
+                            },
+                            "amount": {
+                              "type": "number",
+                              "exclusiveMinimum": 0,
+                              "maximum": 1000000000,
+                              "description": "Announced cash dividend, currency per share (> 0)."
+                            }
+                          },
+                          "required": [
+                            "exDate",
+                            "amount"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "description": "Announced cash dividends (at most 12, distinct ex-dates). The modeled price drop for ex-date E is at the end of calendar day E − 1. Only payments with valuationDate < exDate ≤ expirationDate are modeled; others are accepted and reported as not used. The continuous yield is 0 in this mode."
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "payments"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "description": "Dividend assumption: a continuous yield or a schedule of cash dividends (exclusive)."
+              }
+            },
+            "required": [
+              "spot",
+              "valuationDate",
+              "expirationDate",
+              "riskFreeRate",
+              "exerciseStyle",
+              "dividends"
+            ],
+            "additionalProperties": false,
+            "description": "Market assumptions without a volatility: the volatility is the unknown."
+          },
+          "option": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "call",
+                  "put"
+                ]
+              },
+              "strike": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000000000,
+                "description": "Strike, currency per share (> 0)."
+              },
+              "premium": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000000000,
+                "description": "Option premium, currency per share, whose implied volatility is wanted."
+              }
+            },
+            "required": [
+              "kind",
+              "strike",
+              "premium"
+            ],
+            "additionalProperties": false
+          },
+          "currency": {
+            "description": "Optional ISO 4217 code used as a label only; nothing is converted.",
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          }
+        },
+        "required": [
+          "market",
+          "option"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "analyze_expiration",
+      "description": "Exact expiration analysis of a single-expiration strategy of up to 8 legs (long/short calls, puts and stock): gross and net entry debit or credit after opening costs, maximum and minimum P/L (unbounded states explicit), break-even points and ranges, profitable price intervals, payoff breakpoints, cash-dividend effects on stock legs, and the risk-neutral lognormal probability of profit (not computed with cash dividends).",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "market": {
+            "type": "object",
+            "properties": {
+              "spot": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000000000,
+                "description": "Underlying price, currency per share (> 0)."
+              },
+              "valuationDate": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "Valuation (\"as of\") date, YYYY-MM-DD."
+              },
+              "expirationDate": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "Common expiration date of every option, YYYY-MM-DD, on or after the valuation date and at most 1095 calendar days after it."
+              },
+              "riskFreeRate": {
+                "type": "number",
+                "minimum": -0.2,
+                "maximum": 1,
+                "description": "Risk-free rate, annual continuously compounded decimal: 0.04 means 4%."
+              },
+              "volatility": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 20,
+                "description": "Annualized volatility as a decimal: 0.25 means 25%. At most 20 (2,000%)."
+              },
+              "exerciseStyle": {
+                "type": "string",
+                "enum": [
+                  "european",
+                  "american"
+                ],
+                "description": "European: closed-form Black-Scholes-Merton (continuous yield). American, or any cash-dividend schedule: the finite-difference model."
+              },
+              "dividends": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "continuous"
+                      },
+                      "yield": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Continuous dividend yield as an annual decimal: 0.01 means 1%. Use 0 for none."
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "yield"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "cash"
+                      },
+                      "payments": {
+                        "maxItems": 12,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "exDate": {
+                              "type": "string",
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                              "description": "Ex-dividend date, YYYY-MM-DD."
+                            },
+                            "amount": {
+                              "type": "number",
+                              "exclusiveMinimum": 0,
+                              "maximum": 1000000000,
+                              "description": "Announced cash dividend, currency per share (> 0)."
+                            }
+                          },
+                          "required": [
+                            "exDate",
+                            "amount"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "description": "Announced cash dividends (at most 12, distinct ex-dates). The modeled price drop for ex-date E is at the end of calendar day E − 1. Only payments with valuationDate < exDate ≤ expirationDate are modeled; others are accepted and reported as not used. The continuous yield is 0 in this mode."
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "payments"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "description": "Dividend assumption: a continuous yield or a schedule of cash dividends (exclusive)."
+              }
+            },
+            "required": [
+              "spot",
+              "valuationDate",
+              "expirationDate",
+              "riskFreeRate",
+              "volatility",
+              "exerciseStyle",
+              "dividends"
+            ],
+            "additionalProperties": false,
+            "description": "Market assumptions supplied by the caller. Time is calendar days / 365 (ACT/365)."
+          },
+          "strategy": {
+            "type": "object",
+            "properties": {
+              "multiplier": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000000000,
+                "description": "Shares per option contract, e.g. 100. Stock legs are counted in shares."
+              },
+              "legs": {
+                "minItems": 1,
+                "maxItems": 8,
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "call",
+                            "put"
+                          ]
+                        },
+                        "side": {
+                          "type": "string",
+                          "enum": [
+                            "long",
+                            "short"
+                          ]
+                        },
+                        "quantity": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000000,
+                          "description": "Number of contracts (positive integer)."
+                        },
+                        "strike": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 1000000000,
+                          "description": "Strike, currency per share (> 0)."
+                        },
+                        "premium": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000000000,
+                          "description": "Entry premium, currency per share (paid when long, received when short)."
+                        },
+                        "volatility": {
+                          "description": "Optional volatility of this leg (decimal); defaults to market.volatility.",
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 20
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "side",
+                        "quantity",
+                        "strike",
+                        "premium"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "stock"
+                        },
+                        "side": {
+                          "type": "string",
+                          "enum": [
+                            "long",
+                            "short"
+                          ]
+                        },
+                        "quantity": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 1000000000,
+                          "description": "Number of shares (> 0)."
+                        },
+                        "entryPrice": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 1000000000,
+                          "description": "Stock entry price, currency per share (> 0)."
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "side",
+                        "quantity",
+                        "entryPrice"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "description": "1 to 8 legs. Every option leg shares market.expirationDate."
+              },
+              "openingCosts": {
+                "description": "Opening costs charged once at entry and deducted once from every P/L. Default: none.",
+                "type": "object",
+                "properties": {
+                  "perOptionContract": {
+                    "default": 0,
+                    "description": "Cost per opened option contract, long and short alike; default 0.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000000000
+                  },
+                  "additional": {
+                    "default": 0,
+                    "description": "Additional opening costs once for the strategy; default 0.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000000000
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "multiplier",
+              "legs"
+            ],
+            "additionalProperties": false,
+            "description": "A single-expiration strategy."
+          },
+          "currency": {
+            "description": "Optional ISO 4217 code used as a label only; nothing is converted.",
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          }
+        },
+        "required": [
+          "market",
+          "strategy"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "analyze_strategy",
+      "description": "Theoretical value at the valuation date, P/L against the entered prices after opening costs, and aggregate and per-leg Greeks of a strategy, valued with the selected model (per-leg volatility overrides respected). The total is unavailable when any leg is; it is never a partial sum.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "market": {
+            "type": "object",
+            "properties": {
+              "spot": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000000000,
+                "description": "Underlying price, currency per share (> 0)."
+              },
+              "valuationDate": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "Valuation (\"as of\") date, YYYY-MM-DD."
+              },
+              "expirationDate": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "Common expiration date of every option, YYYY-MM-DD, on or after the valuation date and at most 1095 calendar days after it."
+              },
+              "riskFreeRate": {
+                "type": "number",
+                "minimum": -0.2,
+                "maximum": 1,
+                "description": "Risk-free rate, annual continuously compounded decimal: 0.04 means 4%."
+              },
+              "volatility": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 20,
+                "description": "Annualized volatility as a decimal: 0.25 means 25%. At most 20 (2,000%)."
+              },
+              "exerciseStyle": {
+                "type": "string",
+                "enum": [
+                  "european",
+                  "american"
+                ],
+                "description": "European: closed-form Black-Scholes-Merton (continuous yield). American, or any cash-dividend schedule: the finite-difference model."
+              },
+              "dividends": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "continuous"
+                      },
+                      "yield": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Continuous dividend yield as an annual decimal: 0.01 means 1%. Use 0 for none."
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "yield"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "cash"
+                      },
+                      "payments": {
+                        "maxItems": 12,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "exDate": {
+                              "type": "string",
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                              "description": "Ex-dividend date, YYYY-MM-DD."
+                            },
+                            "amount": {
+                              "type": "number",
+                              "exclusiveMinimum": 0,
+                              "maximum": 1000000000,
+                              "description": "Announced cash dividend, currency per share (> 0)."
+                            }
+                          },
+                          "required": [
+                            "exDate",
+                            "amount"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "description": "Announced cash dividends (at most 12, distinct ex-dates). The modeled price drop for ex-date E is at the end of calendar day E − 1. Only payments with valuationDate < exDate ≤ expirationDate are modeled; others are accepted and reported as not used. The continuous yield is 0 in this mode."
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "payments"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "description": "Dividend assumption: a continuous yield or a schedule of cash dividends (exclusive)."
+              }
+            },
+            "required": [
+              "spot",
+              "valuationDate",
+              "expirationDate",
+              "riskFreeRate",
+              "volatility",
+              "exerciseStyle",
+              "dividends"
+            ],
+            "additionalProperties": false,
+            "description": "Market assumptions supplied by the caller. Time is calendar days / 365 (ACT/365)."
+          },
+          "strategy": {
+            "type": "object",
+            "properties": {
+              "multiplier": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000000000,
+                "description": "Shares per option contract, e.g. 100. Stock legs are counted in shares."
+              },
+              "legs": {
+                "minItems": 1,
+                "maxItems": 8,
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "call",
+                            "put"
+                          ]
+                        },
+                        "side": {
+                          "type": "string",
+                          "enum": [
+                            "long",
+                            "short"
+                          ]
+                        },
+                        "quantity": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000000,
+                          "description": "Number of contracts (positive integer)."
+                        },
+                        "strike": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 1000000000,
+                          "description": "Strike, currency per share (> 0)."
+                        },
+                        "premium": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000000000,
+                          "description": "Entry premium, currency per share (paid when long, received when short)."
+                        },
+                        "volatility": {
+                          "description": "Optional volatility of this leg (decimal); defaults to market.volatility.",
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 20
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "side",
+                        "quantity",
+                        "strike",
+                        "premium"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "stock"
+                        },
+                        "side": {
+                          "type": "string",
+                          "enum": [
+                            "long",
+                            "short"
+                          ]
+                        },
+                        "quantity": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 1000000000,
+                          "description": "Number of shares (> 0)."
+                        },
+                        "entryPrice": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 1000000000,
+                          "description": "Stock entry price, currency per share (> 0)."
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "side",
+                        "quantity",
+                        "entryPrice"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "description": "1 to 8 legs. Every option leg shares market.expirationDate."
+              },
+              "openingCosts": {
+                "description": "Opening costs charged once at entry and deducted once from every P/L. Default: none.",
+                "type": "object",
+                "properties": {
+                  "perOptionContract": {
+                    "default": 0,
+                    "description": "Cost per opened option contract, long and short alike; default 0.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000000000
+                  },
+                  "additional": {
+                    "default": 0,
+                    "description": "Additional opening costs once for the strategy; default 0.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000000000
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "multiplier",
+              "legs"
+            ],
+            "additionalProperties": false,
+            "description": "A single-expiration strategy."
+          },
+          "currency": {
+            "description": "Optional ISO 4217 code used as a label only; nothing is converted.",
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          }
+        },
+        "required": [
+          "market",
+          "strategy"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "calculate_scenario_matrix",
+      "description": "Modeled strategy P/L after opening costs on a grid of underlying prices × scenario dates (optionally with one parallel volatility shift) or underlying prices × parallel volatility shifts at one date. At most 100 cells. Cells that the model cannot state as one number are returned as range, limit, unsupported, unreachable or failed with a reason.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "market": {
+            "type": "object",
+            "properties": {
+              "spot": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000000000,
+                "description": "Underlying price, currency per share (> 0)."
+              },
+              "valuationDate": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "Valuation (\"as of\") date, YYYY-MM-DD."
+              },
+              "expirationDate": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "Common expiration date of every option, YYYY-MM-DD, on or after the valuation date and at most 1095 calendar days after it."
+              },
+              "riskFreeRate": {
+                "type": "number",
+                "minimum": -0.2,
+                "maximum": 1,
+                "description": "Risk-free rate, annual continuously compounded decimal: 0.04 means 4%."
+              },
+              "volatility": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 20,
+                "description": "Annualized volatility as a decimal: 0.25 means 25%. At most 20 (2,000%)."
+              },
+              "exerciseStyle": {
+                "type": "string",
+                "enum": [
+                  "european",
+                  "american"
+                ],
+                "description": "European: closed-form Black-Scholes-Merton (continuous yield). American, or any cash-dividend schedule: the finite-difference model."
+              },
+              "dividends": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "continuous"
+                      },
+                      "yield": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Continuous dividend yield as an annual decimal: 0.01 means 1%. Use 0 for none."
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "yield"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "cash"
+                      },
+                      "payments": {
+                        "maxItems": 12,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "exDate": {
+                              "type": "string",
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                              "description": "Ex-dividend date, YYYY-MM-DD."
+                            },
+                            "amount": {
+                              "type": "number",
+                              "exclusiveMinimum": 0,
+                              "maximum": 1000000000,
+                              "description": "Announced cash dividend, currency per share (> 0)."
+                            }
+                          },
+                          "required": [
+                            "exDate",
+                            "amount"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "description": "Announced cash dividends (at most 12, distinct ex-dates). The modeled price drop for ex-date E is at the end of calendar day E − 1. Only payments with valuationDate < exDate ≤ expirationDate are modeled; others are accepted and reported as not used. The continuous yield is 0 in this mode."
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "payments"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "description": "Dividend assumption: a continuous yield or a schedule of cash dividends (exclusive)."
+              }
+            },
+            "required": [
+              "spot",
+              "valuationDate",
+              "expirationDate",
+              "riskFreeRate",
+              "volatility",
+              "exerciseStyle",
+              "dividends"
+            ],
+            "additionalProperties": false,
+            "description": "Market assumptions supplied by the caller. Time is calendar days / 365 (ACT/365)."
+          },
+          "strategy": {
+            "type": "object",
+            "properties": {
+              "multiplier": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000000000,
+                "description": "Shares per option contract, e.g. 100. Stock legs are counted in shares."
+              },
+              "legs": {
+                "minItems": 1,
+                "maxItems": 8,
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "call",
+                            "put"
+                          ]
+                        },
+                        "side": {
+                          "type": "string",
+                          "enum": [
+                            "long",
+                            "short"
+                          ]
+                        },
+                        "quantity": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000000,
+                          "description": "Number of contracts (positive integer)."
+                        },
+                        "strike": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 1000000000,
+                          "description": "Strike, currency per share (> 0)."
+                        },
+                        "premium": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000000000,
+                          "description": "Entry premium, currency per share (paid when long, received when short)."
+                        },
+                        "volatility": {
+                          "description": "Optional volatility of this leg (decimal); defaults to market.volatility.",
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 20
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "side",
+                        "quantity",
+                        "strike",
+                        "premium"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "stock"
+                        },
+                        "side": {
+                          "type": "string",
+                          "enum": [
+                            "long",
+                            "short"
+                          ]
+                        },
+                        "quantity": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 1000000000,
+                          "description": "Number of shares (> 0)."
+                        },
+                        "entryPrice": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 1000000000,
+                          "description": "Stock entry price, currency per share (> 0)."
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "side",
+                        "quantity",
+                        "entryPrice"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "description": "1 to 8 legs. Every option leg shares market.expirationDate."
+              },
+              "openingCosts": {
+                "description": "Opening costs charged once at entry and deducted once from every P/L. Default: none.",
+                "type": "object",
+                "properties": {
+                  "perOptionContract": {
+                    "default": 0,
+                    "description": "Cost per opened option contract, long and short alike; default 0.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000000000
+                  },
+                  "additional": {
+                    "default": 0,
+                    "description": "Additional opening costs once for the strategy; default 0.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000000000
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "multiplier",
+              "legs"
+            ],
+            "additionalProperties": false,
+            "description": "A single-expiration strategy."
+          },
+          "scenarios": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "const": "price-date"
+                  },
+                  "prices": {
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1000000000,
+                      "description": "Underlying price at the scenario date, currency per share (≥ 0)."
+                    },
+                    "description": "Distinct underlying prices (matrix rows), in the order to report them."
+                  },
+                  "dates": {
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                    },
+                    "description": "Distinct scenario dates (columns) from the valuation date to expiration."
+                  },
+                  "volatilityShift": {
+                    "default": 0,
+                    "description": "Optional parallel volatility shift applied to every column; default 0.",
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  }
+                },
+                "required": [
+                  "mode",
+                  "prices",
+                  "dates"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "const": "price-volatility"
+                  },
+                  "prices": {
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1000000000,
+                      "description": "Underlying price at the scenario date, currency per share (≥ 0)."
+                    },
+                    "description": "Distinct underlying prices (matrix rows), in the order to report them."
+                  },
+                  "date": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                    "description": "Scenario date from the valuation date to expiration."
+                  },
+                  "volatilityShifts": {
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "minimum": -1,
+                      "maximum": 1,
+                      "description": "Parallel volatility shift as a decimal: 0.05 adds five volatility points to every option leg."
+                    },
+                    "description": "Distinct parallel volatility shifts (columns), decimals."
+                  }
+                },
+                "required": [
+                  "mode",
+                  "prices",
+                  "date",
+                  "volatilityShifts"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "currency": {
+            "description": "Optional ISO 4217 code used as a label only; nothing is converted.",
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          }
+        },
+        "required": [
+          "market",
+          "strategy",
+          "scenarios"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "com.optiongeometry/option-geometry",
+    "version": "1.0.0",
+    "remoteUrl": "https://optiongeometry.com/mcp/",
+    "publishedAt": "2026-12-16T09:56:07.874625Z",
+    "fetchedAt": "2026-12-16T13:21:28.501Z",
+    "toolsSha256": "657e9b900e992666a308e6f2e0d5173cd8733c4f26852cf071f42ad70c044819"
+  }
+}

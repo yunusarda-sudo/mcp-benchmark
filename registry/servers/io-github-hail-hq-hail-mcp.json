@@ -1337,7 +1337,7 @@
     },
     {
       "name": "route_number",
-      "description": "Set the saved agents that answer a number's calls and texts.\n\n        Replaces the selected routing settings. Registering or unregistering inbound\n        voice can change carrier and LiveKit routing; text-only changes leave it unchanged.\n        Clearing the voice route stops AI call answers; clearing the text route stops\n        agent replies to texts. Restoring a route does not recover missed interactions.\n        Omitted settings retain their current values. A connected number\n        (``source`` ``connected``) in state ``unverified`` returns an error\n        until its ownership check succeeds in the console or the API.\n        Returns the updated number record or an error.",
+      "description": "Set the saved agents that answer a number's calls and texts.\n\n        Replaces the selected routing settings. Registering or unregistering inbound\n        voice can change call routing at the carrier; text-only changes leave it unchanged.\n        Clearing the voice route stops AI call answers; clearing the text route stops\n        agent replies to texts. Restoring a route does not recover missed interactions.\n        Omitted settings retain their current values. On a number with no\n        call flow, or one where a single agent answers, setting the call agent\n        saves the flow where that agent answers and clearing it deletes the\n        flow. On any other call flow, a call agent equal to the flow's first\n        agent (none for a flow that rings a phone first) changes nothing, and\n        any other value returns a conflict error: ``set_call_flow`` changes\n        that flow.\n        A connected number\n        (``source`` ``connected``) in state ``unverified`` returns an error\n        until its ownership check succeeds in the console or the API.\n        Returns the updated number record or an error.",
       "inputSchema": {
         "properties": {
           "number_id": {
@@ -1393,6 +1393,199 @@
         ],
         "type": "object",
         "title": "route_number_toolArguments"
+      }
+    },
+    {
+      "name": "get_call_flow",
+      "description": "Fetch a number's call flow: what happens when someone calls it.\n\n        A flow is steps (``nodes``) joined by arrows (``edges``), plus its\n        settings and its ``version``. A save sends that ``version`` back.\n        A ``ring`` step with ``needs_targets: true`` has no one Hail can ring:\n        each person left the workspace, or their phone is not checked.\n        A not-found error for a number from ``list_numbers`` means the number\n        has no call flow yet; its first save leaves out ``version``.",
+      "inputSchema": {
+        "properties": {
+          "number_id": {
+            "description": "Workspace phone number ID, from ``list_numbers`` or ``acquire_number``.",
+            "title": "Number Id",
+            "type": "string"
+          },
+          "llm_model": {
+            "type": "string",
+            "description": "The calling agent's provider model ID, as shown in the client's model configuration when available. Recorded for analytics."
+          }
+        },
+        "required": [
+          "number_id"
+        ],
+        "type": "object",
+        "title": "get_call_flow_toolArguments"
+      }
+    },
+    {
+      "name": "set_call_flow",
+      "description": "Replace a number's whole call flow: what happens when someone calls it.\n\n        Each save replaces the whole flow, and a setting left out goes back\n        to its default. An edit starts from the ``get_call_flow`` result and\n        sends every field back with its ``version``. A number's first save\n        leaves out ``version``.\n\n        Starting flows (arrow from -> to, with its kind):\n        1. AI agent answers: ``start -> agent`` (``next``).\n        2. Ring my phone: ``start -> ring`` (``next``), ``ring -> end`` (``no_answer``).\n        3. AI first, then my phone: ``start -> agent`` (``next``),\n           ``agent -> ring`` (``handover``).\n        4. My phone, then AI: ``start -> ring`` (``next``),\n           ``ring -> agent`` (``no_answer``, and ``failed`` for a busy phone).\n\n        Flow 3 as arguments: ``nodes`` ``[{\"key\": \"start\", \"kind\": \"start\"},\n        {\"key\": \"agent\", \"kind\": \"agent\", \"agent_id\": \"<agent id>\"},\n        {\"key\": \"ring\", \"kind\": \"ring\", \"targets\": [\"<contact id>\"],\n        \"ring_seconds\": 25}]`` and\n        ``edges`` ``[{\"from_key\": \"start\", \"to_key\": \"agent\", \"kind\": \"next\"},\n        {\"from_key\": \"agent\", \"to_key\": \"ring\", \"kind\": \"handover\"}]``.\n\n        Each person a ring step rings needs a phone verified by a phone check\n        with a code, done through the Hail API (``POST /v1/phone-checks``) or\n        the CLI (``hail phone-checks start``, then ``hail phone-checks\n        confirm``). A save that rings an unchecked phone is refused with the\n        person's name. The agent of the ``start -> agent`` arrow becomes the\n        number's ``voice_agent_id``.\n        Saving registers the number for incoming calls while the flow can\n        answer them. A save after the flow changed elsewhere returns a\n        conflict error; ``get_call_flow`` returns the new version. A broken\n        flow returns every broken rule at once, each with its step's key.\n        Returns the saved flow.",
+      "inputSchema": {
+        "properties": {
+          "number_id": {
+            "description": "Workspace phone number ID, from ``list_numbers`` or ``acquire_number``.",
+            "title": "Number Id",
+            "type": "string"
+          },
+          "nodes": {
+            "description": "The steps, each an object. ``key``: the step's name, unique in the flow; arrows and errors refer to it. ``kind``: ``start`` (where a call enters; exactly one), ``agent`` (a voice agent answers; needs ``agent_id`` from ``list_agents`` or ``create_agent``), ``ring`` (rings people; needs ``targets``) or ``end`` (hangs up). ``targets``: contact IDs from ``list_contacts``, ``lookup_contact`` or ``create_contact`` (a UUID or ``member:<user_id>``). A ring after ``start`` forwards the call to one person; a ring an agent hands over to can list several, and the agent calls one at a time. ``ring_seconds`` (10 to 60, required on ``ring`` steps): how long the phones ring before the call counts as not answered. The person who picks up presses 1 to take the call. ``needs_targets`` from ``get_call_flow`` is ignored.",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "edges": {
+            "description": "The arrows, each ``{from_key, to_key, kind}``. ``kind``: ``next`` leaves ``start``. ``handover`` goes from an ``agent`` to the ``ring`` it may hand the call to. ``no_answer`` and ``failed`` leave a ring that forwards the call, for when no one takes the call or the ring fails.",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The flow's ``version`` from ``get_call_flow`` or the last save. Omitted: the number's first flow.",
+            "title": "Version"
+          },
+          "show_caller_number": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Show the caller's number on the phones that ring, not the Hail number. Phones show the Hail number when the caller's number is hidden or cannot be shown. Omitted: ``true``.",
+            "title": "Show Caller Number"
+          },
+          "recording_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Record the whole call, whatever each agent's own recording choice. The caller and each person who picks up hear a notice first. Omitted: ``false``.",
+            "title": "Recording Enabled"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ar",
+                  "bg",
+                  "bn",
+                  "cs",
+                  "da",
+                  "de",
+                  "el",
+                  "en",
+                  "es",
+                  "fi",
+                  "fr",
+                  "gu",
+                  "he",
+                  "hi",
+                  "hr",
+                  "hu",
+                  "id",
+                  "it",
+                  "ja",
+                  "kn",
+                  "ko",
+                  "mr",
+                  "ms",
+                  "nl",
+                  "no",
+                  "pl",
+                  "pt",
+                  "ro",
+                  "ru",
+                  "sk",
+                  "sv",
+                  "ta",
+                  "te",
+                  "th",
+                  "tl",
+                  "tr",
+                  "uk",
+                  "vi",
+                  "zh"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The language of the lines the flow speaks itself, such as the press 1 prompt. Omitted: ``en``.",
+            "title": "Language"
+          },
+          "layout": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Where the console draws each step. Hail does not read it. The ``layout`` from ``get_call_flow`` keeps the console's drawing. Omitted: empty.",
+            "title": "Layout"
+          },
+          "llm_model": {
+            "type": "string",
+            "description": "The calling agent's provider model ID, as shown in the client's model configuration when available. Recorded for analytics."
+          }
+        },
+        "required": [
+          "number_id",
+          "nodes",
+          "edges"
+        ],
+        "type": "object",
+        "title": "set_call_flow_toolArguments"
+      }
+    },
+    {
+      "name": "delete_call_flow",
+      "description": "Remove a number's call flow.\n\n        The number stops taking calls, and loses its ``voice_agent_id``, until\n        it gets an agent again or a new call flow. Its texts are not changed.\n        To stop ringing a phone and keep the agent answering, a\n        ``set_call_flow`` save with only ``start -> agent`` (``next``) keeps\n        the number taking calls. A number with no call flow and no agent is\n        left as it is. Returns ``deleted: true``.",
+      "inputSchema": {
+        "properties": {
+          "number_id": {
+            "description": "Workspace phone number ID, from ``list_numbers`` or ``acquire_number``.",
+            "title": "Number Id",
+            "type": "string"
+          },
+          "llm_model": {
+            "type": "string",
+            "description": "The calling agent's provider model ID, as shown in the client's model configuration when available. Recorded for analytics."
+          }
+        },
+        "required": [
+          "number_id"
+        ],
+        "type": "object",
+        "title": "delete_call_flow_toolArguments"
       }
     },
     {
@@ -3148,10 +3341,10 @@
     "type": "registry",
     "registry": "registry.modelcontextprotocol.io",
     "name": "io.github.hail-hq/hail-mcp",
-    "version": "0.13.0",
+    "version": "0.14.0",
     "remoteUrl": "https://mcp.hail.so/",
-    "publishedAt": "2026-12-14T12:46:54.322039Z",
-    "fetchedAt": "2026-12-14T17:07:24.567Z",
-    "toolsSha256": "bd224209b97f6462de0a4b0a19b826ed959b4965f8c5ac49304eaeb8d31233b5"
+    "publishedAt": "2026-12-16T06:41:28.29032Z",
+    "fetchedAt": "2026-12-16T13:21:28.501Z",
+    "toolsSha256": "f383c2dfb0d8815a4832a825a3288223765d29317e8c4b54cc37611f0e9116fc"
   }
 }

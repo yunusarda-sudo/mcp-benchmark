@@ -1,0 +1,507 @@
+{
+  "$schema": "../schema.json",
+  "name": "com.firepip.mcp/drive-hours",
+  "title": "Firepip Drive Hours",
+  "category": "Other",
+  "description": "Check drivers' hours against EU, GB and US rules: breaches, time left and plans with breaks.",
+  "tools": [
+    {
+      "name": "check_hours",
+      "description": "Check a driver's activities against the driving and rest limits of the chosen rules. Returns every breach found (which limit, when, by how much, and the article), totals per day and week, the driving left at the end, and the assumptions used. breaches_found false means no breach of the limits we check was found in the times sent; it does not cover the exceptions listed by rules_summary. Example: 5 hours of driving with no break under \"eu\" returns a break breach.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rules": {
+            "type": "string",
+            "description": "Which rules to check: \"eu\" (EU, Regulation (EC) No 561/2006), \"gb\" (Great Britain), \"us_property\" (US, property-carrying drivers, 49 CFR 395.3) or \"us_passenger\" (US, passenger-carrying drivers, 49 CFR 395.5).",
+            "enum": [
+              "eu",
+              "gb",
+              "us_property",
+              "us_passenger"
+            ]
+          },
+          "activities": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1500,
+            "description": "The driver's activities in time order or any order, without overlaps. Gaps between activities count as rest (EU, GB) or off duty (US). 1 to 1,500 activities, at most 35 days from first start to last end.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "start",
+                "end"
+              ],
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "description": "\"drive\"; \"work\" (other work, or on duty not driving); \"available\" (period of availability); \"break\", \"rest\" or \"off\" (no work); \"sleeper\" (sleeper berth).",
+                  "enum": [
+                    "drive",
+                    "work",
+                    "available",
+                    "break",
+                    "rest",
+                    "off",
+                    "sleeper"
+                  ]
+                },
+                "start": {
+                  "type": "string",
+                  "description": "Start time with a UTC offset, e.g. \"2027-01-11T06:00+01:00\" or \"2027-01-11T05:00Z\". Seconds are ignored."
+                },
+                "end": {
+                  "type": "string",
+                  "description": "End time with a UTC offset, later than start."
+                }
+              }
+            }
+          },
+          "carry_in": {
+            "type": "object",
+            "description": "Optional history from before the first activity. Without it, we assume the activities start right after a regular weekly rest (EU, GB) or after 34 hours off duty (US), with nothing owed.",
+            "additionalProperties": false,
+            "properties": {
+              "last_weekly_rest_end": {
+                "type": "string",
+                "description": "EU, GB: when the last weekly rest ended, with a UTC offset."
+              },
+              "last_weekly_rest_hours": {
+                "type": "number",
+                "description": "EU, GB: how long the last weekly rest was, in hours."
+              },
+              "driving_minutes_this_week_before": {
+                "type": "integer",
+                "description": "EU, GB: minutes driven this week before the first activity.",
+                "minimum": 0
+              },
+              "driving_minutes_previous_week": {
+                "type": "integer",
+                "description": "EU, GB: minutes driven in the previous week.",
+                "minimum": 0
+              },
+              "reduced_daily_rests_since_weekly": {
+                "type": "integer",
+                "description": "EU, GB: reduced daily rests (9 to 11 hours) taken since the last weekly rest, 0 to 3.",
+                "minimum": 0,
+                "maximum": 3
+              },
+              "extended_days_this_week": {
+                "type": "integer",
+                "description": "EU, GB: days this week with more than 9 hours of driving, 0 to 2.",
+                "minimum": 0,
+                "maximum": 2
+              },
+              "weekly_rest_compensation_owed_minutes": {
+                "type": "integer",
+                "description": "EU, GB: minutes still owed for a reduced weekly rest.",
+                "minimum": 0
+              },
+              "compensation_due_by": {
+                "type": "string",
+                "description": "EU, GB: the time by which that owed rest must be taken, with a UTC offset."
+              },
+              "on_duty_minutes_previous_days": {
+                "type": "array",
+                "maxItems": 7,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1440
+                },
+                "description": "US: on-duty minutes for each of up to 7 days before the first activity, most recent day last."
+              }
+            }
+          },
+          "timezone": {
+            "type": "string",
+            "description": "Optional time zone name, e.g. \"Europe/Berlin\" or \"America/Chicago\", for local times in the answer. For US rules this is the home terminal's time zone, which sets the 24-hour periods. Default: the UTC offset of the first activity."
+          },
+          "options": {
+            "type": "object",
+            "description": "Optional settings.",
+            "additionalProperties": false,
+            "properties": {
+              "international_goods": {
+                "type": "boolean",
+                "description": "EU and GB only: true if the driver does international goods transport and may take two reduced weekly rests in a row. Default false."
+              },
+              "cycle": {
+                "type": "string",
+                "description": "US only: \"70_8\" (70 hours in 8 days, default) or \"60_7\" (60 hours in 7 days).",
+                "enum": [
+                  "70_8",
+                  "60_7"
+                ]
+              },
+              "period_start": {
+                "type": "string",
+                "description": "US only: the time the carrier's 24-hour period starts, as \"HH:MM\". Default \"00:00\".",
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+              }
+            }
+          }
+        },
+        "required": [
+          "rules",
+          "activities"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "driving_time_left",
+      "description": "Work out how much more the driver may drive under the chosen rules, from the activities so far: before the next break, today, this week (and the 14-hour window or cycle for US rules), which limit comes first, and the next stop the rules require with its latest start and minimum length.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rules": {
+            "type": "string",
+            "description": "Which rules to check: \"eu\" (EU, Regulation (EC) No 561/2006), \"gb\" (Great Britain), \"us_property\" (US, property-carrying drivers, 49 CFR 395.3) or \"us_passenger\" (US, passenger-carrying drivers, 49 CFR 395.5).",
+            "enum": [
+              "eu",
+              "gb",
+              "us_property",
+              "us_passenger"
+            ]
+          },
+          "activities": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1500,
+            "description": "The driver's activities in time order or any order, without overlaps. Gaps between activities count as rest (EU, GB) or off duty (US). 1 to 1,500 activities, at most 35 days from first start to last end.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "start",
+                "end"
+              ],
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "description": "\"drive\"; \"work\" (other work, or on duty not driving); \"available\" (period of availability); \"break\", \"rest\" or \"off\" (no work); \"sleeper\" (sleeper berth).",
+                  "enum": [
+                    "drive",
+                    "work",
+                    "available",
+                    "break",
+                    "rest",
+                    "off",
+                    "sleeper"
+                  ]
+                },
+                "start": {
+                  "type": "string",
+                  "description": "Start time with a UTC offset, e.g. \"2027-01-11T06:00+01:00\" or \"2027-01-11T05:00Z\". Seconds are ignored."
+                },
+                "end": {
+                  "type": "string",
+                  "description": "End time with a UTC offset, later than start."
+                }
+              }
+            }
+          },
+          "now": {
+            "type": "string",
+            "description": "Optional moment to calculate for, with a UTC offset, at or after the last activity's end. Time after the last activity counts as rest or off duty. Default: the end of the last activity."
+          },
+          "carry_in": {
+            "type": "object",
+            "description": "Optional history from before the first activity. Without it, we assume the activities start right after a regular weekly rest (EU, GB) or after 34 hours off duty (US), with nothing owed.",
+            "additionalProperties": false,
+            "properties": {
+              "last_weekly_rest_end": {
+                "type": "string",
+                "description": "EU, GB: when the last weekly rest ended, with a UTC offset."
+              },
+              "last_weekly_rest_hours": {
+                "type": "number",
+                "description": "EU, GB: how long the last weekly rest was, in hours."
+              },
+              "driving_minutes_this_week_before": {
+                "type": "integer",
+                "description": "EU, GB: minutes driven this week before the first activity.",
+                "minimum": 0
+              },
+              "driving_minutes_previous_week": {
+                "type": "integer",
+                "description": "EU, GB: minutes driven in the previous week.",
+                "minimum": 0
+              },
+              "reduced_daily_rests_since_weekly": {
+                "type": "integer",
+                "description": "EU, GB: reduced daily rests (9 to 11 hours) taken since the last weekly rest, 0 to 3.",
+                "minimum": 0,
+                "maximum": 3
+              },
+              "extended_days_this_week": {
+                "type": "integer",
+                "description": "EU, GB: days this week with more than 9 hours of driving, 0 to 2.",
+                "minimum": 0,
+                "maximum": 2
+              },
+              "weekly_rest_compensation_owed_minutes": {
+                "type": "integer",
+                "description": "EU, GB: minutes still owed for a reduced weekly rest.",
+                "minimum": 0
+              },
+              "compensation_due_by": {
+                "type": "string",
+                "description": "EU, GB: the time by which that owed rest must be taken, with a UTC offset."
+              },
+              "on_duty_minutes_previous_days": {
+                "type": "array",
+                "maxItems": 7,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1440
+                },
+                "description": "US: on-duty minutes for each of up to 7 days before the first activity, most recent day last."
+              }
+            }
+          },
+          "timezone": {
+            "type": "string",
+            "description": "Optional time zone name, e.g. \"Europe/Berlin\" or \"America/Chicago\", for local times in the answer. For US rules this is the home terminal's time zone, which sets the 24-hour periods. Default: the UTC offset of the first activity."
+          },
+          "options": {
+            "type": "object",
+            "description": "Optional settings.",
+            "additionalProperties": false,
+            "properties": {
+              "international_goods": {
+                "type": "boolean",
+                "description": "EU and GB only: true if the driver does international goods transport and may take two reduced weekly rests in a row. Default false."
+              },
+              "cycle": {
+                "type": "string",
+                "description": "US only: \"70_8\" (70 hours in 8 days, default) or \"60_7\" (60 hours in 7 days).",
+                "enum": [
+                  "70_8",
+                  "60_7"
+                ]
+              },
+              "period_start": {
+                "type": "string",
+                "description": "US only: the time the carrier's 24-hour period starts, as \"HH:MM\". Default \"00:00\".",
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+              }
+            }
+          }
+        },
+        "required": [
+          "rules",
+          "activities"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "plan_driving",
+      "description": "Plan a number of hours of driving from a start time, with the breaks and rests the chosen rules require put in. Returns each driving, break and rest period, the arrival time and the stops. Pass the activities before the start so earlier driving is counted. The plan stays within the limits we check, but it is one possible plan, not necessarily the fastest, and it leaves out traffic, loading and other stops.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rules": {
+            "type": "string",
+            "description": "Which rules to check: \"eu\" (EU, Regulation (EC) No 561/2006), \"gb\" (Great Britain), \"us_property\" (US, property-carrying drivers, 49 CFR 395.3) or \"us_passenger\" (US, passenger-carrying drivers, 49 CFR 395.5).",
+            "enum": [
+              "eu",
+              "gb",
+              "us_property",
+              "us_passenger"
+            ]
+          },
+          "start": {
+            "type": "string",
+            "description": "When the planned driving may start, with a UTC offset, at or after the end of the last activity sent."
+          },
+          "driving_minutes": {
+            "type": "integer",
+            "description": "Minutes of driving to plan, 1 to 6,000.",
+            "minimum": 1,
+            "maximum": 6000
+          },
+          "activities": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1500,
+            "description": "Optional: the driver's activities before the start, as for check_hours. Leave out if there are none.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "start",
+                "end"
+              ],
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "description": "\"drive\"; \"work\" (other work, or on duty not driving); \"available\" (period of availability); \"break\", \"rest\" or \"off\" (no work); \"sleeper\" (sleeper berth).",
+                  "enum": [
+                    "drive",
+                    "work",
+                    "available",
+                    "break",
+                    "rest",
+                    "off",
+                    "sleeper"
+                  ]
+                },
+                "start": {
+                  "type": "string",
+                  "description": "Start time with a UTC offset, e.g. \"2027-01-11T06:00+01:00\" or \"2027-01-11T05:00Z\". Seconds are ignored."
+                },
+                "end": {
+                  "type": "string",
+                  "description": "End time with a UTC offset, later than start."
+                }
+              }
+            }
+          },
+          "carry_in": {
+            "type": "object",
+            "description": "Optional history from before the first activity. Without it, we assume the activities start right after a regular weekly rest (EU, GB) or after 34 hours off duty (US), with nothing owed.",
+            "additionalProperties": false,
+            "properties": {
+              "last_weekly_rest_end": {
+                "type": "string",
+                "description": "EU, GB: when the last weekly rest ended, with a UTC offset."
+              },
+              "last_weekly_rest_hours": {
+                "type": "number",
+                "description": "EU, GB: how long the last weekly rest was, in hours."
+              },
+              "driving_minutes_this_week_before": {
+                "type": "integer",
+                "description": "EU, GB: minutes driven this week before the first activity.",
+                "minimum": 0
+              },
+              "driving_minutes_previous_week": {
+                "type": "integer",
+                "description": "EU, GB: minutes driven in the previous week.",
+                "minimum": 0
+              },
+              "reduced_daily_rests_since_weekly": {
+                "type": "integer",
+                "description": "EU, GB: reduced daily rests (9 to 11 hours) taken since the last weekly rest, 0 to 3.",
+                "minimum": 0,
+                "maximum": 3
+              },
+              "extended_days_this_week": {
+                "type": "integer",
+                "description": "EU, GB: days this week with more than 9 hours of driving, 0 to 2.",
+                "minimum": 0,
+                "maximum": 2
+              },
+              "weekly_rest_compensation_owed_minutes": {
+                "type": "integer",
+                "description": "EU, GB: minutes still owed for a reduced weekly rest.",
+                "minimum": 0
+              },
+              "compensation_due_by": {
+                "type": "string",
+                "description": "EU, GB: the time by which that owed rest must be taken, with a UTC offset."
+              },
+              "on_duty_minutes_previous_days": {
+                "type": "array",
+                "maxItems": 7,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1440
+                },
+                "description": "US: on-duty minutes for each of up to 7 days before the first activity, most recent day last."
+              }
+            }
+          },
+          "timezone": {
+            "type": "string",
+            "description": "Optional time zone name, e.g. \"Europe/Berlin\" or \"America/Chicago\", for local times in the answer. For US rules this is the home terminal's time zone, which sets the 24-hour periods. Default: the UTC offset of the first activity."
+          },
+          "options": {
+            "type": "object",
+            "description": "Optional settings.",
+            "additionalProperties": false,
+            "properties": {
+              "international_goods": {
+                "type": "boolean",
+                "description": "EU and GB only: true if the driver does international goods transport and may take two reduced weekly rests in a row. Default false."
+              },
+              "cycle": {
+                "type": "string",
+                "description": "US only: \"70_8\" (70 hours in 8 days, default) or \"60_7\" (60 hours in 7 days).",
+                "enum": [
+                  "70_8",
+                  "60_7"
+                ]
+              },
+              "period_start": {
+                "type": "string",
+                "description": "US only: the time the carrier's 24-hour period starts, as \"HH:MM\". Default \"00:00\".",
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              "use_reduced_rests": {
+                "type": "boolean",
+                "description": "Planning only: allow reduced daily and weekly rests where the rules permit. Default true."
+              },
+              "use_extended_days": {
+                "type": "boolean",
+                "description": "Planning only, EU and GB: allow up to two 10-hour driving days a week. Default true."
+              },
+              "split_breaks": {
+                "type": "boolean",
+                "description": "Planning only, EU and GB: split breaks into 15 + 30 minutes instead of 45 minutes. Default false."
+              }
+            }
+          }
+        },
+        "required": [
+          "rules",
+          "start",
+          "driving_minutes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rules_summary",
+      "description": "List every driving and rest limit this service checks for the chosen rules, with the article, and the exceptions and special cases it does not cover. Free: these calls don't count towards your monthly calls.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rules": {
+            "type": "string",
+            "description": "Which rules to check: \"eu\" (EU, Regulation (EC) No 561/2006), \"gb\" (Great Britain), \"us_property\" (US, property-carrying drivers, 49 CFR 395.3) or \"us_passenger\" (US, passenger-carrying drivers, 49 CFR 395.5).",
+            "enum": [
+              "eu",
+              "gb",
+              "us_property",
+              "us_passenger"
+            ]
+          }
+        },
+        "required": [
+          "rules"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "com.firepip.mcp/drive-hours",
+    "version": "1.0.1",
+    "remoteUrl": "https://drivehours.firepip.com/mcp",
+    "publishedAt": "2026-12-16T06:58:14.609514Z",
+    "fetchedAt": "2026-12-16T13:21:28.501Z",
+    "toolsSha256": "abcf0db9cb6ae90ab7e40f3dd809e9dba177d3178ed9f5c3bec9c3d7edd1a683"
+  }
+}

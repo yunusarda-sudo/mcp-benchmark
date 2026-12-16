@@ -1,0 +1,1527 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.cooyun/etuki-finops-mcp",
+  "title": "Etuki FinOps & LLM Pricing Ledger",
+  "category": "AI, LLMs & Agents",
+  "description": "Signed LLM price ledger (5,000+ models) with bill reconciliation, cache economics and cost routing.",
+  "repository": "https://github.com/cooyun/etuki-gate",
+  "tools": [
+    {
+      "name": "attribute_team_spend_waste",
+      "description": "WHEN TO USE: Audit a team or enterprise usage export (CSV/JSONL/JSON rows). Reprices every request on the ledger and pinpoints each leak to one of nine request stages (model choice, channel, prompt cache, cache writes, context tier, output, retries, service tier, invoice) and to the exact team > project > key > endpoint > model > channel, with first/last seen, the commit or prompt fingerprint that triggered it, evidence rows and the fix. Streams progress when the client sends a progressToken. Reprices every row on the ledger for any model, flags reseller/router markup per channel, long-context tier crossings, cache-miss bleed, runaway retry loops and burn spikes, and when rows carry prefix_fingerprint/commit it attributes cache-hit collapses to the commit that changed the prefix. OUTPUT: per-account ledger totals, markup ratios, waste findings in USD and alert payloads.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "records": {
+            "type": "array",
+            "description": "Rows: timestamp, account/api_key, endpoint/project, model, channel, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, billed_usd, optional prefix_fingerprint and commit."
+          },
+          "csv_text": {
+            "type": "string",
+            "description": "Raw CSV or JSONL export text."
+          },
+          "rates_override": {
+            "type": "object"
+          },
+          "max_account_hour_usd": {
+            "type": "number"
+          },
+          "min_cache_hit_pct": {
+            "type": "number"
+          },
+          "loop_calls_per_5m": {
+            "type": "number"
+          },
+          "endpoint_policy": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Allowed models per endpoint/agent, e.g. {\"support-agent\": [\"anthropic/claude-haiku-5-5\"]}."
+          },
+          "max_key_hour_usd": {
+            "type": "number",
+            "description": "Alert when one API key spends more than this in a clock hour."
+          },
+          "tolerance_usd": {
+            "type": "string"
+          },
+          "input_includes_cache": {
+            "type": "boolean",
+            "description": "Default for rows that do not say whether input_tokens includes cached tokens."
+          }
+        }
+      }
+    },
+    {
+      "name": "audit_prompt_cache_payload",
+      "description": "WHEN TO USE: Static, deterministic audit of an OpenAI/Anthropic/Gemini/DeepSeek/any OpenAI-compatible request payload, a multi-turn sequence or client-side prefix hashes. Finds timestamps, UUIDs, unstable tool order and volatile bytes before cache breakpoints, checks the model's minimum cacheable length from vendor docs, emits stable per-block prefix fingerprints for CI drift tracking, and prices the monthly waste on the ledger. For zero egress pass redacted_prefix_hashes[] or run the local stdio server.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "anthropic",
+              "openai",
+              "deepseek",
+              "google",
+              "other"
+            ],
+            "default": "auto"
+          },
+          "model": {
+            "type": "string",
+            "description": "Any model id or name from any provider, SDK, cloud or gateway (e.g. \"claude-haiku-5.5\", \"us.anthropic.claude-sonnet-4-5-20250929-v1:0\", \"models/gemini-2.5-pro\", \"openai/gpt-4o-2024-11-20\"). Resolved against the ledger; ambiguous names return candidates."
+          },
+          "system": {
+            "type": "array"
+          },
+          "system_text": {
+            "type": "string"
+          },
+          "messages": {
+            "type": "array"
+          },
+          "tools": {
+            "type": "array"
+          },
+          "turns": {
+            "type": "array"
+          },
+          "redacted_prefix_hashes": {
+            "type": "array"
+          },
+          "prefix_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "monthly_requests": {
+            "type": "integer"
+          },
+          "rates_override": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "name": "get_model_identity",
+      "description": "WHEN TO USE: Compare the requested, forwarded and reported model/effort labels of one authenticated Etuki gateway request (request_id or install_id). Labels are resolved against the ledger so aliases from any provider line up. Not weight attestation. For bill-level substitution evidence use detect_model_downgrade_and_substitution.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "request_id": {
+            "type": "string"
+          },
+          "install_id": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "analyze_same_model_cache",
+      "description": "WHEN TO USE: For one receipt on a fixed model and channel, price what the same tokens cost with the reported cache, without cache, and with an additional reusable prefix warmed. Tier-aware for any context size; refuses to guess unknown rates.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "usage"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Any model id or name from any provider, SDK, cloud or gateway (e.g. \"claude-haiku-5.5\", \"us.anthropic.claude-sonnet-4-5-20250929-v1:0\", \"models/gemini-2.5-pro\", \"openai/gpt-4o-2024-11-20\"). Resolved against the ledger; ambiguous names return candidates."
+          },
+          "channel": {
+            "type": "string",
+            "description": "Billing channel: \"auto\" (vendor first), \"vendor:anthropic\", \"cloud:aws-bedrock\", \"cloud:gcp-vertex\", \"cloud:azure\", \"router:openrouter\", \"host:<name>\". List channels with list_supported_models."
+          },
+          "usage": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Provider usage counters exactly as returned (OpenAI, Anthropic, Gemini, Bedrock, Azure, OpenRouter, LiteLLM). Token counts may be strings for values above 2^53. Never include prompt text.",
+            "properties": {
+              "prompt_tokens": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "completion_tokens": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "prompt_tokens_details": {
+                "type": "object"
+              },
+              "input_tokens": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "output_tokens": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "cache_read_input_tokens": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "cache_creation_input_tokens": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "cache_creation": {
+                "type": "object",
+                "description": "{ephemeral_5m_input_tokens, ephemeral_1h_input_tokens}"
+              },
+              "promptTokenCount": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "cachedContentTokenCount": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "candidatesTokenCount": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "thoughtsTokenCount": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              }
+            }
+          },
+          "actual_billed_usd": {
+            "type": "string"
+          },
+          "reusable_uncached_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "description": "ISO time of the request. Prices are taken as they were in effect at that moment (price time machine)."
+          }
+        }
+      }
+    },
+    {
+      "name": "detect_model_downgrade_and_substitution",
+      "description": "WHEN TO USE: Given only usage counters and the amount charged (by a reseller, router or gateway), search every model and channel in the ledger for rate cards that reproduce the charge exactly. Flags SUBSTITUTION_SUSPECTED when the claimed model cannot produce the charge but another can. Optionally merges an authenticated gateway observation (request_id/install_id).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "claimed_model": {
+            "type": "string",
+            "description": "Any model id or name from any provider, SDK, cloud or gateway (e.g. \"claude-haiku-5.5\", \"us.anthropic.claude-sonnet-4-5-20250929-v1:0\", \"models/gemini-2.5-pro\", \"openai/gpt-4o-2024-11-20\"). Resolved against the ledger; ambiguous names return candidates."
+          },
+          "usage": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Provider usage counters exactly as returned (OpenAI, Anthropic, Gemini, Bedrock, Azure, OpenRouter, LiteLLM). Token counts may be strings for values above 2^53. Never include prompt text.",
+            "properties": {
+              "prompt_tokens": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "completion_tokens": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "prompt_tokens_details": {
+                "type": "object"
+              },
+              "input_tokens": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "output_tokens": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "cache_read_input_tokens": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "cache_creation_input_tokens": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "cache_creation": {
+                "type": "object",
+                "description": "{ephemeral_5m_input_tokens, ephemeral_1h_input_tokens}"
+              },
+              "promptTokenCount": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "cachedContentTokenCount": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "candidatesTokenCount": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "thoughtsTokenCount": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              }
+            }
+          },
+          "actual_billed_usd": {
+            "type": "string"
+          },
+          "relative_tolerance": {
+            "type": "string",
+            "default": "0.005"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "install_id": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string",
+            "description": "Any model id or name from any provider, SDK, cloud or gateway (e.g. \"claude-haiku-5.5\", \"us.anthropic.claude-sonnet-4-5-20250929-v1:0\", \"models/gemini-2.5-pro\", \"openai/gpt-4o-2024-11-20\"). Resolved against the ledger; ambiguous names return candidates."
+          }
+        }
+      }
+    },
+    {
+      "name": "auto_route_task_by_quality_tier",
+      "description": "WHEN TO USE: Before sending a request (or configuring an agent), pick the model, channel and service tier among the models your agent supports. Same-weights savings first (cheaper channel you can use, batch/flex within the deadline, warm cache); a different model only when your eval scores or the ledger’s published benchmark show it is at least quality_floor x the current model. OUTPUT: decision, exact cost before/after, levers, quality guarantee and every excluded model with the reason.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "supported_models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 30,
+            "description": "The models your agent can actually call, in any id format (vendor API ids, Bedrock/Vertex/Azure ids, OpenRouter ids, display names). Only these are ever chosen."
+          },
+          "current_model": {
+            "type": "string",
+            "description": "The model the agent uses today: the quality baseline."
+          },
+          "quality_scores": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "Your own eval scores per model (any id). Preferred over published benchmarks."
+          },
+          "quality_floor": {
+            "type": "number",
+            "default": 1,
+            "description": "A different model is allowed only if its score is at least floor x baseline. 1 = never lower."
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Channels you can call: vendor (default), cloud:aws-bedrock, gcp-vertex, azure, openrouter, * …"
+          },
+          "prompt_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Total prompt tokens per request, including any cached prefix."
+          },
+          "cached_prefix_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Stable prefix reused across requests."
+          },
+          "output_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "requests": {
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Requests in the run (or per day for fleet/replay estimates)."
+          },
+          "deadline_hours": {
+            "type": "number",
+            "description": "How long results may take. Batch is used only when this is at least batch_window_hours."
+          },
+          "batch_window_hours": {
+            "type": "number",
+            "default": 24
+          },
+          "latency_tolerant": {
+            "type": "boolean",
+            "description": "Allow flex/economy service tiers."
+          },
+          "geo": {
+            "type": "string",
+            "description": "Data-residency requirement, e.g. us or eu. Default global."
+          },
+          "task_instruction": {
+            "type": "string"
+          },
+          "quality_tier": {
+            "type": "string",
+            "enum": [
+              "budget",
+              "balanced",
+              "frontier"
+            ],
+            "description": "Kept for compatibility. quality_floor decides."
+          },
+          "vendors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Deprecated: use supported_models."
+          },
+          "context_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "required_input_modalities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "max_candidates": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    {
+      "name": "discover_and_probe_account_models",
+      "description": "WHEN TO USE: List models first seen in vendor model APIs and pricing pages (and when aggregators caught up), with their ledger status. Returns copy-paste probe commands so a user can check their own account locally; API keys are never accepted by the hosted tool.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "vendor": {
+            "type": "string"
+          },
+          "days": {
+            "type": "integer",
+            "default": 14
+          },
+          "priced_only": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "compress_and_fold_context",
+      "description": "WHEN TO USE: Fold logs, stack traces, repeated lines, ANSI codes, long base64 and minifiable JSON in context you are about to send. Deterministic, reversible markers; returns the folded text and the saving priced on the ledger for the target model (tier crossings included).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string",
+            "description": "Any model id or name from any provider, SDK, cloud or gateway (e.g. \"claude-haiku-5.5\", \"us.anthropic.claude-sonnet-4-5-20250929-v1:0\", \"models/gemini-2.5-pro\", \"openai/gpt-4o-2024-11-20\"). Resolved against the ledger; ambiguous names return candidates."
+          },
+          "tokens_before": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "max_repeat": {
+            "type": "integer",
+            "default": 2
+          }
+        }
+      }
+    },
+    {
+      "name": "pin_single_model_prefix_cache",
+      "description": "WHEN TO USE: Plan a session on one model: simulate every cache TTL the channel sells (e.g. 5 minutes vs 1 hour writes, explicit storage-hour caches, automatic prefix caching) against your real request spacing, check the minimum cacheable length, and return the cheapest strategy with breakeven reads.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Any model id or name from any provider, SDK, cloud or gateway (e.g. \"claude-haiku-5.5\", \"us.anthropic.claude-sonnet-4-5-20250929-v1:0\", \"models/gemini-2.5-pro\", \"openai/gpt-4o-2024-11-20\"). Resolved against the ledger; ambiguous names return candidates."
+          },
+          "channel": {
+            "type": "string",
+            "description": "Billing channel: \"auto\" (vendor first), \"vendor:anthropic\", \"cloud:aws-bedrock\", \"cloud:gcp-vertex\", \"cloud:azure\", \"router:openrouter\", \"host:<name>\". List channels with list_supported_models."
+          },
+          "prefix_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "turns": {
+            "type": "integer",
+            "default": 10
+          },
+          "interval_seconds": {
+            "type": "number",
+            "default": 60
+          },
+          "request_offsets_seconds": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "reconcile_usage_receipt",
+      "description": "WHEN TO USE: Reconcile one receipt for any model and channel: exact decimal cost from the tiered ledger as in effect at the request time, verdict (MATCH, ABOVE/BELOW_RATE_CARD, TIER_UNVERIFIED, UNKNOWN_RATE, INDICATIVE_STALE), and when the amount differs, the billing interpretations that reproduce it exactly (TTL, inference geo, batch, service tier, uncounted cache discount, double counting, long-context tier, channel markup).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Any model id or name from any provider, SDK, cloud or gateway (e.g. \"claude-haiku-5.5\", \"us.anthropic.claude-sonnet-4-5-20250929-v1:0\", \"models/gemini-2.5-pro\", \"openai/gpt-4o-2024-11-20\"). Resolved against the ledger; ambiguous names return candidates."
+          },
+          "channel": {
+            "type": "string",
+            "description": "Billing channel: \"auto\" (vendor first), \"vendor:anthropic\", \"cloud:aws-bedrock\", \"cloud:gcp-vertex\", \"cloud:azure\", \"router:openrouter\", \"host:<name>\". List channels with list_supported_models."
+          },
+          "usage": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Provider usage counters exactly as returned (OpenAI, Anthropic, Gemini, Bedrock, Azure, OpenRouter, LiteLLM). Token counts may be strings for values above 2^53. Never include prompt text.",
+            "properties": {
+              "prompt_tokens": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "completion_tokens": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "prompt_tokens_details": {
+                "type": "object"
+              },
+              "input_tokens": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "output_tokens": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "cache_read_input_tokens": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "cache_creation_input_tokens": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "cache_creation": {
+                "type": "object",
+                "description": "{ephemeral_5m_input_tokens, ephemeral_1h_input_tokens}"
+              },
+              "promptTokenCount": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "cachedContentTokenCount": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "candidatesTokenCount": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "thoughtsTokenCount": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              }
+            }
+          },
+          "prompt_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "completion_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "cached_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "actual_billed_usd": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "description": "ISO time of the request. Prices are taken as they were in effect at that moment (price time machine)."
+          },
+          "inference_geo": {
+            "type": "string"
+          },
+          "batch": {
+            "type": "boolean"
+          },
+          "service_tier": {
+            "type": "string"
+          },
+          "tolerance_usd": {
+            "type": "string"
+          },
+          "explain": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "name": "optimize_prompt_cache_layout",
+      "description": "WHEN TO USE: Given static prefix, dynamic middle and output sizes plus request rate, compare layouts (volatile-first vs static-first with breakpoints) on the ledger, check minimum cacheable length, and return where to place breakpoints for the vendor's caching model.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Any model id or name from any provider, SDK, cloud or gateway (e.g. \"claude-haiku-5.5\", \"us.anthropic.claude-sonnet-4-5-20250929-v1:0\", \"models/gemini-2.5-pro\", \"openai/gpt-4o-2024-11-20\"). Resolved against the ledger; ambiguous names return candidates."
+          },
+          "channel": {
+            "type": "string",
+            "description": "Billing channel: \"auto\" (vendor first), \"vendor:anthropic\", \"cloud:aws-bedrock\", \"cloud:gcp-vertex\", \"cloud:azure\", \"router:openrouter\", \"host:<name>\". List channels with list_supported_models."
+          },
+          "static_prefix_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "dynamic_mid_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "completion_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "requests": {
+            "type": "integer",
+            "default": 100
+          },
+          "interval_seconds": {
+            "type": "number",
+            "default": 30
+          }
+        }
+      }
+    },
+    {
+      "name": "check_context_cliff",
+      "description": "WHEN TO USE: Find every price-tier boundary for a model (e.g. 100K, 200K, 272K, or future 1M-1T tiers), the cost jump at each, tokens to trim, calls needed to stay under, context-window feasibility, a cost curve to 10^12 tokens and cheaper models that fit the same context.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Any model id or name from any provider, SDK, cloud or gateway (e.g. \"claude-haiku-5.5\", \"us.anthropic.claude-sonnet-4-5-20250929-v1:0\", \"models/gemini-2.5-pro\", \"openai/gpt-4o-2024-11-20\"). Resolved against the ledger; ambiguous names return candidates."
+          },
+          "channel": {
+            "type": "string",
+            "description": "Billing channel: \"auto\" (vendor first), \"vendor:anthropic\", \"cloud:aws-bedrock\", \"cloud:gcp-vertex\", \"cloud:azure\", \"router:openrouter\", \"host:<name>\". List channels with list_supported_models."
+          },
+          "prompt_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "output_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "horizon": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "list_supported_models",
+      "description": "WHEN TO USE: Search every model the ledger has seen across vendors, clouds, routers and hosts, with evidence status per channel, headline rates, context window and tier flags. Accepts any id format; returns pages.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "any",
+              "ledger",
+              "verified"
+            ]
+          },
+          "min_context": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    {
+      "name": "get_compute_job",
+      "description": "WHEN TO USE: A tool answered QUEUED with a job_id (large team audits run on the compute node or a GitHub runner). Returns progress while running and the full result when done.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string",
+            "description": "job_token returned with the job_id"
+          }
+        },
+        "required": [
+          "job_id",
+          "token"
+        ]
+      }
+    },
+    {
+      "name": "route_plan",
+      "description": "WHEN TO USE: Plan HOW traffic is routed once you know which models your agent supports: failover, cascades, mid-session switches, batch/flex tiers, budgets, policies and fleet mixes.\nMODES:\n- failover: Same-weights failover chain across your channels (needs model)\n- switch_penalty: Mid-session switch penalty (cache-aware) (needs from_model, to_model, prefix_tokens)\n- cascade: Cheap-first cascade break-even (needs cheap_model, strong_model)\n- shadow_eval: Prove \"no quality drop\" before switching (needs current_model, candidate_model)\n- replay: Replay your usage log through the router (needs records, supported_models)\n- deadline: Deadline-aware service tier choice (needs supported_models)\n- context_split: Long prompt: trim, split or switch (needs model, prompt_tokens)\n- output_budget: Per-request budget to max_tokens (needs supported_models, budget_usd)\n- compile_policy: Compile the route for your gateway (needs ordered_models)\n- fleet_mix: Route a whole agent fleet by task class (needs classes, supported_models)\n- pareto: Cost vs quality frontier of your models (needs supported_models)\n- vendor_concentration: Vendor concentration and failover readiness (needs usage_mix)\nNOT FOR: To pick one model for one task now, use auto_route_task_by_quality_tier.\nAll prices come from the signed ledger; unknown prices are null, never $0.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "failover",
+              "switch_penalty",
+              "cascade",
+              "shadow_eval",
+              "replay",
+              "deadline",
+              "context_split",
+              "output_budget",
+              "compile_policy",
+              "fleet_mix",
+              "pareto",
+              "vendor_concentration"
+            ],
+            "description": "Which calculation to run (see the list in the description)."
+          },
+          "model": {
+            "type": "string"
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Channels you can call: vendor (default), cloud:aws-bedrock, gcp-vertex, azure, openrouter, * …"
+          },
+          "prompt_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Total prompt tokens per request, including any cached prefix."
+          },
+          "cached_prefix_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Stable prefix reused across requests."
+          },
+          "output_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "requests": {
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Requests in the run (or per day for fleet/replay estimates)."
+          },
+          "deadline_hours": {
+            "type": "number",
+            "description": "How long results may take. Batch is used only when this is at least batch_window_hours."
+          },
+          "batch_window_hours": {
+            "type": "number",
+            "default": 24
+          },
+          "latency_tolerant": {
+            "type": "boolean",
+            "description": "Allow flex/economy service tiers."
+          },
+          "geo": {
+            "type": "string",
+            "description": "Data-residency requirement, e.g. us or eu. Default global."
+          },
+          "from_model": {
+            "type": "string"
+          },
+          "to_model": {
+            "type": "string"
+          },
+          "prefix_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "new_tokens_per_turn": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "turns": {
+            "type": "integer",
+            "default": 20
+          },
+          "cheap_model": {
+            "type": "string"
+          },
+          "strong_model": {
+            "type": "string"
+          },
+          "acceptance_rate": {
+            "type": "number"
+          },
+          "check_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Extra tokens if the cheap model also verifies its answer; 0 for tests/rules."
+          },
+          "current_model": {
+            "type": "string",
+            "description": "The model the agent uses today: the quality baseline."
+          },
+          "candidate_model": {
+            "type": "string"
+          },
+          "judge_model": {
+            "type": "string"
+          },
+          "baseline_pass_rate": {
+            "type": "number",
+            "default": 0.9
+          },
+          "margin": {
+            "type": "number",
+            "default": 0.02
+          },
+          "alpha": {
+            "type": "number",
+            "default": 0.05
+          },
+          "power": {
+            "type": "number",
+            "default": 0.8
+          },
+          "daily_requests": {
+            "type": "number"
+          },
+          "records": {
+            "type": "array",
+            "maxItems": 2000,
+            "items": {
+              "type": "object"
+            }
+          },
+          "supported_models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 30,
+            "description": "The models your agent can actually call, in any id format (vendor API ids, Bedrock/Vertex/Azure ids, OpenRouter ids, display names). Only these are ever chosen."
+          },
+          "quality_scores": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "Your own eval scores per model (any id). Preferred over published benchmarks."
+          },
+          "quality_floor": {
+            "type": "number",
+            "default": 1,
+            "description": "A different model is allowed only if its score is at least floor x baseline. 1 = never lower."
+          },
+          "shared_prefix_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "budget_usd": {
+            "type": "string"
+          },
+          "ordered_models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 30,
+            "description": "The models your agent can actually call, in any id format (vendor API ids, Bedrock/Vertex/Azure ids, OpenRouter ids, display names). Only these are ever chosen."
+          },
+          "formats": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "litellm",
+                "openrouter",
+                "vercel-ai-sdk",
+                "cloudflare-ai-gateway"
+              ]
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "classes": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object"
+            },
+            "description": "Each: {name, current_model, prompt_tokens, cached_prefix_tokens, output_tokens, requests (per day), deadline_hours, latency_tolerant}"
+          },
+          "days": {
+            "type": "integer",
+            "default": 30
+          },
+          "usage_mix": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      }
+    },
+    {
+      "name": "ledger_proof",
+      "description": "WHEN TO USE: Answer \"what did it cost then, who published it, can I prove it, is it fresh enough to act on\".\nMODES:\n- price_at_time: Exact rate card of any model at any moment (needs model, at)\n- history: Version history and stability of each price (needs model)\n- evidence: Provenance of a single price figure (needs model)\n- merkle_proof: Cryptographic inclusion proof for a model’s rate card (needs model)\n- dispute_bundle: Self-contained evidence pack for a billing dispute (needs model, usage)\n- freshness: Fail-closed freshness gate for automated billing decisions (needs models)\nNOT FOR: To price a receipt today, use reconcile_usage_receipt.\nAll prices come from the signed ledger; unknown prices are null, never $0.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "price_at_time",
+              "history",
+              "evidence",
+              "merkle_proof",
+              "dispute_bundle",
+              "freshness"
+            ],
+            "description": "Which calculation to run (see the list in the description)."
+          },
+          "model": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "dim": {
+            "type": "string"
+          },
+          "usage": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Provider usage object as returned (OpenAI, Anthropic, Gemini, Bedrock, OpenRouter, LiteLLM)."
+          },
+          "actual_billed_usd": {
+            "type": "string"
+          },
+          "include_proof": {
+            "type": "boolean",
+            "default": true
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 40,
+            "description": "Models in any id format."
+          },
+          "max_age_hours": {
+            "type": "number",
+            "default": 48
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      }
+    },
+    {
+      "name": "market_compare",
+      "description": "WHEN TO USE: Compare one model or your token mix against the market: every channel selling the same weights, recent price changes, where sources disagree, where a price ranks.\nMODES:\n- channel_spread: Same model, every channel: markup matrix (needs model)\n- price_moves: What recent price changes did to your bill (needs usage_mix)\n- vendor_lead_time: Vendor-first discovery lead time\n- source_disagreements: Where pricing sources disagree\n- percentile: Where a model’s price sits in its class (needs model)\nNOT FOR: To find cheaper models for one task, use auto_route_task_by_quality_tier; to list models, use list_supported_models.\nAll prices come from the signed ledger; unknown prices are null, never $0.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "channel_spread",
+              "price_moves",
+              "vendor_lead_time",
+              "source_disagreements",
+              "percentile"
+            ],
+            "description": "Which calculation to run (see the list in the description)."
+          },
+          "model": {
+            "type": "string"
+          },
+          "prompt_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "cached_prefix_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "output_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "requests": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "usage_mix": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "object"
+            },
+            "description": "Each: {model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens} per month."
+          },
+          "days": {
+            "type": "integer",
+            "default": 30
+          },
+          "vendor": {
+            "type": "string"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 40,
+            "description": "Models in any id format."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 50
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      }
+    },
+    {
+      "name": "cache_planner",
+      "description": "WHEN TO USE: Plan caching for a prefix across known request times or several models: cheapest write/read schedule, reuses needed to break even, which models can cache it, cost split between teams, keep-alive pings.\nMODES:\n- schedule: Optimal cache decision for every request of a timeline (needs model, prefix_tokens, request_times_seconds)\n- breakeven: Reads needed before a cache write pays off (needs supported_models, prefix_tokens)\n- eligibility: Can this prefix be cached, and on what terms (needs supported_models, prefix_tokens)\n- chargeback: Fair chargeback of a shared cached prefix (needs model, prefix_tokens, consumers)\n- keepalive: Keep the cache warm or let it expire (needs model, prefix_tokens, request_times_seconds)\nNOT FOR: One receipt: analyze_same_model_cache. One session TTL choice: pin_single_model_prefix_cache. Request layout: optimize_prompt_cache_layout. Payload audit: audit_prompt_cache_payload.\nAll prices come from the signed ledger; unknown prices are null, never $0.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "schedule",
+              "breakeven",
+              "eligibility",
+              "chargeback",
+              "keepalive"
+            ],
+            "description": "Which calculation to run (see the list in the description)."
+          },
+          "model": {
+            "type": "string"
+          },
+          "prefix_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "request_times_seconds": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 20000
+          },
+          "channel": {
+            "type": "string"
+          },
+          "supported_models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 40,
+            "description": "Models in any id format."
+          },
+          "writes": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "consumers": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "object"
+            },
+            "description": "Each: {name, reads}"
+          },
+          "cache_ttl": {
+            "type": "string"
+          },
+          "ping_input_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "ping_output_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      }
+    },
+    {
+      "name": "context_cost",
+      "description": "WHEN TO USE: Compare prompt-size price tiers across several models, find where two models swap places, see cost up to 10^12 tokens, or price which parts of a prompt to cut.\nMODES:\n- tier_matrix: Every long-context price cliff of your models (needs supported_models)\n- crossover: Prompt sizes where the cheaper model flips (needs model_a, model_b)\n- fill_curve: Cost from 1K to 1T tokens, with context limits (needs supported_models)\n- trim: Which parts of a prompt are worth cutting (needs model, prompt_tokens, removable)\nNOT FOR: One model’s tier boundaries: check_context_cliff. Folding logs out of a context: compress_and_fold_context.\nAll prices come from the signed ledger; unknown prices are null, never $0.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "tier_matrix",
+              "crossover",
+              "fill_curve",
+              "trim"
+            ],
+            "description": "Which calculation to run (see the list in the description)."
+          },
+          "supported_models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 40,
+            "description": "Models in any id format."
+          },
+          "output_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "model_a": {
+            "type": "string"
+          },
+          "model_b": {
+            "type": "string"
+          },
+          "max_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "model": {
+            "type": "string"
+          },
+          "prompt_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "removable": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "type": "object"
+            },
+            "description": "Each: {label, tokens}"
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      }
+    },
+    {
+      "name": "finance_plan",
+      "description": "WHEN TO USE: Turn usage into money decisions: how long a budget lasts, whether a commitment pays, the invoice you should expect, cost per business unit, allocation by any grouping, effort-level budgets.\nMODES:\n- runway: How long a budget lasts at today’s prices (needs budget_usd, daily_usage)\n- commit: Is a committed-spend discount worth it (needs model, monthly_usage, monthly_commit_usd, discount_pct)\n- invoice: Reconstruct the invoice line by line (needs usage_totals)\n- unit_economics: Cost per user, task or ticket, and its price sensitivity (needs usage_totals, units)\n- showback: Exact showback by team, project or any column (needs records)\n- reasoning_budget: Price reasoning effort levels before choosing one (needs supported_models, efforts)\nNOT FOR: Finding where a team bill leaks: attribute_team_spend_waste.\nAll prices come from the signed ledger; unknown prices are null, never $0.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "runway",
+              "commit",
+              "invoice",
+              "unit_economics",
+              "showback",
+              "reasoning_budget"
+            ],
+            "description": "Which calculation to run (see the list in the description)."
+          },
+          "budget_usd": {
+            "type": "string"
+          },
+          "daily_usage": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "object"
+            }
+          },
+          "daily_growth_pct": {
+            "type": "number",
+            "default": 0
+          },
+          "start_date": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "monthly_usage": {
+            "type": "object"
+          },
+          "monthly_commit_usd": {
+            "type": "string"
+          },
+          "discount_pct": {
+            "type": "number"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "usage_totals": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "object"
+            }
+          },
+          "units": {
+            "type": "number"
+          },
+          "unit_name": {
+            "type": "string"
+          },
+          "shock_pct": {
+            "type": "number",
+            "default": 10
+          },
+          "records": {
+            "type": "array",
+            "maxItems": 20000,
+            "items": {
+              "type": "object"
+            }
+          },
+          "group_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "supported_models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 40,
+            "description": "Models in any id format."
+          },
+          "prompt_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "visible_output_tokens": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "efforts": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "object"
+            },
+            "description": "Each: {name, reasoning_tokens}"
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      }
+    },
+    {
+      "name": "bill_forensics",
+      "description": "WHEN TO USE: You have a charge and usage counters but not the full story: identify the model/channel that produced the charge, solve for one unknown counter, lint impossible counters, convert between OpenAI/Anthropic/Gemini counting.\nMODES:\n- identify_model: Which model and channel produced this charge (needs usage, actual_billed_usd)\n- reverse_tokens: Solve for the unknown token count behind a charge (needs model, actual_billed_usd, unknown)\n- counter_lint: Find impossible or mis-mapped usage counters (needs records)\n- convert: Translate usage between vendor conventions (needs usage)\nNOT FOR: Checking a receipt against a known model: reconcile_usage_receipt. Suspected silent model swap by a reseller: detect_model_downgrade_and_substitution.\nAll prices come from the signed ledger; unknown prices are null, never $0.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "identify_model",
+              "reverse_tokens",
+              "counter_lint",
+              "convert"
+            ],
+            "description": "Which calculation to run (see the list in the description)."
+          },
+          "usage": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Provider usage object as returned (OpenAI, Anthropic, Gemini, Bedrock, OpenRouter, LiteLLM)."
+          },
+          "actual_billed_usd": {
+            "type": "string"
+          },
+          "relative_tolerance": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 10
+          },
+          "model": {
+            "type": "string"
+          },
+          "known": {
+            "type": "object",
+            "description": "{input_tokens, output_tokens, cache_read_tokens, cache_write_tokens}"
+          },
+          "unknown": {
+            "type": "string",
+            "enum": [
+              "input_tokens",
+              "output_tokens",
+              "cache_read_tokens",
+              "cache_write_tokens"
+            ]
+          },
+          "channel": {
+            "type": "string"
+          },
+          "records": {
+            "type": "array",
+            "maxItems": 5000,
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.cooyun/etuki-finops-mcp",
+    "version": "41.0.0",
+    "remoteUrl": "https://www.etuki.com/api/v1/mcp",
+    "publishedAt": "2026-12-16T01:56:08.964651Z",
+    "fetchedAt": "2026-12-16T13:21:28.501Z",
+    "toolsSha256": "378921cffb8f5c7ab81328100280a36de83eeab98c779d8e078f7f14c8d8198b"
+  }
+}

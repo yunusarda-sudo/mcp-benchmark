@@ -4,62 +4,79 @@
   "title": "AI Pricing Guru",
   "category": "AI, LLMs & Agents",
   "description": "Estimate and compare AI model API costs from current, source-verified token prices. No auth.",
+  "repository": "https://github.com/aumedia/aipricing-mcp",
   "tools": [
     {
       "name": "list_priced_models",
-      "description": "List AI models from the AI Pricing Guru daily pricing dataset.",
+      "description": "List AI models and their current API token prices (USD per 1M input, cached input, cache write and output tokens) from the AI Pricing Guru daily pricing dataset. Use it to discover valid model IDs before calling estimate_model_cost or compare_model_costs, or to browse one provider's price list. Read-only, no authentication, no side effects. Returns lastUpdated, a stale flag (true when data is older than 36h), counts, a truncated flag, and models[] with id, name, provider, status, context window and pricing. By default only active models are returned, at most 50.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "provider": {
             "type": "string",
-            "description": "Optional provider slug, such as openai, anthropic, google, deepseek, xai, mistral, cohere, groq, together, or perplexity."
+            "description": "Optional provider slug to filter by, such as openai, anthropic, google, deepseek, xai, mistral, cohere, groq, together, or perplexity. Case-insensitive. Omit to list all providers."
           },
           "status": {
             "type": "string",
-            "description": "Optional model status filter. Defaults to active; use all to include preview and legacy models."
+            "enum": [
+              "active",
+              "preview",
+              "legacy",
+              "deprecated",
+              "all"
+            ],
+            "default": "active",
+            "description": "Model lifecycle filter. active (default) lists generally available models; preview, legacy or deprecated list only that status; all includes every status."
           },
           "limit": {
             "type": "integer",
             "minimum": 1,
             "maximum": 200,
-            "default": 50
+            "default": 50,
+            "description": "Maximum number of models to return (1-200, default 50). Check truncated and totalMatched in the response to see if more exist."
           }
         }
       }
     },
     {
       "name": "estimate_model_cost",
-      "description": "Estimate one AI model API bill, or a bounded batch of workload scenarios, from token counts.",
+      "description": "Estimate the USD API cost of a token workload on one AI model, using current published per-token prices. Use it when the model is already chosen; to rank several models on the same workload use compare_model_costs, and to find model IDs use list_priced_models. Pass model plus token counts for a single estimate, or pass scenarios (up to 100) to price several workloads in one call; top-level fields act as defaults for every scenario and the response adds aggregate totals. Applies cached-input, cache-write, long-context and (when published) batch rates. Returns per-call and total cost broken down by input, cached input, cache write and output, the rates used, and data freshness. Read-only and deterministic; prompts are not needed and nothing is stored. Unknown or ambiguous model names return an error with suggested model IDs.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "model": {
             "type": "string",
-            "description": "Model ID, model name, or page-style slug. Required unless every scenario provides a model. Example: gpt-5.5 or gpt-5-5."
+            "description": "Model ID, model name, or page-style slug, for example gpt-5.5, gpt-5-5 or claude-haiku-5.5. Required unless every scenario sets its own model."
           },
           "inputTokens": {
             "type": "integer",
             "minimum": 0,
-            "description": "Total input per call, including uncached input, cache reads, and cache writes."
+            "default": 0,
+            "description": "Total input (prompt) tokens per call, including uncached input, cache reads, and cache writes. Example: 12000."
           },
           "outputTokens": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "default": 0,
+            "description": "Output (completion) tokens per call, including any billed reasoning tokens. Example: 800."
           },
           "cachedInputTokens": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "default": 0,
+            "description": "Cache-read subset of inputTokens per call, billed at the cached input rate (or the normal input rate when the model has no cached rate). Takes precedence over cachedInputPercent."
           },
           "cachedInputPercent": {
             "type": "number",
             "minimum": 0,
-            "maximum": 100
+            "maximum": 100,
+            "description": "Alternative to cachedInputTokens: percent (0-100) of inputTokens that are cache reads. Ignored when cachedInputTokens is set."
           },
           "cacheWriteTokens": {
             "type": "integer",
             "minimum": 0,
-            "description": "Cache-write subset of total inputTokens; disjoint from cachedInputTokens."
+            "default": 0,
+            "description": "Cache-write subset of inputTokens per call; disjoint from cachedInputTokens (cachedInputTokens + cacheWriteTokens must not exceed inputTokens). Returns an error if the model has no published cache-write rate."
           },
           "cacheWriteTtl": {
             "type": "string",
@@ -67,24 +84,89 @@
               "5m",
               "1h"
             ],
-            "default": "5m"
+            "default": "5m",
+            "description": "Prompt-cache lifetime used to pick the cache-write rate: 5m (default) or 1h. Only matters when cacheWriteTokens > 0."
           },
           "calls": {
             "type": "integer",
             "minimum": 1,
-            "default": 1
+            "maximum": 10000000,
+            "default": 1,
+            "description": "Number of identical calls; total cost = per-call cost x calls. Example: 30000 for a monthly volume."
           },
           "batch": {
             "type": "boolean",
-            "description": "Marks an asynchronous provider batch submission. No discount is assumed unless canonical pricing data includes a batch rate."
+            "default": false,
+            "description": "Set true for an asynchronous provider Batch API submission. Batch rates are used only when the pricing dataset publishes them; otherwise standard rates are used and the response says so (batch.discountApplied=false)."
           },
           "scenarios": {
             "type": "array",
             "minItems": 1,
             "maxItems": 100,
-            "description": "Optional workload scenarios. Each item overrides top-level defaults and returns an estimate plus aggregate totals.",
+            "description": "Optional list of workloads to price in one call (1-100). Each item may set model and any workload field; missing fields fall back to the top-level values. When present, the response has estimates[] plus totals.",
             "items": {
-              "type": "object"
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Optional label for this scenario (max 120 characters), echoed in the result."
+                },
+                "model": {
+                  "type": "string",
+                  "description": "Model for this scenario; overrides the top-level model."
+                },
+                "inputTokens": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "default": 0,
+                  "description": "Total input (prompt) tokens per call, including uncached input, cache reads, and cache writes. Example: 12000."
+                },
+                "outputTokens": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "default": 0,
+                  "description": "Output (completion) tokens per call, including any billed reasoning tokens. Example: 800."
+                },
+                "cachedInputTokens": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "default": 0,
+                  "description": "Cache-read subset of inputTokens per call, billed at the cached input rate (or the normal input rate when the model has no cached rate). Takes precedence over cachedInputPercent."
+                },
+                "cachedInputPercent": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100,
+                  "description": "Alternative to cachedInputTokens: percent (0-100) of inputTokens that are cache reads. Ignored when cachedInputTokens is set."
+                },
+                "cacheWriteTokens": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "default": 0,
+                  "description": "Cache-write subset of inputTokens per call; disjoint from cachedInputTokens (cachedInputTokens + cacheWriteTokens must not exceed inputTokens). Returns an error if the model has no published cache-write rate."
+                },
+                "cacheWriteTtl": {
+                  "type": "string",
+                  "enum": [
+                    "5m",
+                    "1h"
+                  ],
+                  "default": "5m",
+                  "description": "Prompt-cache lifetime used to pick the cache-write rate: 5m (default) or 1h. Only matters when cacheWriteTokens > 0."
+                },
+                "calls": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10000000,
+                  "default": 1,
+                  "description": "Number of identical calls; total cost = per-call cost x calls. Example: 30000 for a monthly volume."
+                },
+                "batch": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Set true for an asynchronous provider Batch API submission. Batch rates are used only when the pricing dataset publishes them; otherwise standard rates are used and the response says so (batch.discountApplied=false)."
+                }
+              }
             }
           }
         }
@@ -92,7 +174,7 @@
     },
     {
       "name": "compare_model_costs",
-      "description": "Compare the same token workload across multiple AI models and return cheapest first.",
+      "description": "Price the same token workload on several AI models and return them sorted cheapest first, in USD. Use it to choose between models; use estimate_model_cost for a single model or several different workloads, and list_priced_models to find valid IDs. Applies the same cached-input, cache-write, long-context and batch rules as estimate_model_cost. Unknown models do not fail the call: they are listed in errors[] with suggestions while the others are still priced (partial=true). Returns estimates[] (each with per-call and total cost and the rates used), errors[] and lastUpdated. Read-only and deterministic; nothing is stored.",
       "inputSchema": {
         "type": "object",
         "required": [
@@ -104,30 +186,39 @@
             "items": {
               "type": "string"
             },
-            "minItems": 1
+            "minItems": 1,
+            "maxItems": 200,
+            "description": "Model IDs, names or slugs to compare (1-200), for example [\"gpt-5.5\", \"claude-sonnet-5-5\", \"deepseek-v4-pro\"]."
           },
           "inputTokens": {
             "type": "integer",
             "minimum": 0,
-            "description": "Total input per call, including uncached input, cache reads, and cache writes."
+            "default": 0,
+            "description": "Total input (prompt) tokens per call, including uncached input, cache reads, and cache writes. Example: 12000."
           },
           "outputTokens": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "default": 0,
+            "description": "Output (completion) tokens per call, including any billed reasoning tokens. Example: 800."
           },
           "cachedInputTokens": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "default": 0,
+            "description": "Cache-read subset of inputTokens per call, billed at the cached input rate (or the normal input rate when the model has no cached rate). Takes precedence over cachedInputPercent."
           },
           "cachedInputPercent": {
             "type": "number",
             "minimum": 0,
-            "maximum": 100
+            "maximum": 100,
+            "description": "Alternative to cachedInputTokens: percent (0-100) of inputTokens that are cache reads. Ignored when cachedInputTokens is set."
           },
           "cacheWriteTokens": {
             "type": "integer",
             "minimum": 0,
-            "description": "Cache-write subset of total inputTokens; disjoint from cachedInputTokens."
+            "default": 0,
+            "description": "Cache-write subset of inputTokens per call; disjoint from cachedInputTokens (cachedInputTokens + cacheWriteTokens must not exceed inputTokens). Returns an error if the model has no published cache-write rate."
           },
           "cacheWriteTtl": {
             "type": "string",
@@ -135,16 +226,20 @@
               "5m",
               "1h"
             ],
-            "default": "5m"
+            "default": "5m",
+            "description": "Prompt-cache lifetime used to pick the cache-write rate: 5m (default) or 1h. Only matters when cacheWriteTokens > 0."
           },
           "calls": {
             "type": "integer",
             "minimum": 1,
-            "default": 1
+            "maximum": 10000000,
+            "default": 1,
+            "description": "Number of identical calls; total cost = per-call cost x calls. Example: 30000 for a monthly volume."
           },
           "batch": {
             "type": "boolean",
-            "description": "Use explicit canonical batch rates when available; otherwise disclose standard-rate fallback."
+            "default": false,
+            "description": "Set true for an asynchronous provider Batch API submission. Batch rates are used only when the pricing dataset publishes them; otherwise standard rates are used and the response says so (batch.discountApplied=false)."
           }
         }
       }
@@ -154,10 +249,10 @@
     "type": "registry",
     "registry": "registry.modelcontextprotocol.io",
     "name": "guru.aipricing/mcp",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "remoteUrl": "https://www.aipricing.guru/mcp",
-    "publishedAt": "2026-12-14T10:09:00.375578Z",
-    "fetchedAt": "2026-12-14T17:07:24.567Z",
-    "toolsSha256": "c148c7674756161ae64cdea37ef69982c03f279f04437988e2f10b9367db4b34"
+    "publishedAt": "2026-12-16T09:44:59.559397Z",
+    "fetchedAt": "2026-12-16T13:21:28.501Z",
+    "toolsSha256": "9dc62d8f85c804411377a06b6166c5c3849cdc4d4f642f82f1799c01db53e1ae"
   }
 }
