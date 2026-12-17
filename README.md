@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-13514_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-14047_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -197,16 +197,16 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-12-16 | **BimmerCode** · `io.sgsoftware/bimmercode` | `A+` | 96 | 5 | [json](registry/servers/io-sgsoftware-bimmercode.json) |
-| 2026-12-16 | **Algolia DocSearch** · `io.github.algolia/algolia-docsearch` | `B` | 84 | 3 | [json](registry/servers/io-github-algolia-algolia-docsearch.json) |
-| 2026-12-16 | **The Charter Desk** · `com.thecharterdesk/yacht-charter` | `A` | 90 | 6 | [json](registry/servers/com-thecharterdesk-yacht-charter.json) |
-| 2026-12-16 | **Tidsbanken Support** · `io.github.Tidsbanken/support` | `B` | 85 | 4 | [json](registry/servers/io-github-tidsbanken-support.json) |
-| 2026-12-16 | **Match-Radar** · `com.starport1116/match-radar` | `A` | 91 | 8 | [json](registry/servers/com-starport1116-match-radar.json) |
-| 2026-12-16 | **GTLA Airspace Signals** · `live.gtla/gtla-airspace-intel` | `A+` | 96 | 6 | [json](registry/servers/live-gtla-gtla-airspace-intel.json) |
-| 2026-12-16 | **P0: agent memory and utilities** · `dev.workers.x402-bazaar-rank-worker.x402-bazaar-rank/agent-memory-utils` | `A` | 88 | 15 | [json](registry/servers/dev-workers-x402-bazaar-rank-worker-x402-bazaar-rank-agent-memory-utils.json) |
-| 2026-12-16 | **P0: email verification, uptime and web reader** · `dev.workers.x402-bazaar-rank-worker.x402-bazaar-rank/email-uptime-web-reader` | `A` | 88 | 12 | [json](registry/servers/dev-workers-x402-bazaar-rank-worker-x402-bazaar-rank-email-uptime-web-reader.json) |
-| 2026-12-16 | **P0: weather forecast, FX rates and news** · `dev.workers.x402-bazaar-rank-worker.x402-bazaar-rank/fx-rates-news-weather-data` | `A` | 90 | 15 | [json](registry/servers/dev-workers-x402-bazaar-rank-worker-x402-bazaar-rank-fx-rates-news-weather-data.json) |
-| 2026-12-16 | **SIP Global data** · `com.sipglobally/sip-data` | `A` | 91 | 13 | [json](registry/servers/com-sipglobally-sip-data.json) |
+| 2026-12-17 | [**长明楼 Changminglou**](https://github.com/dusy861111/changminglou) · `io.github.dusy861111/changminglou` | `A` | 94 | 24 | [json](registry/servers/io-github-dusy861111-changminglou.json) |
+| 2026-12-17 | **RA Legal Intake** · `tr.com.ralegal/intake` | `B` | 86 | 9 | [json](registry/servers/tr-com-ralegal-intake.json) |
+| 2026-12-17 | **RA Legal** · `tr.com.ralegal/ralegal` | `B` | 86 | 7 | [json](registry/servers/tr-com-ralegal-ralegal.json) |
+| 2026-12-17 | [**Mofam Hotel &amp; Apartments**](https://github.com/MofamHotel/mofam-agent-public) · `com.mofamhotelandapartment/mofam-hotel` | `A` | 94 | 5 | [json](registry/servers/com-mofamhotelandapartment-mofam-hotel.json) |
+| 2026-12-17 | **InternationalCall.co International Calling &amp; Dialing** · `co.internationalcall/dialing` | `A` | 88 | 8 | [json](registry/servers/co-internationalcall-dialing.json) |
+| 2026-12-17 | **The Charter Desk** · `com.thecharterdesk/yacht-charter` | `A` | 89 | 7 | [json](registry/servers/com-thecharterdesk-yacht-charter.json) |
+| 2026-12-17 | [**Scoreproof**](https://github.com/asampat3090/scoreproof) · `io.github.asampat3090/scoreproof` | `B` | 86 | 8 | [json](registry/servers/io-github-asampat3090-scoreproof.json) |
+| 2026-12-17 | **Vibeframes** · `app.vibeframes/vibeframes` | `B` | 85 | 3 | [json](registry/servers/app-vibeframes-vibeframes.json) |
+| 2026-12-17 | **KaelOn Flare Chain-14 A2A Telemetry** · `xyz.kaeloracle/kaelon-flare-a2a` | `B` | 87 | 10 | [json](registry/servers/xyz-kaeloracle-kaelon-flare-a2a.json) |
+| 2026-12-17 | [**io.github.ZenRows/zenrows-mcp**](https://github.com/ZenRows/zenrows-mcp) | `A` | 89 | 62 | [json](registry/servers/io-github-zenrows-zenrows-mcp.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top Synced Servers
@@ -218,22 +218,22 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 | 2 | **Sidetrip GitHub** · `ai.sidetrip.connect/github` | `A+` | 100 | 6 | 163 | [json](registry/servers/ai-sidetrip-connect-github.json) |
 | 3 | **Sidetrip Hacker News** · `ai.sidetrip.connect/hackernews` | `A+` | 100 | 5 | 142 | [json](registry/servers/ai-sidetrip-connect-hackernews.json) |
 | 4 | **Sidetrip demo: Less Annoying CRM** · `ai.sidetrip.connect/lacrm` | `A+` | 100 | 2 | 189 | [json](registry/servers/ai-sidetrip-connect-lacrm.json) |
-| 5 | **Iljinlab Almanac \(일진랩 날짜 정보\)** · `app.iljinlab/almanac` | `A+` | 100 | 4 | 129 | [json](registry/servers/app-iljinlab-almanac.json) |
-| 6 | **Lortu community apps** · `app.lortu/comunidad` | `A+` | 100 | 3 | 147 | [json](registry/servers/app-lortu-comunidad.json) |
-| 7 | **Crazy Golf Deals** · `au.com.crazygolfdeals/deals` | `A+` | 100 | 3 | 304 | [json](registry/servers/au-com-crazygolfdeals-deals.json) |
-| 8 | **Golfer** · `au.com.golfer/golf` | `A+` | 100 | 4 | 323 | [json](registry/servers/au-com-golfer-golf.json) |
-| 9 | **Thinkery** · `ch.thinkery/thinkery` | `A+` | 100 | 6 | 165 | [json](registry/servers/ch-thinkery-thinkery.json) |
-| 10 | **GoLive Software** · `co.golivesoftware/golivesoftware` | `A+` | 100 | 5 | 131 | [json](registry/servers/co-golivesoftware-golivesoftware.json) |
-| 11 | **DropFlow** · `co.stylecloud.dropflow/mcp` | `A+` | 100 | 5 | 124 | [json](registry/servers/co-stylecloud-dropflow-mcp.json) |
-| 12 | [**3GPP Scout \(pay per call, x402\)**](https://github.com/carrotlabsai/3gpp-scout-mcp) · `com.3gppscout/scout-x402` | `A+` | 100 | 4 | 170 | [json](registry/servers/com-3gppscout-scout-x402.json) |
-| 13 | **AI Song Station** · `com.ai-song-station/ai-song-station` | `A+` | 100 | 3 | 140 | [json](registry/servers/com-ai-song-station-ai-song-station.json) |
-| 14 | **AI ReFounder Shopping** · `com.airefounder/shopping` | `A+` | 100 | 1 | 286 | [json](registry/servers/com-airefounder-shopping.json) |
-| 15 | **com.bedtimecoach/baby-sleep-schedule** | `A+` | 100 | 1 | 126 | [json](registry/servers/com-bedtimecoach-baby-sleep-schedule.json) |
+| 5 | **Akashic \(1892–2026\)** · `app.akashic/elections` | `A+` | 100 | 17 | 288 | [json](registry/servers/app-akashic-elections.json) |
+| 6 | **Iljinlab Almanac \(일진랩 날짜 정보\)** · `app.iljinlab/almanac` | `A+` | 100 | 4 | 129 | [json](registry/servers/app-iljinlab-almanac.json) |
+| 7 | **Lortu community apps** · `app.lortu/comunidad` | `A+` | 100 | 3 | 147 | [json](registry/servers/app-lortu-comunidad.json) |
+| 8 | **Crazy Golf Deals** · `au.com.crazygolfdeals/deals` | `A+` | 100 | 3 | 304 | [json](registry/servers/au-com-crazygolfdeals-deals.json) |
+| 9 | **Golfer** · `au.com.golfer/golf` | `A+` | 100 | 4 | 323 | [json](registry/servers/au-com-golfer-golf.json) |
+| 10 | **Thinkery** · `ch.thinkery/thinkery` | `A+` | 100 | 6 | 165 | [json](registry/servers/ch-thinkery-thinkery.json) |
+| 11 | **GoLive Software** · `co.golivesoftware/golivesoftware` | `A+` | 100 | 5 | 131 | [json](registry/servers/co-golivesoftware-golivesoftware.json) |
+| 12 | **DropFlow** · `co.stylecloud.dropflow/mcp` | `A+` | 100 | 5 | 124 | [json](registry/servers/co-stylecloud-dropflow-mcp.json) |
+| 13 | [**3GPP Scout \(pay per call, x402\)**](https://github.com/carrotlabsai/3gpp-scout-mcp) · `com.3gppscout/scout-x402` | `A+` | 100 | 4 | 170 | [json](registry/servers/com-3gppscout-scout-x402.json) |
+| 14 | **エージェント図鑑（医療・介護・保育）** · `com.agentzukan/japan-medical-facilities` | `A+` | 100 | 10 | 151 | [json](registry/servers/com-agentzukan-japan-medical-facilities.json) |
+| 15 | **AI Song Station** · `com.ai-song-station/ai-song-station` | `A+` | 100 | 3 | 140 | [json](registry/servers/com-ai-song-station-ai-song-station.json) |
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**13514 servers · 169972 tools · last sync 2026-12-16.**
-Last run: 94868 registry entries scanned, 60051 auth-free remote candidates, 941 returned tools, 527 required authentication, 32 failed (probe cap reached).
+**14047 servers · 176116 tools · last sync 2026-12-17.**
+Last run: 95864 registry entries scanned, 60826 auth-free remote candidates, 897 returned tools, 567 required authentication, 36 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 

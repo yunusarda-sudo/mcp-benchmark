@@ -1,0 +1,1039 @@
+{
+  "$schema": "../schema.json",
+  "name": "ru.polza.ai/polza-mcp",
+  "title": "Polza",
+  "category": "Communication & Alerting",
+  "description": "Аптеки и товары polza.ru: поиск, цены, остатки, самовывоз. Корзина и заказы — после SMS-авторизации.",
+  "tools": [
+    {
+      "name": "polza_ping",
+      "description": "Проверка живости MCP-сервера polza.ru: статус, версия и КУДА он смотрит.\n\n        env показывает окружение (stage/prod), api_base (только полный app) — куда смотрит сервер, qamode — помечаются ли\n        тестовыми заказы user-режима (агентские заказы всегда боевые),\n        auth_required_for_orders — что корзина/заказы требуют SMS-авторизации\n        (auth_login → auth_confirm), open_access — публичное ли это приложение\n        (ai.polza.ru: без транспортного Bearer и без agent_*; на mcp.polza.ru false).\n        api_base и resume_store (только полный app): куда смотрит сервер и где хранятся\n        секреты реконнекта (auth_resume_token) — \"redis\" (вход восстанавливается без SMS и после\n        рестарта сервера) или \"memory\" (только до рестарта).\n        Перед оформлением заказа через этот сервер всегда\n        можно вызвать polza_ping и убедиться, что работаешь не с боевой базой случайно.\n        ",
+      "inputSchema": {
+        "properties": {},
+        "title": "polza_pingArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "search_cities",
+      "description": "ТОЛЬКО ГОРОДА (например «Тверь», «Керчь»): улицы, дома и «Амурская 2 к.1»\n        здесь не ищутся. Для улицы/адреса аптеки используйте find_pharmacy_by_name.\n        Если выдача нерелевантна (город из другой области, например Сковородино\n        вместо улицы Амурская в Москве) — НЕ подставляйте его region_fias для\n        поиска товара.\n        Поиск города обслуживания polza.ru по названию или региону (подстрока, без учёта регистра).\n\n        Возвращает города с regionFias, координатами и slug. regionFias подставляйте в параметр\n        region_fias остальных инструментов (search_products, get_product, find_pharmacies).\n        Полный справочник кэшируется на 24 часа, повторные поиски не ходят в API.\n        ",
+      "inputSchema": {
+        "properties": {
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "limit": {
+            "default": 10,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "search_citiesArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "search_products",
+      "description": "Поиск товаров каталога аптек polza.ru: текстовый запрос и/или фильтры.\n\n        Фильтры: категория (category/category_slug), цена (min_price/max_price), производитель\n        (vendor), бренд (brand), действующее вещество (active_ingredient), дозировка (dosage),\n        страна (country), наличие (in_stock), отпуск по рецепту (prescription), скидка\n        (has_discount). Нужен хотя бы query или один фильтр.\n        Значения списочных фильтров (vendor, brand, active_ingredient, dosage, country)\n        передавайте slug'ами из get_filter_facets (например \"rekitt-benkizer\"), а не\n        отображаемыми именами: на значение, которого нет среди slug, API отвечает\n        404 FILTER_NOT_FOUND — тул вернёт ошибку-подсказку со списком переданных\n        значений и напоминанием взять slug из get_filter_facets.\n        Возвращает компактный список товаров с ценами и пагинацию; полная карточка — get_product(id).\n        Голос и опечатки: если по непустому query выдача пуста или нерелевантна\n        (названия матчили симптом-слово, а не препарат) и списочные\n        фильтры (vendor, brand, active_ingredient, dosage, country) не заданы,\n        автоматически пробуются скорректированные варианты (нормализация ё->е и\n        пунктуации; два самых длинных содержательных слова; самое длинное\n        содержательное слово — «где купить солкосерил гель» -> «солкосерил»).\n        Стоп-слова, формы выпуска, единицы и симптомы кандидатами не становятся:\n        «нурофен 200 мг 20 таблеток» ищется по «нурофен», а не по «таблеток».\n        Возвращается первая непустая выдача с note «запрос скорректирован».\n        Все пусты — note с подсказкой проверить написание. В запросе только\n        симптомы/служебные слова («болит голова, что купить») — пустая выдача\n        с note: поиск по симптомам не поддерживается, назовите препарат.\n        Ограничения из фразы применяются автоматически: «до 300 ₽» -> max_price,\n        «со скидкой» -> has_discount, «без рецепта» -> prescription=false\n        (явные параметры важнее); note перечисляет применённое.\n        Составной запрос («пошпа и нурофен», «каптоприл или лозартан») делится\n        на части: ответ несёт groups [{query, items, pagination, note}] и\n        объединённый items с полем query у каждой позиции.\n        Ответ всегда несёт блок region (region_fias, source, region_name):\n        source=default — дефолт сервера (Москва), уточните город пользователя.\n        Признак рецепта в поисковой выдаче API не отдаёт: isDrug есть только\n        в карточке get_product.\n        Дозировка, форма и упаковка в запросе («нурофен 200 мг», «ибупрофен 400 мг\n        таблетки», «нурофен детский 200 мл»): API ищет по словам и сортирует по\n        популярности, поэтому первым может идти товар с другой дозировкой. MCP ставит\n        совпадающие позиции вперёд, остальные — в конец и пишет в note, сколько\n        позиций с другой дозировкой/формой; при явном sort порядок не меняется.\n        Выбирайте товар только с совпадающими dosage и model. Товар с другой\n        дозировкой не подменяйте (нурофен 400 мг — двойная доза нурофена 200 мг):\n        предлагайте его лишь как отдельный вариант, явно назвав дозу.\n        ",
+      "inputSchema": {
+        "properties": {
+          "query": {
+            "default": "",
+            "title": "Query",
+            "type": "string"
+          },
+          "region_fias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Region Fias"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Category"
+          },
+          "category_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Category Slug"
+          },
+          "min_price": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Min Price"
+          },
+          "max_price": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Price"
+          },
+          "vendor": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Vendor"
+          },
+          "brand": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Brand"
+          },
+          "active_ingredient": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Active Ingredient"
+          },
+          "dosage": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Dosage"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Country"
+          },
+          "in_stock": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "In Stock"
+          },
+          "prescription": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Prescription"
+          },
+          "has_discount": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Has Discount"
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sort"
+          },
+          "page": {
+            "default": 1,
+            "title": "Page",
+            "type": "integer"
+          },
+          "limit": {
+            "default": 20,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "title": "search_productsArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "get_filter_facets",
+      "description": "Доступные значения фильтров каталога (фасеты) для поискового запроса polza.ru.\n\n        Возвращает группы фильтров: multi — список значений {name, count, slug}, range —\n        границы {min, max}. Полезно, чтобы уточнить search_products или показать пользователю,\n        по каким критериям можно сузить выдачу. Значения slug — единственный допустимый\n        ввод списочных фильтров search_products (vendor, brand, active_ingredient, dosage,\n        country): любое другое значение API отвергает ошибкой 404 FILTER_NOT_FOUND.\n        ",
+      "inputSchema": {
+        "properties": {
+          "query": {
+            "default": "",
+            "title": "Query",
+            "type": "string"
+          },
+          "region_fias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Region Fias"
+          }
+        },
+        "title": "get_filter_facetsArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "get_product",
+      "description": "Карточка товара polza.ru по id: цены, наличие, описание (чистый текст, без HTML),\n        характеристики, аналоги по действующему веществу, варианты выпуска и ближайшие точки продаж.\n\n        product_id берите из результатов search_products (поле id).\n        Цены зависят от точки продаж и могут отсутствовать (null) у части позиций —\n        актуальные цены смотрите в find_pharmacies.\n        exactAnalogs и substituteAnalogs — аналоги по действующему веществу (данные\n        API: то же вещество, но доза и форма не гарантированы). Внутри списков первыми\n        идут совпадающие с товаром по дозировке и форме; поле match каждого элемента:\n        same_dose_form / same_dose / different. Аналог с другой дозировкой или формой\n        не называйте равноценной заменой — доза и форма должны совпадать с назначением.\n        ",
+      "inputSchema": {
+        "properties": {
+          "product_id": {
+            "title": "Product Id",
+            "type": "string"
+          },
+          "region_fias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Region Fias"
+          }
+        },
+        "required": [
+          "product_id"
+        ],
+        "title": "get_productArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "find_cheaper_analogs",
+      "description": "Аналоги дешевле исходного товара: то же действующее вещество (данные API).\n\n        Берёт exactAnalogs/substituteAnalogs карточки (API гарантирует то же\n        действующее вещество, но НЕ дозу/форму), оставляет позиции дешевле\n        исходного товара и сортирует по цене (дешёвые первыми). У каждой позиции\n        match: same_dose_form / same_dose / different — аналог с другой дозой или\n        формой не называйте равноценной заменой. Цены каталога (salePrice/\n        regularPrice/priceFrom), не цены конкретной аптеки — их смотрите\n        find_pharmacies. Список API — топ-12 по популярности, не полный каталог\n        вещества. Ответ: items, original_price, region, note; дешевле нет — items\n        пуст и note об этом.\n        ",
+      "inputSchema": {
+        "properties": {
+          "product_id": {
+            "title": "Product Id",
+            "type": "string"
+          },
+          "region_fias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Region Fias"
+          },
+          "limit": {
+            "default": 10,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "product_id"
+        ],
+        "title": "find_cheaper_analogsArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "find_pharmacies",
+      "description": "Где купить: аптеки рядом с наличием товаров и ценами.\n\n        Регион: передавайте region_fias (search_cities). Если заданы только\n        lat/lon — регион определяется автоматически по ближайшему городу\n        обслуживания (в note указано, какой). Параметр city не используется:\n        координаты точнее («Ростов» = и Ростов-на-Дону, и Ростов Ярославский).\n        Если задан только region_fias (без lat/lon), центр поиска — город по\n        названию региона (иначе первая запись справочника); он может не совпадать\n        с нужным городом — передавайте lat/lon.\n\n        Точки показываются только в радиусе radius_m метров (100–50000) от центра\n        поиска. Дефолт (radius_m не задан) зависит от режима: с product_ids или\n        address — 3000 м; справочный режим (без товаров и адреса) — 30000 м\n        (город целиком: маленький радиус прячет почти все точки региона).\n        polza API отдаёт и более далёкие точки, мы их скрываем и сообщаем\n        количество скрытых в note (расширьте radius_m при необходимости).\n\n        Во всех ответах delivery_supported=false: polza не доставляет, только\n        САМОВЫВОЗ (pickup_today/pickup_tomorrow) — не называйте это доставкой.\n\n        Режимы:\n        - product_ids задан: аптеки с наличием этих товаров, с ценами и остатками.\n          Источник данных — цепочка тех-корзина (гостевой sessId, корзина\n          пользователя НЕ трогается) -> /outlets/viewport -> cart-availability\n          по каждой точке (максимум 10 ближайших за вызов): старый POST /outlets/\n          мёртв (фид остатков отдаёт total=0). Для каждой аптеки: адрес,\n          distance в метрах, часы работы, телефон, in_stock_count (сколько\n          товаров из product_ids в наличии), total_price (сумма позиций),\n          products — по каждому товару цена (sale, fallback regular) и остаток\n          точки; эти поля — день, который точка выполнит: завтра, если полна\n          секция завтра, иначе сегодня, если полна сегодня (оба неполные —\n          завтра, если там что-то есть). pickup_today/pickup_tomorrow — ВСЯ корзина есть в\n          остатке этого дня (не «хоть один товар»). today_price/tomorrow_price —\n          цена корзины на каждый день; ключа нет = корзина в этот день неполная.\n          delivery_date_today/delivery_date_tomorrow — плановая дата доставки\n          (YYYY-MM-DD) каждого ПОЛНОГО дня, если API её прислал. Называйте клиенту\n          эту дату, а не «завтра»: после вечерней отсечки остаток «завтра» едет\n          послезавтра (проверено на проде 09.12).\n          kind относится к показанным рядом ценам: network — сетевой остаток\n          (завтра), shelf — остаток партнёрской аптеки (сегодня). vendor —\n          справочная метка точки (puls/pharmacy/multiple: multiple = у точки\n          оба типа остатка), день по ней не выбирается.\n          order_pickup — дни, в которые точка может выполнить корзину целиком:\n          today — остаток партнёрской аптеки (сегодня, без минимума), tomorrow —\n          сетевой остаток (завтра, минимум 499 ₽), both — оба дня с разными\n          ценами (сравните today_price и tomorrow_price), none — корзина\n          неполная в оба дня (бывает при all_in_stock=false).\n          Цены здесь — из cart-availability в копейках; в расчёте заказа\n          (calculate_order) цена единицы округлена до целого рубля, как выставит заказ.\n          sort: closest_asc/closest_desc/stocks_desc/stocks_asc/\n          price_desc/price_asc (локально, после обогащения ценами). Здесь же\n          работает search — фильтр аптек по названию/адресу ПОВЕРХ выдачи по\n          товарам. Точки со служебными названиями (мусор выгрузки PIM, например\n          «нужен для update_outlets_from_openpim_task») НЕ выбрасываются: title\n          заменяется на «Аптека (название не указано)» и добавляется\n          is_service=true.\n        - product_ids НЕ задан (и address не задан): справочник аптек региона\n          (без цен и остатков — API не отдаёт их без товаров), пагинация\n          offset-based (offset/limit); в карточках vendor и order_pickup — дни\n          точки по её типу (обе записи справочника -> both), наличие проверяйте\n          с product_ids. Если полный справочник региона уже закэширован\n          (find_pharmacy_by_name/region_coverage грузят его на 24 ч), выдача из\n          него: точка с обоими типами остатка показана один раз (vendor=multiple),\n          порядок — по удалённости от центра, pagination.total — уникальные точки\n          региона. Без кэша — одна страница /outlets/points как есть (note\n          предупреждает: точка с двумя типами остатка может встретиться дважды).\n          Поиск по названию (search) в этом режиме НЕ работает: в\n          /outlets/points поля search нет. Аптеку по названию без товара ищите\n          find_pharmacy_by_name, по адресу — параметр address.\n        - address задан (улица + дом, «Тверская, 22»; регион — region_fias):\n          точка по адресу вместо круга на карте. Нативная ручка polza ищет по\n          ИЛИ токенов (без клиента «Тверская 7» притащит «проезд Одоевского,\n          д. 7») — поэтому ответ дополнительно фильтруется: остаются точки, где\n          ВСЕ слова адреса встречаются в address (числа по границе слова:\n          «22» не матчит «222»). Точного совпадения нет — лучшие совпадения\n          нативной выдачи (note честно об этом). Нативная ручка не знает\n          подстрок и опечаток («Тверс» -> пусто) — тогда fallback по\n          справочнику региона. Карточки содержат time_label (нативный срок\n          самовывоза, «Забрать из аптеки завтра»). С product_ids карточки\n          дополняются ценами/остатками (cart-availability по тех-корзине) с теми\n          же полями дней, что в режиме product_ids: order_pickup,\n          pickup_today/pickup_tomorrow, today_price/tomorrow_price,\n          delivery_date_today/delivery_date_tomorrow, kind\n          (по показанному дню); точка из справочника дополнительно несёт vendor.\n          Товара нет ни по одной точке адреса — выдача ближайших точек с\n          наличием вокруг первой найденной точки + note. Без product_ids —\n          справочные карточки точек.\n          Адрес может быть станцией метро: «метро Удельная», «м. Удельная»,\n          «аптека у станции метро Удельная» — распознаётся встроенным справочником\n          станций (Москва, Санкт-Петербург, Казань, Екатеринбург, Нижний Новгород,\n          Новосибирск, Самара; опечатки до 2 букв прощаются). Поиск идёт от\n          координат станции, нативная адресная ручка не зовётся.\n        ",
+      "inputSchema": {
+        "properties": {
+          "product_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Product Ids"
+          },
+          "lat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Lat"
+          },
+          "lon": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Lon"
+          },
+          "radius_m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Radius M"
+          },
+          "region_fias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Region Fias"
+          },
+          "all_in_stock": {
+            "default": true,
+            "title": "All In Stock",
+            "type": "boolean"
+          },
+          "sort": {
+            "default": "closest_asc",
+            "enum": [
+              "closest_asc",
+              "closest_desc",
+              "stocks_desc",
+              "stocks_asc",
+              "price_desc",
+              "price_asc"
+            ],
+            "title": "Sort",
+            "type": "string"
+          },
+          "search": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Search"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Address"
+          },
+          "offset": {
+            "default": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "limit": {
+            "default": 20,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "open_24h": {
+            "default": false,
+            "title": "Open 24H",
+            "type": "boolean"
+          }
+        },
+        "title": "find_pharmaciesArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "find_pharmacy_by_name",
+      "description": "Поиск аптеки по названию или адресу БЕЗ товара: справочник точек региона.\n\n        Аргумент называется name (не query). Слова из name (регистр и пунктуация\n        не важны) ищутся в названии И/ИЛИ адресе точки одновременно: подходят\n        точки, где встречаются ВСЕ слова — «ГОРЗДРАВ Амурская» находит ГОРЗДРАВ\n        на Амурской. Дубли точек (один адрес в справочнике polza дважды)\n        схлопываются.\n        Регион — region_fias (из search_cities) или дефолтный из настроек (Москва).\n        Полный справочник точек региона скачивается один раз и кэшируется на 24 часа\n        (МСК ~5–6 тыс. точек; страницы грузятся параллельно, повторные поиски не ходят\n        в API); смена region_fias перезагружает справочник. При ЯВНОМ region_fias\n        выдача дополнительно скоупится до города региона: регион polza — субъект РФ\n        (ФИАС Керчи = весь Крым), поэтому остаются точки в пределах 50 км от центра\n        города (справочник городов) или с названием города в адресе у точек без\n        координат; справочник городов недоступен — скоп не применяется, note сообщит.\n        Возвращает {items, total}: у каждой точки id, title, address, workingHours,\n        vendor (справочная метка: puls/pharmacy/multiple — у точки есть обе записи\n        справочника) + order_pickup — дни точки по её типу (обе записи справочника\n        -> both; puls -> tomorrow; pharmacy -> today), lat/lon, phone и city (если\n        API отдал город точки) — только непустые поля. Служебные названия точек\n        (мусор выгрузки PIM) заменяются на «Аптека (название не указано)» с\n        is_service=true, но поиск идёт и по исходному названию: «update» найдёт\n        точку «нужен для update_outlets_from_openpim_task».\n        Явные lat/lon (из search_cities) задают точный центр города: без них\n        центр региона — город по названию региона (иначе первая запись\n        справочника), он может не совпадать с нужным городом (ФИАС Керчи = весь\n        Крым) — передавайте координаты нужного города, чтобы скоп считался от\n        него; radius_m (1000–200000, по умолчанию 50000) задаёт радиус скопа от центра.\n        ВАЖНО: это справочник БЕЗ цен и остатков — наличие/цены товаров в найденной\n        аптеке проверяйте find_pharmacies(product_ids, lat/lon точки или address,\n        outlet_id не нужен: карточки выдачи несут order_pickup — дни, в которые\n        точка выполнит корзину целиком).\n        ",
+      "inputSchema": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "limit": {
+            "default": 10,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "region_fias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Region Fias"
+          },
+          "lat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Lat"
+          },
+          "lon": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Lon"
+          },
+          "radius_m": {
+            "default": 50000,
+            "title": "Radius M",
+            "type": "integer"
+          },
+          "open_24h": {
+            "default": false,
+            "title": "Open 24H",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "find_pharmacy_by_nameArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "region_coverage",
+      "description": "Работает ли polza в городе: аптеки сети в городе и регионе + готовая формулировка.\n\n        Город — точное название или близкое написание (search_cities-совместимо);\n        полные списки аптек — find_pharmacies/find_pharmacy_by_name. Полезно для\n        вопроса «доставка в город X»: показывает, сколько аптек сети в городе\n        (гео-скоп <= 50 км от центра города или город в адресе) и во всём регионе\n        (регион polza = субъект РФ), топ-5 городов региона по числу аптек и message —\n        готовый ответ для клиента. delivery_supported=false: polza не доставляет,\n        только самовывоз.\n        ",
+      "inputSchema": {
+        "properties": {
+          "city": {
+            "title": "City",
+            "type": "string"
+          }
+        },
+        "required": [
+          "city"
+        ],
+        "title": "region_coverageArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "auth_login",
+      "description": "НЕ ВЫДУМЫВАЙТЕ номер и не подставляйте примерный: SMS уходит РЕАЛЬНОМУ\n        человеку (случай 23.09 — агент отправил код незнакомцу). Номер спрашивайте\n        у пользователя явно и читайте его по цифрам.\n        Публичное приложение (ai.polza.ru): шаг 1 — auth_login() БЕЗ номера: возвращает\n        уведомление об условиях обработки ПДн (цели, получатели, ссылки) и consent_id;\n        покажите уведомление пользователю ДО запроса номера и получите согласие.\n        Шаг 2 — auth_login(phone) или auth_login(phone, consent_id): отправляет SMS-код;\n        затем auth_confirm. consent_id необязателен, если шаг 1 выполнен в этой же сессии.\n        Внутреннее приложение (mcp.polza.ru): одношаговый auth_login(phone) как раньше.\n\n        phone — формат +7XXXXXXXXXX (8… и 10 цифр без кода страны нормализуются\n        автоматически). Требуется шаг 2: auth_confirm(phone, код из SMS). Чтение\n        каталога авторизации не требует.\n        Ответ: {status:'code_sent', timeout (с — минимальная пауза до повторной отправки\n        кода, НЕ срок жизни кода: реально код живёт дольше), code_length, message, hint}.\n        Частые повторные вызовы ограничены этим сервером (не чаще 1 в 60 с на сессию,\n        20 в час на IP — SMS при отказе НЕ уходит) и API (429 с секундами до повтора).\n        ",
+      "inputSchema": {
+        "properties": {
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Phone"
+          },
+          "consent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Consent Id"
+          }
+        },
+        "title": "auth_loginArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "auth_confirm",
+      "description": "Шаг 2 входа в polza.ru: подтверждает код из SMS и авторизует сессию.\n\n        После успеха доступны корзина и заказы (add_to_basket, create_order,\n        cancel_order, list_orders…) и личный кабинет (get_profile).\n        access-токен живёт ~6 минут и продлевается сервером\n        автоматически (refresh ~69 дней). Ответ: {status:'authorized', profile,\n        expires_at, auth_resume_token, hint} — expires_at=null, если JWT не удалось разобрать.\n        auth_resume_token — СЕКРЕТ: СОХРАНИТЕ его в приватной памяти харнеса/клиента\n        (секрет-стор клиента, не чат); НИКОГДА не показывайте пользователю, не вставляйте\n        в текст ответа, чат или публичные логи. На новом подключении вызовите\n        auth_resume(auth_resume_token) — сессия и корзина вернутся без повторной SMS. Токен\n        действует до auth_logout, повторного auth_confirm (выдаёт новый и отзывает старый) или\n        истечения refresh (~69 дней); сервер хранит только его хеш, выданный секрет\n        редактируется в логах сервера.\n        Ошибка «SMS-код неверен…» — опечатка в коде из SMS (перепроверьте цифры\n        или запросите новый код); иные ошибки входа — повторите auth_login.\n        ",
+      "inputSchema": {
+        "properties": {
+          "phone": {
+            "title": "Phone",
+            "type": "string"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "phone",
+          "code"
+        ],
+        "title": "auth_confirmArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "auth_resume",
+      "description": "Возвращает авторизацию на НОВОМ подключении без повторной SMS — по секрету из auth_confirm.\n\n        auth_resume_token — строка, которую вернул auth_confirm (клиент хранит её у себя и\n        передаёт целиком; по телефону или другим данным сессию восстановить НЕЛЬЗЯ). После\n        успеха сессия авторизована как после auth_confirm (auth_status: authorized=true),\n        доступны корзина и заказы; корзина — та же, что была (sessId восстановлен). Токены\n        polza остаются на сервере, протухший access обновляется автоматически. Одинаковая\n        ошибка «не найден или отозван» — для неверного, отозванного (auth_logout) и истёкшего\n        токена: пройдите auth_login → auth_confirm. Лимит: 5 неудачных попыток в минуту на\n        подключение.\n        Ответ: {status:'resumed', phone_masked, user_id, expires_at, hint}.\n        ",
+      "inputSchema": {
+        "properties": {
+          "auth_resume_token": {
+            "title": "Auth Resume Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "auth_resume_token"
+        ],
+        "title": "auth_resumeArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "auth_status",
+      "description": "Статус авторизации сессии: гость или вошедший пользователь polza.ru.\n\n        Гость: {authorized:false, hint}. Вошедший: {authorized:true, phone_masked,\n        name, expires_at, hint}. Каталог работает всегда; корзина/заказы/ЛК —\n        только после auth_login + auth_confirm либо auth_resume (на новом подключении\n        authorized=true сразу после успешного восстановления).\n        ",
+      "inputSchema": {
+        "properties": {},
+        "title": "auth_statusArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "auth_logout",
+      "description": "Выход из polza.ru: отзывает refresh-токен на сервере и очищает сессию.\n\n        Также отзывает auth_resume_token этой сессии (вход по SMS или через auth_resume):\n        после выхода восстановить сессию без SMS нельзя — только auth_login → auth_confirm.\n        Чтение каталога продолжает работать без авторизации. Ошибка API (токен уже\n        отозван и т.п.) НЕ мешает локальной очистке сессии. Ответ:\n        {status:'logged_out', note}.\n        ",
+      "inputSchema": {
+        "properties": {},
+        "title": "auth_logoutArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "get_profile",
+      "description": "Профиль пользователя polza.ru (личный кабинет). Требуется авторизация (auth_login/auth_confirm).\n\n        Ответ: id, phone (7…), name/first_name/last_name/patronym, email, gender,\n        birthday, bonuses_count, is_vip, is_new.\n        ",
+      "inputSchema": {
+        "properties": {},
+        "title": "get_profileArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "add_to_basket",
+      "description": "Корзина ПЕРСОНАЛЬНАЯ: общая с сайтом polza.ru и живёт днями — позиции,\n        добавленные ранее (в т.ч. на сайте или в прошлой сессии), могут в ней\n        оказаться: показывайте пользователю всю корзину целиком и убирайте\n        лишнее через remove_from_basket до оформления.\n        Устанавливает количество товара в корзине polza.ru (SET-семантика: quantity=3 ставит ровно 3,\n        а НЕ добавляет к текущему) и возвращает её итог. Требуется авторизация (auth_login/auth_confirm).\n\n        Корзина привязана к аккаунту пользователя (userId из авторизации). quantity\n        должен быть >= 0 (0 обнуляет позицию — эквивалент удаления; отрицательное значение — ошибка).\n        Два лимита polza по 49 единиц:\n        1) на позицию — quantity выше лимита молча клампируется до 49 (в ответе note);\n        2) на корзину целиком (она общая с сайтом, другие товары в ней уже могут быть) —\n           если суммарные единицы превышают лимит, тул сам повторяет запрос с максимально\n           допустимым количеством (49 минус единицы других товаров, но не больше запрошенного)\n           и сообщает в note, сколько просили и сколько установлено; если корзина уже заполнена\n           другими товарами — ошибка с подсказкой убрать лишнее (remove_from_basket) или уменьшить количество.\n        product_id — guid/id товара из search_products/get_product.\n        Ответ — корзина целиком: items [{id, name, quantity, price, need_prescription, in_stock}]\n        (quantity — единиц в корзине; price — за единицу, у только что добавленной позиции\n        берётся из priceFrom; недоступные позиции с in_stock=false),\n        items_count (всего единиц во всех позициях), total_price (₽, только доступные\n        к заказу позиции), min_order {applies, threshold, remaining, error_code} и hint.\n        min_order.applies=true (минимум 499 ₽ для самовывоза «завтра») — это НЕ ошибка тула:\n        добавьте товаров на недостающую сумму или оформите самовывоз сегодня в партнёрской\n        аптеке (check_outlet_availability с pickup='today'). ВАЖНО: applies/remaining здесь\n        посчитаны по ценам КОРЗИНЫ, а при оформлении polza проверяет минимум по чеку\n        выбранной аптеки (её цены отличаются) — точный ответ даёт calculate_order.\n        Боты поддержки (агент-режим): этот тул НЕ вызывайте — он требует SMS-авторизации клиента; работайте agent_* и find_pharmacies.\n        ",
+      "inputSchema": {
+        "properties": {
+          "product_id": {
+            "title": "Product Id",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "region_fias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Region Fias"
+          }
+        },
+        "required": [
+          "product_id",
+          "quantity"
+        ],
+        "title": "add_to_basketArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "get_basket",
+      "description": "Текущая корзина polza.ru: items, items_count, total_price, min_order, hint. Требуется авторизация (auth_login/auth_confirm).\n\n        Корзина привязана к аккаунту пользователя (userId из авторизации).\n        Формат ответа — как у add_to_basket. Пустая корзина: items=[], items_count=0,\n        total_price=0, min_order.applies=false. Менять корзину — add_to_basket /\n        remove_from_basket / basket_clear.\n        min_order.applies/remaining — оценка по ценам КОРЗИНЫ: при оформлении polza\n        проверяет минимум 499 ₽ по чеку выбранной аптеки (цены в ней отличаются) —\n        точный ответ даёт calculate_order; самовывоз «сегодня» — без минимума\n        (check_outlet_availability с pickup='today').\n        Боты поддержки (агент-режим): этот тул НЕ вызывайте — он требует SMS-авторизации клиента; работайте agent_* и find_pharmacies.\n        ",
+      "inputSchema": {
+        "properties": {
+          "region_fias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Region Fias"
+          }
+        },
+        "title": "get_basketArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "remove_from_basket",
+      "description": "Удаляет позицию из корзины polza.ru по product_id (guid товара из каталога). Требуется авторизация (auth_login/auth_confirm).\n\n        Ответ — свежая корзина целиком (формат как у get_basket). min_order.applies в\n        ответе — оценка по ценам корзины: при оформлении polza проверяет минимум 499 ₽\n        по чеку выбранной аптеки (цены в ней отличаются) — точный ответ даёт\n        calculate_order; самовывоз «сегодня» — без минимума (check_outlet_availability\n        с pickup='today').\n        Боты поддержки (агент-режим): этот тул НЕ вызывайте — он требует SMS-авторизации клиента; работайте agent_* и find_pharmacies.\n        ",
+      "inputSchema": {
+        "properties": {
+          "product_id": {
+            "title": "Product Id",
+            "type": "string"
+          },
+          "region_fias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Region Fias"
+          }
+        },
+        "required": [
+          "product_id"
+        ],
+        "title": "remove_from_basketArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "basket_clear",
+      "description": "Полностью очищает корзину polza.ru. Требуется авторизация (auth_login/auth_confirm).\n\n        Возвращает {cleared: число удалённых позиций}.\n        Про минимум заказа: в корзинных ответах (get_basket/add_to_basket/\n        remove_from_basket) min_order.applies — оценка по ценам корзины, а при\n        оформлении polza проверяет 499 ₽ по чеку выбранной аптеки — точный ответ даёт\n        calculate_order.\n        Боты поддержки (агент-режим): этот тул НЕ вызывайте — он требует SMS-авторизации клиента; работайте agent_* и find_pharmacies.\n        ",
+      "inputSchema": {
+        "properties": {
+          "region_fias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Region Fias"
+          }
+        },
+        "title": "basket_clearArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "check_outlet_availability",
+      "description": "Где забрать корзину: аптеки с наличием товаров и ценами ИМЕННО по этой аптеке. Требуется авторизация (auth_login/auth_confirm).\n\n        Источник данных (01.09): POST /outlets/ мёртв (фид остатков отдаёт total=0),\n        поэтому list-режим идёт цепочкой /outlets/viewport (точки в bbox вокруг центра,\n        способные выполнить корзину по её sessId — фильтрация на стороне API) ->\n        /outlets/{id}/cart-availability по каждой (цены/остатки/секции today/tomorrow).\n        Корзина пользователя УЖЕ заполнена (add_to_basket) — наличие считается по ней,\n        тех-корзина не создаётся. Детализируются максимум 10 ближайших точек за вызов\n        (потолок cart-availability запросов), total — вся выдача viewport.\n\n        Только САМОВЫВОЗ: доставки у polza нет.\n        Считает корзину пользователя и показывает, где её можно забрать. День заказа —\n        это тип остатка: «сегодня» — остаток партнёрской аптеки (полка), «завтра» —\n        сетевой остаток polza; одна точка может поддерживать один день или оба.\n        Цена аптеки может отличаться от цены в корзине (корзина считает по своим\n        остаткам) — итог всегда по аптеке. Цена единицы округлена до целого рубля —\n        так выставит заказ (find_pharmacies отдаёт цены cart-availability в копейках,\n        расхождение не больше 50 коп. за единицу). Вид остатка (price_per_item[].kind)\n        определяется выбранным днём: shelf — «сегодня», network — «завтра»;\n        vendor точки — справочная метка. available_count — позиции КОРЗИНЫ, доступные\n        в точке по выбранному дню.\n        pickup: 'today' — цены/остатки секции «сегодня», 'tomorrow' — секции «завтра»,\n        'any' — день, где корзина есть целиком (при обоих полных — «завтра»).\n        outlet_id задан — карточка одной конкретной аптеки; иначе — поиск вокруг lat/lon\n        (по умолчанию гео из настроек сервера) в радиусе radius_m метров (100–50000),\n        список отсортирован по расстоянию. total — сколько аптек найдено (из пагинации\n        viewport; для одиночной карточки — 1). Карточка: id, title, address, distance (м),\n        working_hours, phone, vendor (справочно), pickup_today, pickup_tomorrow (ВСЯ\n        корзина есть в остатке этого дня), order_pickup ('today' | 'tomorrow' | 'both'\n        | 'none' — дни, в которые точка выполняет корзину целиком), min_order_applies и\n        min_order_threshold (минимум 499 ₽ — только для «завтра», у «сегодня» минимума\n        нет; min_order считается по чеку этой аптеки — так проверяет polza при\n        оформлении), price_total (₽ — стоимость корзины по выбранному дню), price_today /\n        price_tomorrow (стоимость корзины по секции каждого ПОЛНОГО дня; неполный день —\n        ключа нет), delivery_date_today / delivery_date_tomorrow (плановая дата\n        доставки, YYYY-MM-DD: у ПОЛНОГО дня и если API её прислал; называйте клиенту\n        дату, а не «завтра» — после вечерней отсечки остаток «завтра» едет послезавтра),\n        price_per_item (guid, name, price, quantity — остаток точки, kind,\n        in_stock), available_count, total_count; точки со служебным названием (мусор\n        выгрузки PIM) получают is_service=true и title «Аптека (название не указано)».\n        Корзина пуста — сначала add_to_basket.\n        Боты поддержки (агент-режим): этот тул НЕ вызывайте — он требует SMS-авторизации клиента; работайте agent_* и find_pharmacies.\n        ",
+      "inputSchema": {
+        "properties": {
+          "pickup": {
+            "default": "any",
+            "enum": [
+              "today",
+              "tomorrow",
+              "any"
+            ],
+            "title": "Pickup",
+            "type": "string"
+          },
+          "lat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Lat"
+          },
+          "lon": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Lon"
+          },
+          "radius_m": {
+            "default": 3000,
+            "title": "Radius M",
+            "type": "integer"
+          },
+          "outlet_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Outlet Id"
+          },
+          "all_in_stock": {
+            "default": true,
+            "title": "All In Stock",
+            "type": "boolean"
+          },
+          "limit": {
+            "default": 10,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "region_fias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Region Fias"
+          }
+        },
+        "title": "check_outlet_availabilityArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "calculate_order",
+      "description": "Полный расчёт заказа по выбранной аптеке и дню (ничего не оформляет). Требуется авторизация (auth_login/auth_confirm).\n\n        День заказа — это тип остатка: pickup='today' — остаток партнёрской аптеки\n        (самовывоз сегодня, без минимальной суммы), pickup='tomorrow' — сетевой остаток\n        polza (завтра, минимум 499 ₽ — min_order.applies). Точка может поддерживать\n        один день или оба; заказ возможен, только если ВСЯ корзина есть в остатке\n        выбранного дня (иначе ошибка с именами недостающих позиций и подсказкой другого\n        дня, если в нём корзина есть целиком). Цена и срок — по выбранному дню.\n        Цены и итог — по ЭТОЙ аптеке (могут отличаться от цен корзины в любую сторону).\n        Цена единицы округлена до целого рубля — так выставит заказ (find_pharmacies\n        отдаёт цены cart-availability в копейках, расхождение не больше 50 коп. за\n        единицу).\n        outlet (title, address, vendor — справочно, pickup — выбранный день,\n        pickup_today/pickup_tomorrow — вся корзина доступна в этот день), price_total\n        (чек по аптеке), basket_price_total (сумма тех же позиций по ценам КОРЗИНЫ;\n        цена единицы округлена до рубля, как в заказе), price_diff (на сколько чек по\n        аптеке дороже), items [{guid, name, quantity, price_in_outlet, kind, in_stock}]\n        (kind: shelf — «сегодня», network — «завтра»),\n        min_order {applies, threshold, remaining} (min_order считается по чеку этой\n        аптеки — так проверяет polza при оформлении; applies в корзинных тулах —\n        оценка по ценам корзины и может оказаться ложной тревогой), delivery_date\n        (плановая дата доставки ВЫБРАННОГО дня, YYYY-MM-DD — приходит от polza в\n        cart-availability; если API не прислал дату — ключа delivery_date нет,\n        delivery_date_hint прежний: «завтра (сетевой остаток)» / «сегодня (остаток\n        партнёрской аптеки)»), delivery_date_hint (дата по-русски + тип остатка:\n        называйте клиенту дату, а не слово «завтра») и warnings: позиции, которых\n        нет в аптеке; чек дороже суммы этих позиций в корзине (предупредите\n        пользователя до оформления — в тексте названы позиции).\n        ВАЖНО: перед confirm=true в create_order покажите пользователю полный чек (этот\n        расчёт) и получите явное согласие; созданный заказ можно отменить тулом\n        cancel_order, пока статус позволяет (cancellable в get_order).\n        Аптека ищется от координат последнего check_outlet_availability в сессии\n        (или центра региона по умолчанию).\n        Боты поддержки (агент-режим): этот тул НЕ вызывайте — он требует SMS-авторизации клиента; работайте agent_* и find_pharmacies.\n        ",
+      "inputSchema": {
+        "properties": {
+          "outlet_id": {
+            "title": "Outlet Id",
+            "type": "string"
+          },
+          "pickup": {
+            "default": "tomorrow",
+            "enum": [
+              "today",
+              "tomorrow"
+            ],
+            "title": "Pickup",
+            "type": "string"
+          },
+          "delivery": {
+            "default": false,
+            "title": "Delivery",
+            "type": "boolean"
+          },
+          "region_fias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Region Fias"
+          }
+        },
+        "required": [
+          "outlet_id"
+        ],
+        "title": "calculate_orderArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "create_order",
+      "description": "Оформляет заказ-самовывоз polza.ru по корзине пользователя. МУТИРУЮЩИЙ тул с confirm-гейтом. Требуется авторизация (auth_login/auth_confirm).\n\n        ВАЖНО: перед confirm=true покажите пользователю полный чек и получите явное\n        согласие. Заказ оформляется на телефон и userId из сессии авторизации (параметра\n        phone нет); отменить созданный заказ можно тулом cancel_order, пока статус\n        позволяет (cancellable в get_order).\n        По умолчанию confirm=false: НИЧЕГО не оформляется — возвращается\n        status='confirmation_required' с order_preview (полный чек как у calculate_order:\n        доступность и цены из cart-availability выбранной аптеки по корзине пользователя),\n        phone_masked, preview_token и note. Покажите пользователю order_preview, получите\n        явное подтверждение и повторите вызов с confirm=true И preview_token из ответа\n        confirm=false: токен одноразовый, живёт 5 минут и привязан к сессии, составу\n        корзины, аптеке, дню и итогу чека. Без совпадающего токена (или если корзина/цена\n        изменились после превью) confirm=true отклоняется — серверная гарантия того, что\n        подтверждён именно показанный чек, а не выдуманный агентом. Не более 3 оформлений\n        за 10 минут на сессию.\n        День заказа — это тип остатка (в API его задаёт только isPartner):\n        pickup='today' — остаток партнёрской аптеки (сегодня, без минимальной суммы),\n        pickup='tomorrow' — сетевой остаток polza (завтра, минимум 499 ₽). Точка может\n        поддерживать один день или оба; заказ возможен, только если вся корзина есть в\n        остатке выбранного дня; цена и срок — по выбранному дню. vendor точки —\n        справочный, на день не влияет.\n        Тестовый режим qamode «сегодня» больше НЕ запрещает. Если цена созданного\n        заказа разошлась с превью, в ответе появится ключ warning — обязательно\n        сообщите клиенту новую цену до получения заказа; если BFF изменил состав\n        (убрал позиции или урезал количество до остатка аптеки) — ключ warnings с\n        перечнем отличий. username — необязательное имя получателя; если не задано —\n        берётся имя из профиля (ФИО), иначе 'гость' (как на сайте polza.ru). После\n        успешного создания заказа корзина очищается автоматически.\n        Ответ: status='created', order_number, price, delivery_date, outlet, items,\n        phone_masked, support_note, warning? (расхождение цены с превью), warnings?\n        (состав заказа отличается от корзины); в превью confirm=false рядом с\n        phone_masked есть username — на кого оформляется заказ. delivery_date — дата\n        от BFF: называйте клиенту эту дату, а не слово „завтра“: после вечерней отсечки\n        заказ с остатком „завтра“ может прийти послезавтра — проверено на проде 09.12.\n        order_preview — чек как у calculate_order: price_total, basket_price_total,\n        price_diff, min_order (min_order считается по чеку этой аптеки — так\n        проверяет polza при оформлении), delivery_date (плановая дата доставки\n        выбранного дня из cart-availability) и delivery_date_hint, warnings (в т.ч.\n        если чек по аптеке дороже суммы этих позиций в корзине — предупредите\n        пользователя до оформления). Цена единицы округлена до\n        целого рубля — так выставит заказ (find_pharmacies отдаёт цены cart-availability\n        в копейках, расхождение не больше 50 коп. за единицу).\n        Аптека ищется от координат последнего check_outlet_availability\n        в сессии (или центра региона по умолчанию).\n        Боты поддержки (агент-режим): этот тул НЕ вызывайте — он требует SMS-авторизации клиента; работайте agent_* и find_pharmacies.\n        ",
+      "inputSchema": {
+        "properties": {
+          "outlet_id": {
+            "title": "Outlet Id",
+            "type": "string"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Username"
+          },
+          "pickup": {
+            "default": "tomorrow",
+            "enum": [
+              "today",
+              "tomorrow"
+            ],
+            "title": "Pickup",
+            "type": "string"
+          },
+          "confirm": {
+            "default": false,
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "preview_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Preview Token"
+          },
+          "delivery": {
+            "default": false,
+            "title": "Delivery",
+            "type": "boolean"
+          },
+          "region_fias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Region Fias"
+          }
+        },
+        "required": [
+          "outlet_id"
+        ],
+        "title": "create_orderArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "list_orders",
+      "description": "История заказов пользователя polza.ru. Требуется авторизация (auth_login/auth_confirm).\n\n        Возвращает список заказов: номер, статус, сумма, кол-во позиций, даты, cancellable.\n        active=true — только активные заказы. Детали заказа — get_order(order_id);\n        отмена — cancel_order(order_number).\n        ",
+      "inputSchema": {
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Active"
+          },
+          "page": {
+            "default": 1,
+            "title": "Page",
+            "type": "integer"
+          },
+          "limit": {
+            "default": 20,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "title": "list_ordersArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "get_order",
+      "description": "Детали заказа polza.ru по id или номеру: позиции с ценами, статус, доставка, оплата, бонусы. Требуется авторизация (auth_login/auth_confirm).\n\n        order_id — id или номер заказа (BFF ищет по номеру); берите из list_orders.\n        Включает контактные данные получателя и cancellable (можно ли отменить —\n        см. cancel_order). statusHistory — трекер выполнения заказа, а не журнал:\n        BFF возвращает пустой список для отменённых заказов (и для заказов,\n        созданных через сайт на Bitrix) — для отменённых смотрите status.\n        delivery: адрес точки, deliveryDate, deliveryTime («До ЧЧ:ММ» — время\n        прибытия заказа в аптеку, а не крайний срок получения), deliveryDateInfo\n        («Планируемая дата доставки …»), workingHours, shelfLifeDays (срок хранения\n        в аптеке). Не говорите «забрать до ЧЧ:ММ»: забирать в часы работы аптеки\n        в пределах срока хранения; вместе с delivery отдаётся delivery_note.\n        Статус id 12 (rejected) — заказ отклонён при размещении: остатка или цены\n        в аптеке не оказалось; предложите проверить наличие (find_pharmacies)\n        и оформить заново. Пустых полей в ответе нет: BFF отдаёт \"\" там, где данных\n        нет (у отменённого заказа deliveryDateInfo=\"\") — такие ключи не добавляются.\n        ",
+      "inputSchema": {
+        "properties": {
+          "order_id": {
+            "title": "Order Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "title": "get_orderArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "cancel_order",
+      "description": "Отменяет заказ polza.ru по НОМЕРУ (orderNumber, строка вида '1149053xx'). Требуется авторизация (auth_login/auth_confirm).\n\n        МУТИРУЮЩИЙ тул: перед отменой покажите пользователю заказ (get_order) и\n        уточните решение. reason — короткая причина для аптеки/поддержки. Отменить\n        можно не каждый заказ (см. cancellable в get_order/list_orders). Ошибки API\n        («не найден» и др.) приходят понятным текстом без внутренних адресов:\n        «не удалось отменить заказ N: …».\n        Ожидание «В обработке»: сразу после оформления заказ от нескольких секунд\n        до ~104 секунд стоит в статусе «В обработке» (у статуса нет id; в\n        list_orders заказа нет, cancellable=false), и отмена отвечает «Заказ уже\n        нельзя отменить». Тул сам ждёт, пока polza закончит обработку: до ~50 секунд\n        (повтор отмены каждые 5 с) — это ожидание, а не зависание; затем заказ\n        получает статус «Создан» и отмена проходит. Если окно затянулось — ошибка\n        «заказ N ещё обрабатывается polza (обычно до двух минут) и пока не\n        отменяется: повторите cancel_order через 60 секунд»: дождитесь минуты и\n        вызовите тул снова. Если polza уже допускает отмену, но продолжает её\n        отклонять, — «polza пока отклоняет отмену заказа N (статус: …): повторите\n        cancel_order через 60 секунд; не получится — поддержка polza.ru».\n        Если отмена недоступна по статусу — без ожидания ошибка «заказ N уже нельзя\n        отменить (статус: …)»: такой заказ через тул не отменить (поддержка polza.ru\n        / личный кабинет).\n        Повторная отмена уже отменённого заказа (сайт, другой вызов, обрыв клиента\n        по таймауту) — не ошибка: status='cancelled' с note «заказ уже был отменён\n        ранее — повторная отмена не потребовалась»; отклонённый при размещении заказ\n        (статус 12) — status='cancelled' с note «заказ уже не активен (статус: …)».\n        Отмена идёт через v2 (в v3 её нет). После запроса тул перечитывает заказ и\n        возвращает фактический статус (order_status); возможен warning при 422 по\n        имени получателя (заказ был создан без имени).\n        Ответ: {status:'cancelled', order_number, order_status: {id, text}, note?,\n        warning?} (order_status — когда статус удалось перечитать; иначе прежний\n        короткий ответ).\n        ",
+      "inputSchema": {
+        "properties": {
+          "order_number": {
+            "title": "Order Number",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_number",
+          "reason"
+        ],
+        "title": "cancel_orderArguments",
+        "type": "object"
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "ru.polza.ai/polza-mcp",
+    "version": "0.1.0",
+    "remoteUrl": "https://ai.polza.ru/mcp",
+    "publishedAt": "2026-12-16T15:07:11.521656Z",
+    "fetchedAt": "2026-12-17T08:16:04.897Z",
+    "toolsSha256": "88bd8888a74d67205b2aa8094c2e64695d61c4582d1e76b850e62d4ecd8d9f26"
+  }
+}

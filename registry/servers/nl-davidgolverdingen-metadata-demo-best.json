@@ -1,0 +1,717 @@
+{
+  "$schema": "../schema.json",
+  "name": "nl.davidgolverdingen/metadata-demo-best",
+  "title": "MCP metadata demo: best tier",
+  "category": "Design, UI & 3D Media",
+  "description": "Dutch building data (BAG, EP-Online) with eval-backed tool metadata. Free, no API key.",
+  "repository": "https://github.com/DaveGold/mcp-metadata-demo",
+  "tools": [
+    {
+      "name": "get_building_profile",
+      "description": "WHEN TO USE: what building is at a Dutch address — label, bouwjaar, area, and label-based estimates (CO₂, space-heating gas, heat-pump readiness, overheating).\n\nWHEN NOT TO USE: this server has NO metered energy consumption — no meter readings, no actual gas or electricity use. Not for addresses outside the Netherlands.\n\nRELATED TOOLS: get_weather_context(latitude/longitude = coordinaten.lat/lon) for degree days and weather correction.\n\nQUERY STRATEGY: postcode = 4 digits + 2 capitals, no space (\"3543AR\"). huisnummer = integer only; a letter goes in huisletter (28A → 28 + \"A\"), an addition in toevoeging. Several units match? Retry with one from candidates.\n\nRETURNS: interpretation, derived, candidates, then BAG facts (bouwjaar, oppervlakte_bag_verblijfsobject_m2 = ONE unit, coordinaten) and the EP-Online label (energielabel, berekeningstype, *_berekend_* figures per m² of gebruiksoppervlakte_thermische_zone_m2).\n\nINTERPRETATION — read `interpretation` FIRST: this record's computed values and reading rules. Quote them; do not recompute. For every record:\n- CALCULATED vs MEASURED: every EP-Online energy figure is calculated by the label method, never measured. Paris Proof and other metered benchmarks are defined on measured final energy, so where a question asks for that comparison, say it cannot be made from this data and why, rather than producing a ratio.\n- Totals use gebruiksoppervlakte_thermische_zone_m2, never the BAG area.\n- A null field was not produced by that label method. Never substitute an estimate or a different field; say the data does not contain it.\n- No registered label means no label is known. Do not infer one from bouwjaar or building type.\n\nALERTS: interpretation.alerts — computed verdicts and this record's branch (not found, several units, no label).",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "postcode": {
+            "type": "string",
+            "pattern": "^\\d{4}[A-Z]{2}$",
+            "description": "Dutch postcode: 4 digits + 2 capital letters, no space. Example: \"3543AR\"."
+          },
+          "huisnummer": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "description": "House number, integer only. For \"28A\" pass 28 here and \"A\" as huisletter."
+          },
+          "huisletter": {
+            "description": "House letter, e.g. \"A\" for 28A.",
+            "type": "string"
+          },
+          "toevoeging": {
+            "description": "House-number addition, e.g. \"bis\", \"I\", \"II\".",
+            "type": "string"
+          },
+          "queryIntent": {
+            "description": "The business question this call answers. Used for observability.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "postcode",
+          "huisnummer"
+        ]
+      }
+    },
+    {
+      "name": "get_weather_context",
+      "description": "WHEN TO USE: weather-correcting gas use, degree days, solar-yield checks, heating/cooling fighting days, an outlook to today+14.\n\nWHEN NOT TO USE: hourly weather; locations outside the Netherlands.\n\nRELATED TOOLS: get_building_profile → coordinaten.lat/lon as latitude/longitude.\n\nQUERY STRATEGY: CALL IT DIRECTLY — no address is needed; for a city use its coordinates, or omit them for the Utrecht default. Call it even when the window ends in the future: the response separates archive from forecast days. Dates yyyy-MM-dd, max 730 days. summaryOnly=true drops the daily rows; select keeps named fields. Pass energyUse, or solarKwp + solarYieldKwh, to get the result computed.\n\nRETURNS: records[] with date, tempMean, tempMin, tempMax, hdd, cdd, weightedHdd, ghiKwhM2, sunshineDurationHours, weatherCode, weatherLabel, isForecast (true = forecast day); summary (archive days only): degreeDays, solarRadiation, fightingSystemDays, monthlyBreakdown.\n\nINTERPRETATION — read `interpretation` FIRST; quote its computed values:\n- Weighted degree days (weightedHdd, totalWeightedHDD), never raw hdd.\n- Full 12-month window: corrected = actual × fullYearGasNormalizationFactor (2800 ÷ totalWeightedHDD).\n- Shorter window: that factor is null — never apply the annual 2800 to part of a year. Use summary.degreeDays.referencePeriodWeightedHDD (same window, fixed span 2014–2023, identical for every query year): corrected = actual × it ÷ totalWeightedHDD. That is the figure for the window; never scale a partial window up to a year.\n- Two periods: the ratio of their totalWeightedHDD.\n- Solar: expected = totalGHI_kWhM2 × kWp × 0.75–0.85; investigate only below 70% of expected.\n\nALERTS: interpretation.alerts — the correction valid for THIS window, all fighting days, the forecast split.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "latitude": {
+            "description": "Latitude, decimal degrees, Netherlands 50.75–53.55. Default 52.09 (Utrecht). Use get_building_profile coordinaten.lat.",
+            "type": "number",
+            "minimum": 50.75,
+            "maximum": 53.55
+          },
+          "longitude": {
+            "description": "Longitude, decimal degrees, Netherlands 3.36–7.23. Default 5.11 (Utrecht). Use get_building_profile coordinaten.lon.",
+            "type": "number",
+            "minimum": 3.36,
+            "maximum": 7.23
+          },
+          "dateFrom": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Start date yyyy-MM-dd (Europe/Amsterdam), from 1940-01-01. A full year: YYYY-01-01."
+          },
+          "dateTo": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "End date yyyy-MM-dd, inclusive, at most 730 days after dateFrom and at most today+14. A full year: YYYY-12-31."
+          },
+          "summaryOnly": {
+            "default": false,
+            "description": "true = summary + interpretation only, no per-day records.",
+            "type": "boolean"
+          },
+          "select": {
+            "description": "Keep only these per-day fields. Exact, case-sensitive names: date, tempMean, tempMin, tempMax, hdd, cdd, weightedHdd, ghiKwhM2, sunshineDurationHours, weatherCode, weatherLabel, isForecast. Unknown names are reported with the valid list.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "energyUse": {
+            "description": "Heating energy used in this window (any unit, e.g. m³ gas). If passed, the weather-corrected figure is computed in summary.normalization.",
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "solarKwp": {
+            "description": "Installed solar capacity (kWp), for the computed solar check.",
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "solarYieldKwh": {
+            "description": "Actual solar production in this window (kWh), for the computed solar check.",
+            "type": "number",
+            "minimum": 0
+          },
+          "queryIntent": {
+            "description": "The business question this call answers. Used for observability.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dateFrom",
+          "dateTo"
+        ]
+      }
+    },
+    {
+      "name": "render_chart",
+      "description": "WHEN TO USE: a chart of data already fetched from this server — a trend (monthly weightedHDD or GHI from get_weather_context summary.monthlyBreakdown), a ranking or comparison across addresses (get_building_profile), a distribution. Pick `type` with the rules on that parameter.\n\nWHEN NOT TO USE: a single number or a short list → answer in text. Records to browse or sort → render_table. Locations → render_map. It fetches nothing: call the data tool first.\n\nRELATED TOOLS: get_weather_context, get_building_profile (the data); render_table (the rows behind a chart); render_map.\n\nQUERY STRATEGY: pass the prepared data directly; do not echo it in the conversation first. Use the tuple shorthand: datasets [\"<label>\", [n, n, …]], sankey flows [\"from\", \"to\", n], matrix cells [x, y, v]. bar, line, pie, doughnut, radar, polarArea, boxplot and funnel need labels[] with one entry per value. Pre-aggregate: at most 500 points per dataset (line 3,000) and 5 series.\n\nRETURNS: the chart, rendered inline for the user, and `interpretation.alerts`. Read the alerts: they name a determinate problem with the call (too many slices, a target line of the wrong kind) and how to fix it.\n\nINTERPRETATION: draw a target or benchmark line only against data of the same kind. Every energy figure from get_building_profile is CALCULATED by the label method; Paris Proof and other consumption benchmarks are defined on MEASURED energy, so never draw them against label figures.\n\nALERTS: interpretation.alerts — problems found in this call, each with its fix.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "bar",
+              "line",
+              "pie",
+              "doughnut",
+              "radar",
+              "polarArea",
+              "bubble",
+              "scatter",
+              "sankey",
+              "matrix",
+              "treemap",
+              "boxplot",
+              "funnel",
+              "graph"
+            ],
+            "description": "Chart type. Decide from what the data IS, in this order.\n1. Structure first:\n- amounts flowing from one stage to the next (source → system → end use) → sankey\n- stages where each is a subset of the one before (lead → quote → order) → funnel\n- links between items, many-to-many (which system depends on which) → graph\n- a hierarchy with a value per leaf, part-to-whole, 6+ leaves (project → phase → cost item) → treemap\n- two categorical axes with a value per cell (hour × weekday) → matrix\n- many samples per category, and the question is about spread or outliers → boxplot\n- three numeric measures per item (x, y and size) → bubble\n- two numeric measures per item, and the question is whether they move together → scatter\n2. Otherwise one value per category or time step:\n- a trend over continuous time or numbers → line\n- a cycle (weekdays, hours, months) and the question is about the cycle → polarArea\n- shares of one whole, 2–5 parts → pie; the same with one total or KPI to show in the centre → doughnut\n- one or two items scored on 3–6 comparable measures on one scale → radar\n- a ranking or comparison of categories → bar (horizontal above 8 items)\nREQUIRED: for any chart other than a plain bar or line chart (and for any option, such as a target line), call get_chart_guidance with the type first. It returns the exact payload."
+          },
+          "title": {
+            "description": "Short title, in the language of the conversation.",
+            "type": "string"
+          },
+          "labels": {
+            "description": "One label per value.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "datasets": {
+            "description": "bar and line: [[\"Gas (m³)\", [412, 352, 301]]]. Other shapes: get_chart_guidance.",
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {}
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "label"
+                  ],
+                  "additionalProperties": {}
+                }
+              ]
+            }
+          },
+          "sankey": {
+            "description": "type=sankey only; see get_chart_guidance.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "matrix": {
+            "description": "type=matrix only; see get_chart_guidance.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "treemap": {
+            "description": "type=treemap only; see get_chart_guidance.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "graph": {
+            "description": "type=graph only; see get_chart_guidance.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "options": {
+            "description": "Axes, stacking, target lines; see get_chart_guidance.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "width": {
+            "type": "number"
+          },
+          "height": {
+            "type": "number"
+          },
+          "queryIntent": {
+            "description": "The business question this call answers. Used for observability.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      }
+    },
+    {
+      "name": "get_chart_guidance",
+      "description": "WHEN TO USE: REQUIRED before render_chart for any chart other than a plain bar or line chart, and before any chart option (a target line, stacking). WHEN NOT TO USE: a plain bar or line chart without options; render_chart shows that shape. Returns the exact payload shape, an example call and the rules for one chart type. It fetches no data.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "bar",
+              "line",
+              "pie",
+              "doughnut",
+              "radar",
+              "polarArea",
+              "bubble",
+              "scatter",
+              "sankey",
+              "matrix",
+              "treemap",
+              "boxplot",
+              "funnel",
+              "graph"
+            ],
+            "description": "The chart type you are about to render."
+          }
+        },
+        "required": [
+          "type"
+        ]
+      }
+    },
+    {
+      "name": "render_table",
+      "description": "WHEN TO USE: records the user wants to read, sort or compare field by field — several addresses side by side (get_building_profile), daily weather rows (get_weather_context records with select). Prefer it over a markdown table for anything with numbers, units or dates.\n\nWHEN NOT TO USE: one or two values → answer in text. A trend or a ranking at a glance → render_chart. Locations → render_map. It fetches nothing: call the data tool first.\n\nRELATED TOOLS: get_building_profile, get_weather_context (the data); render_chart (the picture of the same rows).\n\nQUERY STRATEGY: pass the rows directly; do not echo them first. Above ~20 rows use positional rows (values in the order of columns[]). At most 500 rows: filter or aggregate first. Pick a column type per field (number, percentage, date, badge) and keep the unit and provenance from the field name in the header: \"EP-2 berekend (kWh/m²)\", not \"Energy use\".\n\nRETURNS: the table, rendered inline for the user, with a one-line confirmation of rows and columns.\n\nINTERPRETATION: a header must not claim more than the field does. Label figures from get_building_profile are CALCULATED, not metered consumption; say so in the header and never add a column that ranks them against a metered benchmark.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "description": "The key of this column in each row object."
+                },
+                "header": {
+                  "type": "string",
+                  "description": "Header in the conversation language, with the unit and \"berekend\" where they apply."
+                },
+                "type": {
+                  "default": "text",
+                  "description": "Pick the most specific type for the value:\n- text: a string (also years, so \"2014\" gets no thousands separator).\n- number: a raw number; the unit goes in the header: \"EP-2 berekend (kWh/m²)\".\n- currency: a raw number of euros.\n- date: an ISO date \"2024-03-01\".\n- percentage: a number in [0, 1] (0.15 → 15,0%).\n- boolean: true/false → ✓/✗.\n- badge: a string key, coloured through badgeMap; for a status or label letter.\n- multi_badge: an array of badgeMap keys; for several tags per row (installations, certifications), instead of a comma list in text.\n- icon: a Heroicon name or an iconMap key; for a status shown as a symbol (running, warning, fault).\n- sparkline: a number[] per row (2–60 points), for a trend per row.\n- progress: a number in [0, 1] shown as a bar with thresholds.\n- trend: {value, delta}, delta a fraction (0.12 = +12%).\n- link: a URL string, or {label, href}; http(s) and mailto only.\n- rating: a number on a fixed scale (ratingConfig.max); for a score on a fixed scale (condition 1–6: max 6, dots; satisfaction 1–5: stars), instead of a badge or a number.\n- image: an http(s) or data:image URL.",
+                  "type": "string",
+                  "enum": [
+                    "text",
+                    "number",
+                    "currency",
+                    "date",
+                    "percentage",
+                    "boolean",
+                    "badge",
+                    "icon",
+                    "sparkline",
+                    "progress",
+                    "trend",
+                    "multi_badge",
+                    "link",
+                    "rating",
+                    "image"
+                  ]
+                },
+                "badgeMap": {
+                  "description": "badge, multi_badge: value → {label?, color}, e.g. {\"A\": {\"color\": \"green\"}}.",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string"
+                      },
+                      "color": {
+                        "type": "string",
+                        "enum": [
+                          "green",
+                          "red",
+                          "yellow",
+                          "blue",
+                          "gray",
+                          "orange",
+                          "primary"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "color"
+                    ]
+                  }
+                },
+                "iconMap": {
+                  "description": "icon: value → {icon, color?}, e.g. {\"true\": {\"icon\": \"check-circle\", \"color\": \"green\"}}.",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                      "icon": {
+                        "type": "string"
+                      },
+                      "color": {
+                        "type": "string",
+                        "enum": [
+                          "green",
+                          "red",
+                          "yellow",
+                          "blue",
+                          "gray",
+                          "orange",
+                          "primary"
+                        ]
+                      },
+                      "label": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "icon"
+                    ]
+                  }
+                },
+                "sparklineConfig": {
+                  "description": "sparkline: colour.",
+                  "type": "object",
+                  "properties": {
+                    "color": {
+                      "type": "string",
+                      "enum": [
+                        "green",
+                        "red",
+                        "yellow",
+                        "blue",
+                        "gray",
+                        "orange",
+                        "primary"
+                      ]
+                    }
+                  }
+                },
+                "progressConfig": {
+                  "description": "progress: thresholds in [0, 1] (default warn 0.7, danger 0.9); invertColors when high is good.",
+                  "type": "object",
+                  "properties": {
+                    "thresholds": {
+                      "type": "object",
+                      "properties": {
+                        "warn": {
+                          "type": "number"
+                        },
+                        "danger": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "warn",
+                        "danger"
+                      ]
+                    },
+                    "invertColors": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "trendConfig": {
+                  "description": "trend: rising shows red by default (use, cost); invertColors when rising is good.",
+                  "type": "object",
+                  "properties": {
+                    "valueType": {
+                      "type": "string",
+                      "enum": [
+                        "number",
+                        "currency",
+                        "percentage"
+                      ]
+                    },
+                    "invertColors": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "ratingConfig": {
+                  "description": "rating: max (default 5), shape, colour; halves allowed.",
+                  "type": "object",
+                  "properties": {
+                    "max": {
+                      "type": "number"
+                    },
+                    "shape": {
+                      "type": "string",
+                      "enum": [
+                        "stars",
+                        "dots"
+                      ]
+                    },
+                    "color": {
+                      "type": "string",
+                      "enum": [
+                        "yellow",
+                        "primary",
+                        "green",
+                        "red",
+                        "gray",
+                        "orange"
+                      ]
+                    }
+                  }
+                },
+                "imageConfig": {
+                  "description": "image: size in px (default 32), alt text, shape.",
+                  "type": "object",
+                  "properties": {
+                    "width": {
+                      "type": "number"
+                    },
+                    "height": {
+                      "type": "number"
+                    },
+                    "alt": {
+                      "type": "string"
+                    },
+                    "shape": {
+                      "type": "string",
+                      "enum": [
+                        "square",
+                        "circle"
+                      ]
+                    }
+                  }
+                },
+                "footer": {
+                  "description": "Footer aggregate over the visible rows: number, currency, percentage columns.",
+                  "type": "string",
+                  "enum": [
+                    "sum",
+                    "avg",
+                    "count",
+                    "min",
+                    "max"
+                  ]
+                }
+              },
+              "required": [
+                "key",
+                "header"
+              ]
+            },
+            "description": "Columns, left to right; the identifying column first."
+          },
+          "data": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {}
+                }
+              }
+            ],
+            "description": "Rows, one shape for all: positional arrays in column order (preferred above ~20 rows), e.g. [[\"Gustav Mahlerlaan 10\", \"A\", 179.06]], or objects by column key. Max 500. Numbers as numbers, dates ISO."
+          },
+          "features": {
+            "description": "Sorting and pagination (10 rows) are on. Add filtering or globalSearch above ~50 rows.",
+            "type": "object",
+            "properties": {
+              "filtering": {
+                "type": "boolean"
+              },
+              "globalSearch": {
+                "type": "boolean"
+              },
+              "pageSize": {
+                "type": "number"
+              }
+            }
+          },
+          "title": {
+            "description": "Short title, in the language of the conversation.",
+            "type": "string"
+          },
+          "queryIntent": {
+            "description": "The business question this call answers. Used for observability.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "columns",
+          "data"
+        ]
+      }
+    },
+    {
+      "name": "render_map",
+      "description": "WHEN TO USE: where one or more addresses are — a building (get_building_profile coordinaten.lat/lon), several addresses to compare spatially, the location a weather query used.\n\nWHEN NOT TO USE: one address the user only needs named → answer in text. Coordinates in a list → render_table. No coordinates yet → call get_building_profile first; it returns them.\n\nRELATED TOOLS: get_building_profile (coordinaten.lat / coordinaten.lon per address); get_weather_context (takes the same coordinates).\n\nQUERY STRATEGY: markers are [lat, lng, label, description?, type?] — lat first. Use type \"building\" for addresses. Put what the user asked about in the description (energielabel, bouwjaar), not the whole profile. At most 500 markers.\n\nRETURNS: the map, rendered inline for the user, and `interpretation.alerts` when a marker looks wrong (lat and lng swapped, outside the Netherlands).",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "markers": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "lat": {
+                      "type": "number",
+                      "description": "Latitude (WGS84). Netherlands range: 50.7–53.6."
+                    },
+                    "lng": {
+                      "type": "number",
+                      "description": "Longitude (WGS84). Netherlands range: 3.3–7.2."
+                    },
+                    "label": {
+                      "type": "string",
+                      "description": "Marker popup title. Use the language of the conversation (e.g. \"Van #12-AB-34\", \"Office building\", \"Project ABC\")."
+                    },
+                    "description": {
+                      "description": "Popup body text. Supports simple HTML (<br>, <b>, <i>). Use for details like address, project number, driver name, energy label, status. Example: \"Driver: Jane Doe<br>Speed: 65 km/h<br>Last update: 14:32\"",
+                      "type": "string"
+                    },
+                    "type": {
+                      "description": "Marker icon type:\n- car: vehicle icon (blue) — fleet positions\n- building: building icon (green) — buildings / addresses\n- project: construction icon (petrol) — project sites\n- pin: default pin icon (blue) — anything else\nDefault: pin",
+                      "type": "string",
+                      "enum": [
+                        "car",
+                        "building",
+                        "project",
+                        "pin"
+                      ]
+                    },
+                    "color": {
+                      "description": "Custom marker color (hex, e.g. \"#e82b21\"). Overrides the default type color.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "lat",
+                    "lng",
+                    "label"
+                  ]
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "minItems": 3,
+                  "maxItems": 6,
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "Array of markers to place on the map. Two accepted shapes:\n1. Array of ARRAYS (positional, preferred for >10 markers — ~40-50% smaller payload):\n   [[lat, lng, label, description?, type?, color?], ...]  — values in this fixed order. Trailing fields may be omitted.\n   Example: [[52.09, 5.11, \"Utrecht hub\"], [52.37, 4.90, \"Amsterdam\", \"Hoofdkantoor\", \"building\"]]\n2. Array of OBJECTS (keyed, fine for small sets):\n   [{lat, lng, label, description?, type?, color?}, ...]\nEach marker has a position (lat/lng), label, and optional description/type/color. Maximum 500 markers."
+          },
+          "title": {
+            "description": "Map title displayed above the map. Use the language of the conversation, concise (e.g. \"Fleet positions\", \"Project locations\").",
+            "type": "string"
+          },
+          "center": {
+            "description": "Manual map center. Default: auto-fit to show all markers. Only set when you want a specific view (e.g. centered on Utrecht: {lat: 52.09, lng: 5.11}).",
+            "type": "object",
+            "properties": {
+              "lat": {
+                "type": "number",
+                "description": "Center latitude."
+              },
+              "lng": {
+                "type": "number",
+                "description": "Center longitude."
+              }
+            },
+            "required": [
+              "lat",
+              "lng"
+            ]
+          },
+          "zoom": {
+            "description": "Zoom level 1-18. Default: auto-fit to show all markers. Guide: 6=country, 10=province, 13=city, 16=street, 18=building. Only set together with center for a specific view.",
+            "type": "number"
+          },
+          "height": {
+            "description": "Map height in pixels. Default: 500. Use 400 for compact views, 600 for detail-rich maps.",
+            "type": "number"
+          },
+          "queryIntent": {
+            "description": "Describe what this call is being used for. Used for observability.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "markers"
+        ]
+      }
+    },
+    {
+      "name": "fetch_image",
+      "description": "Internal tool for the table UI — fetches external image URLs server-side and returns base64. App-only — DO NOT call this tool directly. Only the render_table UI can call it via bridge.callTool().",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Array of image URLs to fetch. Max 50 per call."
+          }
+        },
+        "required": [
+          "urls"
+        ]
+      }
+    },
+    {
+      "name": "get_tool_call_log",
+      "description": "WHEN TO USE: to read how this server is used — the queryIntent of recent calls, which tools, which optional parameters, which calls failed. The Iterate step: consecutive queryIntent values read as a narrative name the gap in a tool's metadata.\n\nWHEN NOT TO USE: to get a past call's data — the log keeps the shape of a call (tool, queryIntent, status, duration, parameter NAMES), never parameter values or responses.\n\nRETURNS: records (most recent first) and a summary: environment, count per tool and per server variant, time span.\n\nINTERPRETATION: environment \"local\" is this process's in-memory buffer (last 50 calls, reset on restart); \"cloud\" is the persisted history across every caller. An empty local log means no tool has been called yet in this process, not a broken log.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "tool": {
+            "description": "Filter to calls for this exact tool name (e.g. \"get_building_profile\").",
+            "type": "string"
+          },
+          "variant": {
+            "description": "Filter to calls served by one server variant, e.g. \"best\". Read summary.countByVariant first.",
+            "type": "string"
+          },
+          "limit": {
+            "default": 20,
+            "description": "Maximum number of calls to return, most recent first. Default 20, max 500. One eval batch does not fit in 100 rows — size this to the whole window you are auditing.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        }
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "nl.davidgolverdingen/metadata-demo-best",
+    "version": "2.1.0",
+    "remoteUrl": "https://europe-west4-mcp-metadata-demo.cloudfunctions.net/mcpBest",
+    "publishedAt": "2026-12-16T23:25:20.850855Z",
+    "fetchedAt": "2026-12-17T08:16:04.897Z",
+    "toolsSha256": "2a0c0019d6c09cb392b3d8849839cb26c16212c73b3a4f04b9c2869f211a885f"
+  }
+}

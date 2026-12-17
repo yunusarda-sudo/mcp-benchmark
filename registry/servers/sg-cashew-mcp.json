@@ -1,0 +1,1955 @@
+{
+  "$schema": "../schema.json",
+  "name": "sg.cashew/mcp",
+  "title": "Cashew",
+  "category": "Other",
+  "description": "Live Singapore mortgage rates, package recommendations and home-loan calculators.",
+  "repository": "https://github.com/cashew-sg/cashew-mcp",
+  "tools": [
+    {
+      "name": "recommend_packages",
+      "description": "Rank live Singapore mortgage packages for one borrower and loan. Returns `recommended` (up to 3 picks with `reasoning`), `lowestRateIds` (cheapest eligible first), `isPersonalised` and `packages` (full details by id).\n\nRequired: `dealKind` (PURCHASE | REFINANCE), `propertyType` (HDB | PRIVATE | COMMERCIAL), `propertyStatus`, `loanAmount` (SGD); for REFINANCE also `currentBankId` from `list_banks`. Ask for missing facts; do not guess. Valid statuses: HDB: COMPLETED or BTO; PRIVATE: COMPLETED or BUC; COMMERCIAL: OWNEROCCUPIED, INVESTMENT or PERSONAL.\n\nOptional: `ratesType` (FIXED | FLOATING), `userContext` (free-text priorities).\n\nCall again with the full input set whenever anything changes. Not for what-if rates (use `calculate_mortgage_repayment`). Saves the request to the borrower's Cashew account so a consultant can follow up.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "propertyType": {
+            "description": "The kind of property securing the loan: an HDB flat, a private home or a commercial property. Only packages offered for it are considered, and it decides which `propertyStatus` values are valid.",
+            "type": "string",
+            "enum": [
+              "HDB",
+              "PRIVATE",
+              "COMMERCIAL"
+            ]
+          },
+          "propertyStatus": {
+            "description": "Stage or use of the property, which must suit `propertyType`. For HDB: COMPLETED for a resale flat, BTO for a new Build-To-Order flat. For PRIVATE: COMPLETED for a ready-built home, BUC for one still under construction. For COMMERCIAL: OWNEROCCUPIED, INVESTMENT or PERSONAL.",
+            "type": "string",
+            "enum": [
+              "BTO",
+              "OWNEROCCUPIED",
+              "INVESTMENT",
+              "PERSONAL",
+              "COMPLETED",
+              "BUC"
+            ]
+          },
+          "dealKind": {
+            "description": "PURCHASE (new loan) or REFINANCE (switching lender).",
+            "type": "string",
+            "enum": [
+              "PURCHASE",
+              "REFINANCE"
+            ]
+          },
+          "loanAmount": {
+            "description": "Amount the borrower wants to borrow, in SGD. Packages whose loan-size range does not cover it are excluded.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "ratesType": {
+            "description": "Optional rate type: FIXED or FLOATING. This is a hard filter on the candidate pool, not a ranking hint. Omit it when the borrower stated no preference, so a mix of rate types stays eligible.",
+            "type": "string",
+            "enum": [
+              "FIXED",
+              "FLOATING"
+            ]
+          },
+          "fixedDurationYrs": {
+            "description": "Optional filter: keep only packages whose fixed-rate period lasts this many years. Pass an array to accept any of several. Only applied when `ratesType` is FIXED.",
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+              },
+              {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5
+                }
+              }
+            ]
+          },
+          "lockInPeriodYrs": {
+            "description": "Optional filter: the longest lock-in, in years, the borrower will accept. Packages with a longer lock-in are excluded; packages without one always qualify.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "currentBankId": {
+            "description": "The borrower's current lender, as the bank `id` returned by `list_banks`. Needed for REFINANCE deals, where that bank's packages are left out; ignored for PURCHASE.",
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "userContext": {
+            "default": null,
+            "description": "Optional free-text summary of the borrower's priorities, timeline, bank relationships, citizenship, employment, family changes, etc. Only refines the LLM ranking; omit if there are no stated priorities.",
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "candidateLimit": {
+            "default": 60,
+            "description": "How many candidate packages the ranker weighs for each of its slots (floating, 2-year fixed, longest fixed); values above 8 have no further effect. Leave unset unless deliberately narrowing the choice.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          }
+        },
+        "required": [
+          "propertyType",
+          "propertyStatus",
+          "dealKind",
+          "loanAmount"
+        ]
+      }
+    },
+    {
+      "name": "compare_packages",
+      "description": "Compare 2–3 specific mortgage packages side by side: average rate over the lock-in, benchmark index, effective rate and monthly instalment per year, interest paid per year, and flexibility terms (prepayment, free conversion, sale waiver, penalties, minimum loan).\n\nRequired: `packageIds` from `recommend_packages` and `loanAmount` (SGD). Optional: `tenureYears` (default 25); `dealKind`/`propertyType`/`propertyStatus` only label the comparison header.\n\nNot for finding packages: it has no borrower context, so use `recommend_packages` for a personalised ranking. `verdicts`/`recommendedId` only carry over reasoning from a prior `recommend_packages` call; never author them. Read-only: nothing is saved.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "packageIds": {
+            "minItems": 2,
+            "maxItems": 3,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "description": "2–3 package ids to compare, e.g. from `recommend_packages`."
+          },
+          "loanAmount": {
+            "type": "integer",
+            "minimum": 50000,
+            "maximum": 200000000,
+            "description": "Loan principal in SGD (whole dollars)."
+          },
+          "tenureYears": {
+            "default": 25,
+            "description": "Repayment period, in years, used for each package’s instalment and interest.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 35
+          },
+          "dealKind": {
+            "description": "Whether the loan is a new PURCHASE or a REFINANCE from another lender. Only labels the comparison header; the figures are unchanged.",
+            "type": "string",
+            "enum": [
+              "PURCHASE",
+              "REFINANCE"
+            ]
+          },
+          "propertyType": {
+            "description": "The kind of property securing the loan (HDB flat, private home or commercial). Only labels the comparison header; the figures are unchanged.",
+            "type": "string",
+            "enum": [
+              "HDB",
+              "PRIVATE",
+              "COMMERCIAL"
+            ]
+          },
+          "propertyStatus": {
+            "description": "Stage or use of the property, e.g. COMPLETED (resale or ready-built), BTO or BUC (new, under construction). Only labels the comparison header; the figures are unchanged.",
+            "type": "string",
+            "enum": [
+              "BTO",
+              "OWNEROCCUPIED",
+              "INVESTMENT",
+              "PERSONAL",
+              "COMPLETED",
+              "BUC"
+            ]
+          },
+          "verdicts": {
+            "description": "Per-package verdict texts carried over from a prior `recommend_packages` call (the LLM reasoning). Adds the verdict row to the comparison; omit for a comparison without verdicts. Do not author these by hand.",
+            "maxItems": 3,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "packageId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "description": "Package the verdict belongs to: one of `packageIds`, taken from `recommended[].packageId` of the prior `recommend_packages` call."
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000,
+                  "description": "Verdict text, copied verbatim from the matching `recommended[].reasoning`."
+                }
+              },
+              "required": [
+                "packageId",
+                "text"
+              ]
+            }
+          },
+          "recommendedId": {
+            "description": "The rank-1 package from the prior `recommend_packages` call; its column is highlighted as \"Recommended\". Only meaningful together with `verdicts`.",
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "required": [
+          "packageIds",
+          "loanAmount"
+        ]
+      }
+    },
+    {
+      "name": "list_banks",
+      "description": "List active banks and lenders (id and name), sorted by name. Use it to resolve a borrower's current lender to the `currentBankId` that `recommend_packages` requires for refinance deals. Not a rate source.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "get_property_valuation",
+      "description": "Indicative valuation (SGD) for a Singapore residential unit from an external valuation source. Requires `postalCode` and `unitNumber` in FF-SS format (e.g. \"04-02\"). `propertyType` (\"Condo\" or \"HDB\") and `areaSqft` are optional; without `propertyType` both are tried and `propertyTypeUsed` says which valued the unit. `valued: false` means the unit could not be valued: a valid answer, not an error. An estimate, not a formal bank valuation.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "postalCode": {
+            "type": "string",
+            "pattern": "^\\d{6}$",
+            "description": "Postal code of the building the unit is in, e.g. \"248973\"."
+          },
+          "unitNumber": {
+            "type": "string",
+            "pattern": "^\\d{2,3}-\\d{1,4}$",
+            "description": "Floor and stack of the unit, e.g. \"04-02\" for floor 4, stack 02."
+          },
+          "propertyType": {
+            "description": "Whether the unit is a private condominium or an HDB flat. Omit to auto-detect: both are probed and the one that values the unit is used (`propertyTypeUsed` reports which).",
+            "type": "string",
+            "enum": [
+              "Condo",
+              "HDB"
+            ]
+          },
+          "areaSqft": {
+            "description": "Optional built-in/strata area in sqft; can rescue a \"$0\" valuation.",
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        },
+        "required": [
+          "postalCode",
+          "unitNumber"
+        ]
+      }
+    },
+    {
+      "name": "calculate_package_schedule",
+      "description": "Compute the amortisation schedule for a specific mortgage package using that package's real effective rates. Returns loan facts (`context`), the per-tier breakdown (`periods`), rate structure, totals and the per-year schedule (`annual`).\n\nRequired: `packageId` from `recommend_packages`, `loanAmount` (SGD) and `tenureYears`. Optional: `includeMonthly: true` fills `monthly`; `firstPaymentDate` (YYYY-MM-DD, defaults to next month).\n\nNot for hypothetical rates: use `calculate_mortgage_repayment` for a what-if rate the borrower holds no package for. Read-only: nothing is saved.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "packageId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "description": "Package id, as returned by `recommend_packages`."
+          },
+          "loanAmount": {
+            "type": "integer",
+            "minimum": 50000,
+            "maximum": 200000000,
+            "description": "Amount borrowed under this package, in SGD."
+          },
+          "tenureYears": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 35,
+            "description": "Repayment period of the loan, in years; the schedule amortises over it."
+          },
+          "firstPaymentDate": {
+            "description": "First repayment month as an ISO date (YYYY-MM-DD). Defaults to next month.",
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "includeMonthly": {
+            "description": "Include the full month-by-month schedule (`monthly[]`) in the response. Omitted/false returns an empty `monthly[]` to keep the payload small.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "packageId",
+          "loanAmount",
+          "tenureYears"
+        ]
+      }
+    },
+    {
+      "name": "list_market_indices",
+      "description": "List market benchmark indices (id, slug, name, currency), sorted by slug. Use this to resolve a benchmark name like 'SORA' into the `marketIndexId` required by `get_index_quotes`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "get_index_quotes",
+      "description": "Return historical quotes (rate by date) for a market benchmark index such as SORA. Requires `marketIndexId` from `list_market_indices`. Optional `startDate`/`endDate` (YYYY-MM-DD) narrow the range; results are paginated, newest first. Quote `rate` values are decimal fractions (0.0356 = 3.56% p.a.). Not a package rate: use `recommend_packages` for those.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "marketIndexId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "description": "Market index UUID. Resolve a benchmark name/slug via `list_market_indices`."
+          },
+          "startDate": {
+            "description": "Earliest quote date to include. Omit for no lower bound.",
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "endDate": {
+            "description": "Latest quote date to include. Omit for no upper bound.",
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "page": {
+            "default": 1,
+            "description": "Page of results to return, counting from 1; `totalPages` gives the last.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "limit": {
+            "default": 50,
+            "description": "Number of quotes per page.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "marketIndexId"
+        ]
+      }
+    },
+    {
+      "name": "calculate_affordability",
+      "description": "Estimate the maximum loan and property price (SGD) a borrower can afford from monthly income, existing debt commitments and tenure, applying Singapore TDSR/MSR limits. Use this when you know the income and want the budget; for the income a target price needs, use `calculate_required_income`. For joint borrowers with assets and liabilities in detail, use `check_eligibility`.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "monthlyFixedIncome": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Gross fixed monthly income (salary), in SGD."
+          },
+          "monthlyVariableIncome": {
+            "default": 0,
+            "description": "Gross variable monthly income (bonus/commission), in SGD; haircut 30% under TDSR.",
+            "type": "number",
+            "minimum": 0
+          },
+          "monthlyDebt": {
+            "default": 0,
+            "description": "Total existing monthly debt commitments (other loans, cards), in SGD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "cashSavings": {
+            "default": 0,
+            "description": "Cash available for downpayment, in SGD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "cpfOA": {
+            "default": 0,
+            "description": "CPF Ordinary Account balance usable, in SGD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "loanTenureYears": {
+            "default": 25,
+            "description": "Repayment period, in years, over which the maximum loan is sized.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 35
+          },
+          "interestRate": {
+            "default": 4,
+            "description": "Assumed annual interest rate, as a percentage (e.g. 4.0 = 4%, not 0.04).",
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 15
+          },
+          "age": {
+            "default": 35,
+            "description": "Age of the (oldest) borrower.",
+            "type": "integer",
+            "minimum": 21,
+            "maximum": 80
+          },
+          "propertyType": {
+            "default": "hdb",
+            "description": "Property type: hdb, ec (Executive Condominium) or private. Sets MSR/LTV rules.",
+            "type": "string",
+            "enum": [
+              "hdb",
+              "ec",
+              "private"
+            ]
+          },
+          "citizenship": {
+            "default": "singaporean",
+            "description": "Buyer citizenship: singaporean, pr or foreigner. Drives ABSD rate.",
+            "type": "string",
+            "enum": [
+              "singaporean",
+              "pr",
+              "foreigner"
+            ]
+          },
+          "existingProperty": {
+            "default": false,
+            "description": "True if the borrower already owns ≥1 property (affects ABSD and LTV).",
+            "type": "boolean"
+          },
+          "existingPropertiesOwned": {
+            "description": "Count of residential properties already owned; sets the ABSD tier (0, 1 or 2+). Takes precedence over existingProperty when provided.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "stressTestRate": {
+            "description": "Override the TDSR/MSR stress-test rate (percentage); defaults to the MAS floor.",
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 15
+          }
+        },
+        "required": [
+          "monthlyFixedIncome"
+        ]
+      }
+    },
+    {
+      "name": "calculate_required_income",
+      "description": "Reverse affordability: work out the gross monthly income (SGD) needed to support a target property price under Singapore TDSR/MSR limits. Use this when you know the target price; for the budget a known income supports, use `calculate_affordability`.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "propertyPrice": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Target property purchase price, in SGD."
+          },
+          "citizenship": {
+            "default": "singaporean",
+            "description": "Buyer's residency status (Singapore citizen, permanent resident or foreigner); sets the ABSD rate.",
+            "type": "string",
+            "enum": [
+              "singaporean",
+              "pr",
+              "foreigner"
+            ]
+          },
+          "propertyType": {
+            "default": "hdb",
+            "description": "Type of property: an HDB flat, an Executive Condominium (ec) or private. HDB and EC purchases are also held to the MSR limit.",
+            "type": "string",
+            "enum": [
+              "hdb",
+              "ec",
+              "private"
+            ]
+          },
+          "existingProperty": {
+            "default": false,
+            "description": "True if the borrower already owns ≥1 property (affects ABSD and LTV).",
+            "type": "boolean"
+          },
+          "existingPropertiesOwned": {
+            "description": "Count of residential properties already owned; sets the ABSD tier (0, 1 or 2+). Takes precedence over existingProperty when provided.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "cashSavings": {
+            "default": 0,
+            "description": "Cash available for downpayment, in SGD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "cpfOA": {
+            "default": 0,
+            "description": "CPF Ordinary Account balance usable, in SGD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "monthlyDebt": {
+            "default": 0,
+            "description": "Total existing monthly debt commitments, in SGD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "loanTenureYears": {
+            "default": 25,
+            "description": "Loan tenure in years.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 35
+          },
+          "interestRate": {
+            "default": 4,
+            "description": "Assumed annual interest rate, as a percentage (e.g. 4.0 = 4%, not 0.04).",
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 15
+          },
+          "age": {
+            "default": 35,
+            "description": "Age of the (oldest) borrower.",
+            "type": "integer",
+            "minimum": 21,
+            "maximum": 80
+          },
+          "stressTestRate": {
+            "description": "Override the TDSR/MSR stress-test rate (percentage); defaults to the MAS floor.",
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 15
+          }
+        },
+        "required": [
+          "propertyPrice"
+        ]
+      }
+    },
+    {
+      "name": "calculate_mortgage_repayment",
+      "description": "Compute the monthly repayment, total interest and total cost (SGD) for a hypothetical loan from a loan amount, tenure and an interest rate you supply (standard amortisation). Use this for what-if rates; for the real rates of a specific package, use `calculate_package_schedule` instead.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "loanAmount": {
+            "type": "number",
+            "minimum": 50000,
+            "maximum": 200000000,
+            "description": "Amount borrowed, in SGD."
+          },
+          "interestRate": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 15,
+            "description": "Hypothetical annual interest rate held for the whole tenure, as a percentage (e.g. 3.5 = 3.5%, not 0.035)."
+          },
+          "tenureYears": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 35,
+            "description": "Loan tenure in years."
+          }
+        },
+        "required": [
+          "loanAmount",
+          "interestRate",
+          "tenureYears"
+        ]
+      }
+    },
+    {
+      "name": "calculate_refinance_savings",
+      "description": "Compare a borrower's existing mortgage against a new rate and report monthly savings, total savings (SGD) and break-even months. Set `mode` to 'original' (supply the original loan amount, tenure and start date) or 'remaining' (supply the current outstanding balance and remaining tenure). Not for finding the new package: use `recommend_packages` for that.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "original",
+              "remaining"
+            ],
+            "description": "Use 'original' when supplying the loan's original terms and start date, 'remaining' when supplying the current outstanding balance and tenure left."
+          },
+          "originalLoanAmount": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Mode 'original': the amount first borrowed, in SGD. Today's balance is worked out from it."
+          },
+          "originalTenureYears": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 35,
+            "description": "Mode 'original': the tenure the loan was first taken over, in years."
+          },
+          "loanStartYear": {
+            "type": "integer",
+            "minimum": 1990,
+            "maximum": 2100,
+            "description": "Mode 'original': calendar year the loan started, e.g. 2021."
+          },
+          "loanStartMonth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12,
+            "description": "Mode 'original': month the loan started, as a number (1 = January)."
+          },
+          "remainingAmount": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Mode 'remaining': the balance still owed today, in SGD."
+          },
+          "remainingTenureYears": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 35,
+            "description": "Mode 'remaining': years left to repay on the current loan."
+          },
+          "currentRate": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 15,
+            "description": "Annual rate on the existing loan, as a percentage (e.g. 4.0 = 4%)."
+          },
+          "newRate": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 15,
+            "description": "Annual rate offered on the new loan, as a percentage (e.g. 3.2 = 3.2%)."
+          },
+          "newTenureYears": {
+            "description": "Tenure of the new loan, in years. Omit to keep the current loan’s remaining tenure.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 35
+          },
+          "refinancingCosts": {
+            "default": 2500,
+            "description": "One-off cost of switching (legal and valuation fees), in SGD; deducted from the savings and recouped in the break-even.",
+            "type": "number",
+            "minimum": 0
+          },
+          "earlyRedemptionPenalty": {
+            "default": 0,
+            "description": "Penalty the current bank charges for repaying within its lock-in, in SGD; treated as a switching cost like refinancingCosts.",
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "mode",
+          "currentRate",
+          "newRate"
+        ]
+      }
+    },
+    {
+      "name": "calculate_residential_stamp_duty",
+      "description": "Compute Buyer's Stamp Duty (BSD) and Additional Buyer's Stamp Duty (ABSD) in SGD for a Singapore residential purchase, given the price or value, buyer type (singaporean | pr | foreigner | entity | trust) and the number of residential properties already owned. For the full upfront cost of a purchase, use `calculate_purchase_cost`.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "purchaseType": {
+            "default": "single",
+            "description": "How the property will be held. `entity` (a company) or `trust` applies that ABSD rate whatever `buyerType` says; for the individual options the rate follows `buyerType`.",
+            "type": "string",
+            "enum": [
+              "single",
+              "joint_spouse",
+              "joint_non_spouse",
+              "entity",
+              "trust"
+            ]
+          },
+          "propertyType": {
+            "default": "hdb",
+            "description": "Type of residential property being bought. It does not change the result: BSD and ABSD depend on price, buyer and properties already owned.",
+            "type": "string",
+            "enum": [
+              "hdb",
+              "ec",
+              "private"
+            ]
+          },
+          "price": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Purchase price or market value (whichever higher), in SGD."
+          },
+          "buyerType": {
+            "default": "singaporean",
+            "description": "Residency or legal status of the buyer (citizen, permanent resident, foreigner, company or trust); sets the ABSD rate.",
+            "type": "string",
+            "enum": [
+              "singaporean",
+              "pr",
+              "foreigner",
+              "entity",
+              "trust"
+            ]
+          },
+          "existingPropertiesOwned": {
+            "default": 0,
+            "description": "Count of residential properties the buyer already owns (sets the ABSD tier).",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          }
+        },
+        "required": [
+          "price"
+        ]
+      }
+    },
+    {
+      "name": "calculate_rental_stamp_duty",
+      "description": "Compute the Singapore stamp duty (SGD) payable on a property lease or tenancy from the rent and lease term. Not for purchases: use `calculate_residential_stamp_duty` for BSD and ABSD.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "monthlyRent": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Monthly rent under the lease, in SGD."
+          },
+          "leasePeriodMonths": {
+            "default": 12,
+            "description": "Lease term in months.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1200
+          },
+          "hasPremium": {
+            "default": false,
+            "description": "True if the lease carries a lump-sum premium.",
+            "type": "boolean"
+          },
+          "premiumAmount": {
+            "default": 0,
+            "description": "One-off premium paid on top of the rent, in SGD; only counted when `hasPremium` is true.",
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "monthlyRent"
+        ]
+      }
+    },
+    {
+      "name": "calculate_mortgage_stamp_duty",
+      "description": "Compute the Singapore stamp duty (SGD) payable on a mortgage or loan facility from the loan amount. Not for purchases: use `calculate_residential_stamp_duty` for BSD and ABSD.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "loanAmount": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Mortgage/loan facility amount, in SGD."
+          }
+        },
+        "required": [
+          "loanAmount"
+        ]
+      }
+    },
+    {
+      "name": "calculate_seller_stamp_duty",
+      "description": "Compute Singapore Seller's Stamp Duty (SSD, in SGD) from the sale price or value and how long the residential property has been held. For net cash from a sale, use `calculate_sales_proceeds`.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "price": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Sale price or market value (whichever higher), in SGD."
+          },
+          "purchaseDate": {
+            "type": "string",
+            "description": "Date the property was acquired (ISO date, YYYY-MM-DD)."
+          },
+          "saleDate": {
+            "type": "string",
+            "description": "Date the property is/was sold (ISO date, YYYY-MM-DD)."
+          }
+        },
+        "required": [
+          "price",
+          "purchaseDate",
+          "saleDate"
+        ]
+      }
+    },
+    {
+      "name": "analyze_sell_one_buy_two",
+      "description": "Analyse a 'sell one, buy two' plan where two co-owners sell their joint home. Returns the sale proceeds (cash after loan, CPF refunds, SSD and legal fees) and each buyer's resulting cash and CPF. With `buy1`, it compares buying one replacement jointly or under either buyer alone; with `buy2Property1` and `buy2Property2`, each buyer buying one property (both pairings). Every option is given at 30- and 35-year tenures with max loan, LTV, instalment, downpayment, stamp duties, cash/CPF shortfalls, TDSR used and an affordability verdict.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "valuation": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Expected sale price of the jointly owned property being sold, in SGD."
+          },
+          "outstandingLoan": {
+            "default": 0,
+            "description": "Loan still owed on the property being sold, repaid from the sale, in SGD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "buyer1CpfUsage": {
+            "default": 0,
+            "description": "CPF (with accrued interest) buyer 1 must refund on sale, in SGD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "buyer2CpfUsage": {
+            "default": 0,
+            "description": "CPF (with accrued interest) buyer 2 must refund on sale, in SGD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "buyer1Shares": {
+            "default": 50,
+            "description": "Buyer 1's ownership share of the sold property, in percent; splits the cash proceeds.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "buyer2Shares": {
+            "description": "Buyer 2's ownership share of the sold property, in percent; splits the cash proceeds. Omit to use 100 minus buyer1Shares.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "sellerStampDuty": {
+            "default": 0,
+            "description": "Seller's Stamp Duty payable on the sale, in SGD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "sellingLegalFees": {
+            "default": 3000,
+            "description": "Conveyancing fees for the sale, deducted from the proceeds, in SGD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "buyer1": {
+            "type": "object",
+            "properties": {
+              "monthlyIncome": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Gross monthly employment income, in SGD; counts towards TDSR."
+              },
+              "age": {
+                "default": 35,
+                "description": "Buyer age in years. With income it sets the income-weighted average age, which picks the LTV tier (loan running past 65) and, on a short lease, the CPF usable.",
+                "type": "integer",
+                "minimum": 21,
+                "maximum": 80
+              },
+              "miscIncome": {
+                "default": 0,
+                "description": "Other monthly income, in SGD; 70% of it counts towards TDSR.",
+                "type": "number",
+                "minimum": 0
+              },
+              "isVariableIncome": {
+                "default": false,
+                "description": "True when monthlyIncome is variable (commission or bonus), so only 70% of it counts towards TDSR.",
+                "type": "boolean"
+              },
+              "citizenship": {
+                "default": "singaporean",
+                "description": "Buyer's residency status; sets the ABSD rate. On a joint purchase buyer 1's status is used.",
+                "type": "string",
+                "enum": [
+                  "singaporean",
+                  "pr",
+                  "foreigner"
+                ]
+              },
+              "monthlyDebt": {
+                "default": 0,
+                "description": "Monthly repayments on other debts (car, personal loans, cards), in SGD; reduce TDSR headroom.",
+                "type": "number",
+                "minimum": 0
+              },
+              "cpfOA": {
+                "default": 0,
+                "description": "CPF Ordinary Account balance before the sale, in SGD; added to the CPF refunded from the sale.",
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "monthlyIncome"
+            ],
+            "description": "Income/CPF profile of buyer 1."
+          },
+          "buyer2": {
+            "type": "object",
+            "properties": {
+              "monthlyIncome": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Gross monthly employment income, in SGD; counts towards TDSR."
+              },
+              "age": {
+                "default": 35,
+                "description": "Buyer age in years. With income it sets the income-weighted average age, which picks the LTV tier (loan running past 65) and, on a short lease, the CPF usable.",
+                "type": "integer",
+                "minimum": 21,
+                "maximum": 80
+              },
+              "miscIncome": {
+                "default": 0,
+                "description": "Other monthly income, in SGD; 70% of it counts towards TDSR.",
+                "type": "number",
+                "minimum": 0
+              },
+              "isVariableIncome": {
+                "default": false,
+                "description": "True when monthlyIncome is variable (commission or bonus), so only 70% of it counts towards TDSR.",
+                "type": "boolean"
+              },
+              "citizenship": {
+                "default": "singaporean",
+                "description": "Buyer's residency status; sets the ABSD rate. On a joint purchase buyer 1's status is used.",
+                "type": "string",
+                "enum": [
+                  "singaporean",
+                  "pr",
+                  "foreigner"
+                ]
+              },
+              "monthlyDebt": {
+                "default": 0,
+                "description": "Monthly repayments on other debts (car, personal loans, cards), in SGD; reduce TDSR headroom.",
+                "type": "number",
+                "minimum": 0
+              },
+              "cpfOA": {
+                "default": 0,
+                "description": "CPF Ordinary Account balance before the sale, in SGD; added to the CPF refunded from the sale.",
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "monthlyIncome"
+            ],
+            "description": "Income/CPF profile of buyer 2."
+          },
+          "buy1": {
+            "description": "The single property in the \"buy one\" scenario.",
+            "type": "object",
+            "properties": {
+              "propertyPrice": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Price of the property to buy, in SGD; loan, downpayment and stamp duties follow from it."
+              },
+              "remainingLeaseYears": {
+                "description": "Remaining lease in years; omit for freehold. When the lease will not last until the youngest buyer turns 95, the CPF usable on this property is prorated (none below 20 years).",
+                "type": "number",
+                "minimum": 0,
+                "maximum": 99
+              },
+              "loanInterestRate": {
+                "default": 2.6,
+                "description": "Annual rate assumed for this loan, as a percentage (e.g. 2.6 = 2.6%); sets the instalment. Affordability is tested at the higher of this and the MAS 4% floor.",
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 15
+              },
+              "legalFees": {
+                "default": 3000,
+                "description": "Conveyancing fees for buying this property, in SGD; part of the cash required.",
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "propertyPrice"
+            ]
+          },
+          "buy2Property1": {
+            "description": "First property in the \"buy two\" scenario.",
+            "type": "object",
+            "properties": {
+              "propertyPrice": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Price of the property to buy, in SGD; loan, downpayment and stamp duties follow from it."
+              },
+              "remainingLeaseYears": {
+                "description": "Remaining lease in years; omit for freehold. When the lease will not last until the youngest buyer turns 95, the CPF usable on this property is prorated (none below 20 years).",
+                "type": "number",
+                "minimum": 0,
+                "maximum": 99
+              },
+              "loanInterestRate": {
+                "default": 2.6,
+                "description": "Annual rate assumed for this loan, as a percentage (e.g. 2.6 = 2.6%); sets the instalment. Affordability is tested at the higher of this and the MAS 4% floor.",
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 15
+              },
+              "legalFees": {
+                "default": 3000,
+                "description": "Conveyancing fees for buying this property, in SGD; part of the cash required.",
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "propertyPrice"
+            ]
+          },
+          "buy2Property2": {
+            "description": "Second property in the \"buy two\" scenario.",
+            "type": "object",
+            "properties": {
+              "propertyPrice": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Price of the property to buy, in SGD; loan, downpayment and stamp duties follow from it."
+              },
+              "remainingLeaseYears": {
+                "description": "Remaining lease in years; omit for freehold. When the lease will not last until the youngest buyer turns 95, the CPF usable on this property is prorated (none below 20 years).",
+                "type": "number",
+                "minimum": 0,
+                "maximum": 99
+              },
+              "loanInterestRate": {
+                "default": 2.6,
+                "description": "Annual rate assumed for this loan, as a percentage (e.g. 2.6 = 2.6%); sets the instalment. Affordability is tested at the higher of this and the MAS 4% floor.",
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 15
+              },
+              "legalFees": {
+                "default": 3000,
+                "description": "Conveyancing fees for buying this property, in SGD; part of the cash required.",
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "propertyPrice"
+            ]
+          }
+        },
+        "required": [
+          "valuation",
+          "buyer1",
+          "buyer2"
+        ]
+      }
+    },
+    {
+      "name": "check_eligibility",
+      "description": "Run the regulatory affordability gate for one main borrower and up to three joint borrowers. Given each borrower's income, rental, pledged/unpledged assets and liabilities plus a proposed loan, returns the qualifying income (after MAS haircuts), the TDSR and MSR for the proposed loan, the income-weighted average age (IWAA), and the maximum loan under both HDB/EC and private property rules. Use this upstream of `recommend_packages` to confirm what a borrower can qualify for.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "borrowers": {
+            "minItems": 1,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "dateOfBirth": {
+                  "description": "Borrower date of birth, e.g. \"1990-05-14\"; must not be in the future. Gives the age at `asOfDate` when `age` is not supplied. A borrower with neither is treated as age unknown and left out of the IWAA.",
+                  "type": "string"
+                },
+                "age": {
+                  "description": "Borrower age in years. When supplied it is used directly and dateOfBirth is ignored.",
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 120
+                },
+                "monthlyBasicIncome": {
+                  "default": 0,
+                  "description": "Fixed monthly salary before deductions, in SGD; counts in full.",
+                  "type": "number",
+                  "minimum": 0
+                },
+                "annualVariableIncome": {
+                  "default": 0,
+                  "description": "Yearly bonus, commission and allowances, in SGD; 70% of it, spread over 12 months, counts.",
+                  "type": "number",
+                  "minimum": 0
+                },
+                "annualNoa": {
+                  "description": "Annual income per the IRAS Notice of Assessment, in SGD. Only used when employedOneYear is true; recognised variable income is then max(NOA − basic×12, annualVariableIncome).",
+                  "type": "number",
+                  "minimum": 0
+                },
+                "employedOneYear": {
+                  "description": "True if the borrower has ≥1 year with the current employer, which permits using the NOA for variable income.",
+                  "type": "boolean"
+                },
+                "employedTwoYears": {
+                  "description": "Deprecated: use employedOneYear. Read only when employedOneYear is absent; two years with the employer also clears the one-year minimum.",
+                  "type": "boolean"
+                },
+                "monthlyRentalIncome": {
+                  "default": 0,
+                  "description": "Monthly rental income (requires a valid tenancy agreement), in SGD. Recognised at 70%.",
+                  "type": "number",
+                  "minimum": 0
+                },
+                "pledgedFunds": {
+                  "default": 0,
+                  "description": "Eligible financial assets pledged ≥4 years, in SGD. Amortised over 48 months at 100%.",
+                  "type": "number",
+                  "minimum": 0
+                },
+                "unpledgedFunds": {
+                  "default": 0,
+                  "description": "Eligible financial assets not pledged, in SGD. Amortised over 48 months at 30%.",
+                  "type": "number",
+                  "minimum": 0
+                },
+                "liabilities": {
+                  "default": [],
+                  "description": "Up to three monthly liability lines.",
+                  "maxItems": 3,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "default": "",
+                        "description": "What the liability is, e.g. \"car loan\" or \"credit card\". For display only.",
+                        "type": "string",
+                        "maxLength": 60
+                      },
+                      "monthlyAmount": {
+                        "default": 0,
+                        "description": "Monthly repayment for this liability, in SGD.",
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    }
+                  }
+                },
+                "unsecuredBalances": {
+                  "description": "Outstanding balances of credit cards and unsecured loans (not car loans), in SGD. Each counts as a monthly liability of the larger of $50 or 3% of the balance.",
+                  "maxItems": 20,
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "description": "The main borrower followed by any joint borrowers; their qualifying incomes and liabilities are pooled."
+          },
+          "loanTenureYears": {
+            "default": 25,
+            "description": "Loan tenure being tested, in years; checked against the longest tenure these borrowers can get.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 35
+          },
+          "proposedLoanAmount": {
+            "type": "number",
+            "minimum": 0,
+            "description": "The loan amount being tested, in SGD."
+          },
+          "benchmarkRate": {
+            "default": 4,
+            "description": "MAS medium-term stress rate, as a percentage (e.g. 4.0 = 4%, not 0.04).",
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 15
+          },
+          "propertyType": {
+            "default": "private",
+            "description": "Property type: hdb, ec or private. Sets the maximum loan tenure (35y private and EC, 30y HDB) and the lower-LTV-tier triggers. EC also carries MSR, like HDB.",
+            "type": "string",
+            "enum": [
+              "hdb",
+              "ec",
+              "private"
+            ]
+          },
+          "asOfDate": {
+            "description": "Reference date (ISO YYYY-MM-DD) for age and IWAA; defaults to today.",
+            "type": "string"
+          },
+          "ageConvention": {
+            "description": "How borrower age is computed; defaults to birth-date. The tRPC router resolves it per bank from the bank slug.",
+            "type": "string",
+            "enum": [
+              "birth-date",
+              "birth-year"
+            ]
+          },
+          "combinationSplit": {
+            "description": "For the pledge/show combination: fraction of the income gap covered by pledged funds; the remainder is covered by show funds. Defaults to 0.5.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "existingHousingLoans": {
+            "description": "Number of outstanding housing loans held. Selects the LTV tier (0 -> full, 1 -> second, 2+ -> third). Defaults to 0 when omitted.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "targetPurchasePrice": {
+            "description": "Optional target purchase price, in SGD. When set, the result includes toReachTarget: the loan needed at the first-loan LTV and the eligible funds to reach it.",
+            "type": "number",
+            "minimum": 0
+          },
+          "targetLtvCap": {
+            "description": "Optional manual LTV cap for the target loan, as a decimal (e.g. 0.6 = 60%). When set and below the applicable LTV, toReachTarget is sized at this lower LTV so the loan and unlock figures reflect a smaller loan the borrower chooses to take.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.9
+          },
+          "targetLoanAmount": {
+            "description": "Optional target loan amount, in SGD. With targetPurchasePrice it sets the LTV (loan / price, capped at the applicable LTV) and takes precedence over targetLtvCap. Without a price, the price is derived as the loan divided by the applicable LTV. Either way toReachTarget is produced.",
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "borrowers",
+          "proposedLoanAmount"
+        ]
+      }
+    },
+    {
+      "name": "analyze_decoupling",
+      "description": "Analyse decoupling, where one co-owner of a Singapore property transfers their share to the other: the seller's cash proceeds (after loan, CPF refund, SSD and legal fees), the buyer's financing of the share, BSD and ABSD, and the cost of each option for a planned next purchase. All amounts in SGD.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "valuation": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Current market value of the whole property, in SGD; each party's share is valued pro rata."
+          },
+          "outstandingLoan": {
+            "default": 0,
+            "description": "Loan still owed on the whole property, in SGD; split between the parties by share.",
+            "type": "number",
+            "minimum": 0
+          },
+          "seller": {
+            "type": "object",
+            "properties": {
+              "shares": {
+                "default": 50,
+                "description": "Seller's ownership share, in percent, which the buyer takes over. The buyer already holds the rest.",
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "citizenship": {
+                "default": "singaporean",
+                "description": "Seller's residency status; sets their ABSD rate in the purchase comparison `options`.",
+                "type": "string",
+                "enum": [
+                  "singaporean",
+                  "pr",
+                  "foreigner"
+                ]
+              },
+              "cpfUsageInterest": {
+                "default": 0,
+                "description": "CPF the seller used on the property plus accrued interest, in SGD; refunded to their CPF out of the seller's proceeds.",
+                "type": "number",
+                "minimum": 0
+              },
+              "sellerStampDuty": {
+                "default": 0,
+                "description": "Seller's Stamp Duty on the transfer, in SGD; deducted from the seller's proceeds.",
+                "type": "number",
+                "minimum": 0
+              },
+              "legalFees": {
+                "default": 3000,
+                "description": "Seller's conveyancing fees, in SGD; deducted from the seller's proceeds.",
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "description": "The co-owner transferring out their share."
+          },
+          "buyer": {
+            "type": "object",
+            "properties": {
+              "financingPercent": {
+                "description": "Loan-to-value percentage to borrow against the seller's share: 75 and 55 are first-housing-loan tiers, 45 and 25 second-loan tiers. It can only lower what the buyer's age and tenure allow; omit to use the highest allowed.",
+                "type": "number",
+                "enum": [
+                  75,
+                  55,
+                  45,
+                  25
+                ]
+              },
+              "age": {
+                "default": 35,
+                "description": "Buyer's age in years; limits the loan tenure (age plus tenure at most 65), the LTV tier and, on a leasehold, the CPF usable.",
+                "type": "integer",
+                "minimum": 21,
+                "maximum": 80
+              },
+              "citizenship": {
+                "default": "singaporean",
+                "description": "Buyer's residency status; sets the ABSD on taking over the share and in the comparison `options`.",
+                "type": "string",
+                "enum": [
+                  "singaporean",
+                  "pr",
+                  "foreigner"
+                ]
+              },
+              "cpfInOA": {
+                "default": 0,
+                "description": "Buyer's CPF Ordinary Account balance available for the downpayment, in SGD.",
+                "type": "number",
+                "minimum": 0
+              },
+              "loanInterestRate": {
+                "default": 2.6,
+                "description": "Annual rate assumed for the buyer's new loan, as a percentage (e.g. 2.6 = 2.6%); sets the monthly instalment.",
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 15
+              },
+              "remainingLeaseYears": {
+                "description": "Remaining lease on the property, in years; caps the loan tenure and, when short, the CPF the buyer may use. Omit for freehold.",
+                "type": "number",
+                "minimum": 0,
+                "maximum": 99
+              },
+              "legalFees": {
+                "default": 3000,
+                "description": "Buyer's conveyancing fees, in SGD; part of the buyer's cash required.",
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "description": "The co-owner buying out the share and refinancing."
+          },
+          "newPropertyPrice": {
+            "description": "Price of a subsequent property purchase the freed-up buyer plans, in SGD.",
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "valuation",
+          "seller",
+          "buyer"
+        ]
+      }
+    },
+    {
+      "name": "calculate_sales_proceeds",
+      "description": "Work out what a seller walks away with when selling a property: cash proceeds after redeeming the outstanding loan, refunding each owner’s CPF (principal plus accrued interest, 1 to 4 owners), and paying agent commission (with 9% GST), legal and miscellaneous fees. Flags a negative sale when the deductions exceed the selling price.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "sellingPrice": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Price the property sells for, in SGD; every deduction comes out of it."
+          },
+          "outstandingLoanAmount": {
+            "default": 0,
+            "description": "Home loan still owed, repaid from the sale on completion, in SGD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "owners": {
+            "minItems": 1,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "cpfUtilised": {
+                  "default": 0,
+                  "description": "CPF principal this owner used for the property (downpayment, instalments, stamp duty), in SGD.",
+                  "type": "number",
+                  "minimum": 0
+                },
+                "cpfAccruedInterest": {
+                  "default": 0,
+                  "description": "Accrued interest owed to this owner's CPF account on the CPF used, in SGD.",
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            },
+            "description": "CPF usage per owner (1 to 4 owners). Include every owner; use zeros for an owner who used no CPF."
+          },
+          "agentFeePercent": {
+            "default": 1,
+            "description": "Agent commission as a share of the selling price, as a percentage (e.g. 1.5 = 1.5%, not 0.015), before the 9% GST added on top.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "legalFees": {
+            "default": 3000,
+            "description": "Conveyancing fees for the sale, deducted from the proceeds, in SGD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "miscellaneousFees": {
+            "default": 0,
+            "description": "Other selling costs (repairs, valuation, admin), in SGD.",
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "sellingPrice",
+          "owners"
+        ]
+      }
+    },
+    {
+      "name": "calculate_purchase_cost",
+      "description": "Calculate the full upfront cost of purchasing a Singapore residential property (HDB or private resale), with each cost line attributed to its funding source (cash, CPF or bank loan). Returns option fee, exercise fee, stamp duties (BSD and ABSD), downpayment breakdown, and a sufficiency check against available funds.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "propertyType": {
+            "type": "string",
+            "enum": [
+              "hdb",
+              "private"
+            ],
+            "description": "Whether this is an HDB resale flat or a private property; sets the option and exercise fees, default legal and valuation fees, and stamp-duty funding."
+          },
+          "purchasePrice": {
+            "type": "number",
+            "minimum": 1,
+            "description": "Agreed purchase price, in SGD; fees, stamp duties and downpayment follow from it."
+          },
+          "availableCpfOA": {
+            "default": 0,
+            "description": "CPF Ordinary Account balance the buyer can put towards the purchase, in SGD; checked in `cpfSufficiency`.",
+            "type": "number",
+            "minimum": 0
+          },
+          "availableCash": {
+            "default": 0,
+            "description": "Cash the buyer can put towards the purchase, in SGD; checked in `cashSufficiency`.",
+            "type": "number",
+            "minimum": 0
+          },
+          "cpfFirst": {
+            "description": "When true, fund CPF-eligible costs from a single CPF pool capped at availableCpfOA (CPF first, remainder cash), overriding the per-item cash/cpf funding sources. ABSD stays cash.",
+            "type": "boolean"
+          },
+          "loanAmount": {
+            "description": "Bank loan amount, in SGD. Takes precedence over `ltv`; with neither, a 75% loan is assumed.",
+            "type": "number",
+            "minimum": 0
+          },
+          "ltv": {
+            "description": "Loan as a fraction of the purchase price (e.g. 0.75 = 75%). Used only when loanAmount is omitted.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.9
+          },
+          "minimumCashPercent": {
+            "default": 5,
+            "description": "Minimum cash component as a percentage of price: 5 or 10 on a first housing loan, 25 with one already outstanding.",
+            "type": "number"
+          },
+          "legalFeeFunding": {
+            "default": "cash",
+            "description": "Pay the legal/conveyancing fee from cash or from CPF.",
+            "type": "string",
+            "enum": [
+              "cash",
+              "cpf"
+            ]
+          },
+          "stampDutyFunding": {
+            "description": "Pay the stamp duties (BSD and ABSD) from cash or from CPF. Omit for the usual convention: HDB pays BSD from CPF, private from cash, and ABSD is paid in cash.",
+            "type": "string",
+            "enum": [
+              "cash",
+              "cpf"
+            ]
+          },
+          "buyerType": {
+            "default": "singaporean",
+            "description": "Residency or legal status of the buyer; sets the ABSD rate.",
+            "type": "string",
+            "enum": [
+              "singaporean",
+              "pr",
+              "foreigner",
+              "entity",
+              "trust"
+            ]
+          },
+          "existingPropertiesOwned": {
+            "default": 0,
+            "description": "Residential properties the buyer already owns; sets the ABSD tier.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "valuationFeeOverride": {
+            "description": "Override for valuation fee, in SGD. Defaults to $120 (HDB) or $350 (private).",
+            "type": "number",
+            "minimum": 0
+          },
+          "legalFeeOverride": {
+            "description": "Legal/conveyancing fee to use instead of the standard estimate ($2,000 HDB, $3,000 private), in SGD.",
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "propertyType",
+          "purchasePrice"
+        ]
+      }
+    },
+    {
+      "name": "calculate_hdb_resale_timeline",
+      "description": "Generate a step-by-step dated timeline for an HDB resale purchase, from securing the Option to Purchase through to completion and key collection. Returns the ordered steps (what happens, the date, any payment due and its CPF/cash split), a summary (total payments, CPF and cash totals, completion date, duration in days), BSD and ABSD, the funding split (LTV, downpayment, minimum cash, cash-or-CPF remainder, monthly instalment when a rate and tenure are given), the completion date used, and self-checks.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "purchasePrice": {
+            "type": "number",
+            "minimum": 1,
+            "description": "Agreed resale price of the HDB flat, in SGD; sets the stamp duties and downpayment."
+          },
+          "loanAmount": {
+            "default": 0,
+            "description": "Housing loan amount, in SGD; 0 for a cash purchase. Sets the LTV band, the minimum cash and the completion payment.",
+            "type": "number",
+            "minimum": 0
+          },
+          "cpfUsage": {
+            "default": 0,
+            "description": "CPF OA savings the buyer will put towards the purchase, in SGD. Drawn down in step order against the legal fee, stamp duty and completion payment, the only payments CPF may make here; each payment reports its `cpf` and `cash` parts.",
+            "type": "number",
+            "minimum": 0
+          },
+          "optionDate": {
+            "type": "string",
+            "description": "Date the Option to Purchase is granted, e.g. 2026-08-01; the timeline starts here."
+          },
+          "optionExpiryDate": {
+            "type": "string",
+            "description": "Last day to exercise the option (ISO 8601)."
+          },
+          "exerciseDate": {
+            "type": "string",
+            "description": "Date the option is exercised (ISO 8601)."
+          },
+          "completionDate": {
+            "description": "Completion date (ISO 8601). Defaults to exerciseDate + 70 calendar days if not provided.",
+            "type": "string"
+          },
+          "buyerType": {
+            "default": "singaporean",
+            "description": "Residency or legal status of the buyer; sets the ABSD rate.",
+            "type": "string",
+            "enum": [
+              "singaporean",
+              "pr",
+              "foreigner",
+              "entity",
+              "trust"
+            ]
+          },
+          "existingPropertiesOwned": {
+            "default": 0,
+            "description": "Residential properties the buyer already owns; sets the ABSD tier.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "optionFee": {
+            "default": 1000,
+            "description": "Fee paid to the seller when the Option to Purchase is granted, in SGD; HDB caps it at $1,000.",
+            "type": "number",
+            "minimum": 0
+          },
+          "exerciseFee": {
+            "default": 4000,
+            "description": "Fee paid to the seller when the option is exercised, in SGD.",
+            "type": "number",
+            "minimum": 0
+          },
+          "legalFee": {
+            "default": 2000,
+            "description": "Conveyancing fee for the purchase, in SGD; part of the total outlay.",
+            "type": "number",
+            "minimum": 0
+          },
+          "otherFees": {
+            "default": 0,
+            "description": "Other costs (valuation, repairs, admin), in SGD. Reported alongside legal fees and stamp duty as part of the total outlay.",
+            "type": "number",
+            "minimum": 0
+          },
+          "interestRate": {
+            "description": "Annual loan interest rate, as a percentage (e.g. 3.5 = 3.5%). Supply with tenureYears to get `funding.monthlyInstalment`; otherwise it is null.",
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 15
+          },
+          "tenureYears": {
+            "description": "Loan tenure in years. Supply with interestRate to get `funding.monthlyInstalment`.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 35
+          },
+          "minimumCashPercent": {
+            "description": "MAS minimum cash downpayment for the buyer's loan band, as a fraction of the price: 0.05 (75% LTV band) or 0.1 (55% LTV band). The band follows the borrower, not the loan taken, so a small loan on the 75% band still needs only 5%. CPF is capped on the completion payment so cash towards the price meets it. When omitted, it is inferred from the loan's LTV. Ignored for a cash purchase (no loan).",
+            "anyOf": [
+              {
+                "type": "number",
+                "const": 0.05
+              },
+              {
+                "type": "number",
+                "const": 0.1
+              }
+            ]
+          }
+        },
+        "required": [
+          "purchasePrice",
+          "optionDate",
+          "optionExpiryDate",
+          "exerciseDate"
+        ]
+      }
+    },
+    {
+      "name": "calculate_private_resale_timeline",
+      "description": "Generate a step-by-step dated timeline for a private (non-HDB) resale purchase, with the 1% option fee, 4% exercise payment, stamp duties and completion payment at the right steps. Exercise date defaults to 14 calendar days inclusive of the option date if not entered.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "purchasePrice": {
+            "type": "number",
+            "minimum": 1,
+            "description": "Agreed purchase price of the private property, in SGD; sets the option fee, exercise payment, stamp duties and downpayment."
+          },
+          "loanAmount": {
+            "default": 0,
+            "description": "Housing loan amount, in SGD; 0 for a cash purchase. Sets the LTV band, the minimum cash and the completion payment.",
+            "type": "number",
+            "minimum": 0
+          },
+          "cpfUsage": {
+            "default": 0,
+            "description": "CPF OA savings the buyer will put towards the purchase, in SGD. Drawn down in step order against the legal fee and completion payment, the only payments CPF may make; each payment reports its `cpf` and `cash` parts.",
+            "type": "number",
+            "minimum": 0
+          },
+          "optionDate": {
+            "type": "string",
+            "description": "Option to Purchase date (ISO 8601)."
+          },
+          "optionExpiryDate": {
+            "type": "string",
+            "description": "Last day to exercise the option (ISO 8601)."
+          },
+          "exerciseDate": {
+            "description": "Exercise date (ISO 8601). Defaults to optionDate + 13 calendar days if not provided.",
+            "type": "string"
+          },
+          "completionDate": {
+            "description": "Completion date (ISO 8601). Defaults to exerciseDate + 70 calendar days if not provided.",
+            "type": "string"
+          },
+          "buyerType": {
+            "default": "singaporean",
+            "description": "Residency or legal status of the buyer; sets the ABSD rate.",
+            "type": "string",
+            "enum": [
+              "singaporean",
+              "pr",
+              "foreigner",
+              "entity",
+              "trust"
+            ]
+          },
+          "existingPropertiesOwned": {
+            "default": 0,
+            "description": "Residential properties the buyer already owns; sets the ABSD tier.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "legalFee": {
+            "default": 2500,
+            "description": "Conveyancing fee for the purchase, in SGD; part of the total outlay.",
+            "type": "number",
+            "minimum": 0
+          },
+          "otherFees": {
+            "default": 0,
+            "description": "Other costs (valuation, repairs, admin), in SGD. Reported alongside legal fees and stamp duty as part of the total outlay.",
+            "type": "number",
+            "minimum": 0
+          },
+          "interestRate": {
+            "description": "Annual loan interest rate, as a percentage (e.g. 3.5 = 3.5%). Supply with tenureYears to get `funding.monthlyInstalment`; otherwise it is null.",
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 15
+          },
+          "tenureYears": {
+            "description": "Loan tenure in years. Supply with interestRate to get `funding.monthlyInstalment`.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 35
+          }
+        },
+        "required": [
+          "purchasePrice",
+          "optionDate",
+          "optionExpiryDate"
+        ]
+      }
+    },
+    {
+      "name": "calculate_progressive_payment",
+      "description": "Model the monthly instalment profile of a Singapore Building Under Construction (BUC) property loan across progressive payment stages. Handles fixed and floating rate packages, per-stage cash/CPF/loan funding split, drawdown timing, rate stepping by year, and optional prepayments. Set includeSchedule to true for the full month-by-month amortisation schedule (summary is always included).",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "purchasePrice": {
+            "type": "number",
+            "minimum": 1,
+            "description": "Purchase price of the BUC property, in SGD; each stage's payment is a share of it."
+          },
+          "loanQuantum": {
+            "description": "Loan as a fraction of the price (e.g. 0.75 = 75%). Used only when loanAmount is omitted; with neither, 75% is assumed.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.9
+          },
+          "loanAmount": {
+            "description": "Loan amount in SGD. Takes precedence over loanQuantum.",
+            "type": "number",
+            "minimum": 0
+          },
+          "tenureYears": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 35,
+            "description": "Loan tenure in years, counted from the first drawdown."
+          },
+          "otpDate": {
+            "type": "string",
+            "description": "Option to Purchase date (ISO 8601)."
+          },
+          "topDate": {
+            "type": "string",
+            "description": "Expected Temporary Occupation Permit date (ISO 8601)."
+          },
+          "cscOffsetMonths": {
+            "default": 12,
+            "description": "Months from TOP to CSC (default 12).",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "rateMode": {
+            "default": "fixed",
+            "description": "How each year's rate is set: 'fixed' takes it from ratePerYear; 'floating' uses referenceRate plus that year's spreadPerYear and ignores ratePerYear.",
+            "type": "string",
+            "enum": [
+              "fixed",
+              "floating"
+            ]
+          },
+          "ratePerYear": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0
+            },
+            "description": "Annual interest rates by year as percentages (e.g. [2.5, 2.5, 3.0, 3.5, 3.5, 3.5] for years 1-5 and thereafter). Last value applies to all subsequent years."
+          },
+          "referenceRate": {
+            "description": "Floating mode only: the benchmark rate such as 3M SORA, as a percentage (e.g. 3.5 = 3.5%), to which each year's spread is added. Omitted, it is taken as 0, so the rate is the spread alone. Ignored in fixed mode.",
+            "type": "number",
+            "minimum": 0
+          },
+          "spreadPerYear": {
+            "description": "Spread per year for floating mode, as percentages. Last value applies to all subsequent years.",
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "stages": {
+            "description": "Custom stage schedule. Defaults to the standard 10-stage BUC schedule. Percentages must sum to 100.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Stage name (e.g. \"Foundation work\")."
+                },
+                "percent": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100,
+                  "description": "Share of the purchase price payable at this stage, in percent."
+                }
+              },
+              "required": [
+                "name",
+                "percent"
+              ]
+            }
+          },
+          "minimumCashPercent": {
+            "default": 5,
+            "description": "Minimum cash downpayment as a percentage of the purchase price (e.g. 5 = 5%); CPF or cash covers the rest of the equity.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "availableCpfOA": {
+            "description": "Available CPF Ordinary Account balance, in SGD. When set, each stage’s equity CPF portion is capped at the remaining OA balance and the rest is funded by cash. When omitted, CPF covers all equity above the minimum-cash floor.",
+            "type": "number",
+            "minimum": 0
+          },
+          "prepayments": {
+            "default": [],
+            "description": "Optional list of prepayments.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "month": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991,
+                  "description": "Loan month of the prepayment, counting from 1 at the first drawdown (as in `schedule[].month`)."
+                },
+                "amount": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Prepayment amount, in SGD."
+                }
+              },
+              "required": [
+                "month",
+                "amount"
+              ]
+            }
+          },
+          "prepaymentOutcome": {
+            "default": "reduceInstalment",
+            "description": "What happens after a prepayment: lower instalment or shorter tenure.",
+            "type": "string",
+            "enum": [
+              "reduceInstalment",
+              "shortenTenure"
+            ]
+          },
+          "lockInMonths": {
+            "default": 0,
+            "description": "Lock-in period in months from first drawdown.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "prepaymentPenaltyPercent": {
+            "default": 0,
+            "description": "Penalty as a percentage of prepaid amount if within lock-in period.",
+            "type": "number",
+            "minimum": 0
+          },
+          "includeSchedule": {
+            "default": false,
+            "description": "If true, include the full month-by-month amortisation schedule in output.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "purchasePrice",
+          "tenureYears",
+          "otpDate",
+          "topDate",
+          "ratePerYear"
+        ]
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "sg.cashew/mcp",
+    "version": "1.4.0",
+    "remoteUrl": "https://www.cashew.sg/mcp",
+    "publishedAt": "2026-11-06T13:57:00.811816Z",
+    "fetchedAt": "2026-12-17T08:16:04.897Z",
+    "toolsSha256": "5afd7ae6fc0c387126b25307d1dd5f5eade7d3b4a79f940a5eb9c707ea75ecc4"
+  }
+}
