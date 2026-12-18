@@ -1,0 +1,981 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.odyssey-finance/loopr",
+  "title": "Odyssey Loopr",
+  "category": "Vector DBs & AI Search",
+  "description": "Quote, build and simulate leveraged DeFi yield positions on Odyssey Loopr.",
+  "repository": "https://github.com/odyssey-finance/odyssey-monorepo",
+  "tools": [
+    {
+      "name": "list_strategies",
+      "description": "List Loopr leveraged strategies with APY, leverage bounds, deposit/borrow tokens and TVL. Filter by chain, deposit asset or protocol.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "assets": {
+            "description": "Deposit token addresses",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "chainIds": {
+            "type": "array",
+            "items": {
+              "description": "EVM chain id",
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "includeDisabled": {
+            "description": "Include delisted strategies (default false)",
+            "type": "boolean"
+          },
+          "protocols": {
+            "description": "Protocol families, e.g. 'aave', 'morpho'",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_strategy",
+      "description": "Get one strategy. Pass depositToken/borrowToken when several strategies share a strategyId on the same chain.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "borrowToken": {
+            "type": "string"
+          },
+          "chainId": {
+            "description": "EVM chain id",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "depositToken": {
+            "type": "string"
+          },
+          "strategyId": {
+            "description": "Strategy id from list_strategies (`strategyId`)",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "chainId",
+          "strategyId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_positions",
+      "description": "List an owner EOA's Loopr positions with health, leverage and PnL. Requires chainId or chainIds. Pass positionAddress (with chainId, not chainIds) to fetch a single position: it returns `{ position, errors, catalogUnavailable }`, and a null `position` with `errors` rows means the chain could not be read, not that the position does not exist.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "chainId": {
+            "description": "EVM chain id",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "chainIds": {
+            "type": "array",
+            "items": {
+              "description": "EVM chain id",
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "owner": {
+            "description": "Owner EOA",
+            "type": "string"
+          },
+          "positionAddress": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_sca_account",
+      "description": "Derive the smart contract account (SCA) that holds Loopr positions for an EOA. Deterministic; the same on every chain.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "eoa": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "eoa"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "quote_open",
+      "description": "Quote opening a leveraged position: expected collateral, debt, health factor and liquidation price. Returns a quote envelope; `expiresAt` is unix ms and quotes expire after 300 seconds. Amounts are base-unit integer strings.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "amount": {
+            "description": "Collateral amount in base units",
+            "type": "string",
+            "pattern": "^\\d+$"
+          },
+          "borrowToken": {
+            "description": "Disambiguates strategies that share strategyId and collateral",
+            "type": "string"
+          },
+          "chainId": {
+            "description": "EVM chain id",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "collateralToken": {
+            "type": "string"
+          },
+          "leverage": {
+            "description": "Target leverage as a plain number between 1.01 and 100: 3 means 3x (not 1e18 fixed-point). An open must borrow, so 1 is not accepted; to add collateral without borrowing, adjust an existing position",
+            "type": "number",
+            "minimum": 1.01,
+            "maximum": 100
+          },
+          "slippage": {
+            "description": "Slippage tolerance as a decimal: 0.005 means 0.5% (not 1e18 fixed-point)",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "strategyId": {
+            "description": "Strategy id from list_strategies (`strategyId`)",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "amount",
+          "chainId",
+          "collateralToken",
+          "leverage",
+          "strategyId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "quote_adjust",
+      "description": "Quote adding collateral ('push', requires leverage) or withdrawing it ('pull'). Returns a quote envelope; `expiresAt` is unix ms and quotes expire after 300 seconds. Amounts are base-unit integer strings.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "chainId": {
+            "description": "EVM chain id",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "positionAddress": {
+            "description": "Position (vault) address",
+            "type": "string"
+          },
+          "strategyId": {
+            "description": "Strategy id from list_strategies (`strategyId`)",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "amount": {
+            "description": "Collateral to add or withdraw, in base units",
+            "type": "string",
+            "pattern": "^\\d+$"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "push",
+              "pull"
+            ]
+          },
+          "leverage": {
+            "description": "Target leverage as a plain number between 1 and 100: 3 means 3x (not 1e18 fixed-point)",
+            "type": "number",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "slippage": {
+            "description": "Slippage tolerance as a decimal: 0.005 means 0.5% (not 1e18 fixed-point)",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "chainId",
+          "positionAddress",
+          "strategyId",
+          "amount",
+          "direction"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "quote_borrow",
+      "description": "Quote borrowing more against a position. Returns a quote envelope; `expiresAt` is unix ms and quotes expire after 300 seconds. Amounts are base-unit integer strings.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "chainId": {
+            "description": "EVM chain id",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "positionAddress": {
+            "description": "Position (vault) address",
+            "type": "string"
+          },
+          "strategyId": {
+            "description": "Strategy id from list_strategies (`strategyId`)",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "borrowAmount": {
+            "type": "string",
+            "pattern": "^\\d+$"
+          },
+          "marketId": {
+            "description": "Morpho market id (optional)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "chainId",
+          "positionAddress",
+          "strategyId",
+          "borrowAmount"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "quote_repay",
+      "description": "Quote repaying debt. 'auto' repays from collateral via a flash-loan swap and requires slippage; 'manual' repays from the wallet. Returns a quote envelope; `expiresAt` is unix ms and quotes expire after 300 seconds. Amounts are base-unit integer strings.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "chainId": {
+            "description": "EVM chain id",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "positionAddress": {
+            "description": "Position (vault) address",
+            "type": "string"
+          },
+          "strategyId": {
+            "description": "Strategy id from list_strategies (`strategyId`)",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "forceSwapper": {
+            "description": "'auto' only. Pass the forceSwapper you will pass to the matching build_* tool, so the quote is sized by the engine that build uses.",
+            "type": "boolean"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "manual"
+            ]
+          },
+          "repayAmount": {
+            "type": "string",
+            "pattern": "^\\d+$"
+          },
+          "slippage": {
+            "description": "Slippage tolerance as a decimal: 0.005 means 0.5% (not 1e18 fixed-point)",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "withdrawAmount": {
+            "description": "'auto' only",
+            "type": "string",
+            "pattern": "^\\d+$"
+          }
+        },
+        "required": [
+          "chainId",
+          "positionAddress",
+          "strategyId",
+          "mode",
+          "repayAmount"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "quote_claim",
+      "description": "Quote claiming rewards. 'send' pays them to the owner; 'compound' swaps them into the position and requires slippage. The returned `rewards` feed build_claim. Returns a quote envelope; `expiresAt` is unix ms and quotes expire after 300 seconds. Amounts are base-unit integer strings.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "chainId": {
+            "description": "EVM chain id",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "positionAddress": {
+            "description": "Position (vault) address",
+            "type": "string"
+          },
+          "strategyId": {
+            "description": "Strategy id from list_strategies (`strategyId`)",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "send",
+              "compound"
+            ]
+          },
+          "slippage": {
+            "description": "Slippage tolerance as a decimal: 0.005 means 0.5% (not 1e18 fixed-point)",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "chainId",
+          "positionAddress",
+          "strategyId",
+          "mode"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "quote_close",
+      "description": "Quote closing a position in full. Returns a quote envelope; `expiresAt` is unix ms and quotes expire after 300 seconds. Amounts are base-unit integer strings.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "chainId": {
+            "description": "EVM chain id",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "positionAddress": {
+            "description": "Position (vault) address",
+            "type": "string"
+          },
+          "strategyId": {
+            "description": "Strategy id from list_strategies (`strategyId`)",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "forceSwapper": {
+            "description": "Pass the forceSwapper you will pass to the matching build_* tool, so the quote is sized by the engine that build uses.",
+            "type": "boolean"
+          },
+          "slippage": {
+            "description": "Slippage tolerance as a decimal: 0.005 means 0.5% (not 1e18 fixed-point)",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "chainId",
+          "positionAddress",
+          "strategyId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "build_open",
+      "description": "Build the steps that open a leveraged position. Returns UNSIGNED transaction steps for the owner to sign in order; this server never holds keys or sends transactions. The build expires after 300 seconds (`expiresAt`, unix ms): build immediately before signing, not as a plan for later. Builds are single-use: rebuilding an open predicts a different position address, so never replay one. A successful build does not guarantee a successful transaction: pass `steps` to `simulate` and check `ok` before asking anyone to sign. `tokenIn` (zap-in) is build-only: quote in the collateral token, then set `tokenIn` here to add the swap. With `tokenIn` set, `amount` is in `tokenIn` decimals. A zap-in is simulated by the build itself, and a failure gets 422 `simulation_reverted`. Any build the owner funds (open, adjust push, manual repay), zap-in or not, gets 422 `insufficient_balance` (`token`, `required`, `available`) when the owner holds less than it pulls.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "amount": {
+            "description": "Collateral (or tokenIn) amount in base units",
+            "type": "string",
+            "pattern": "^\\d+$"
+          },
+          "approvalMode": {
+            "description": "ERC-20 approval size. 'exact' (default) approves only this amount",
+            "type": "string",
+            "enum": [
+              "exact",
+              "max"
+            ]
+          },
+          "borrowToken": {
+            "type": "string"
+          },
+          "chainId": {
+            "description": "EVM chain id",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "collateralToken": {
+            "type": "string"
+          },
+          "forceSwapper": {
+            "description": "Retry only: route the swap through the swapper instead of the routing engine. Set it when simulate reports a build as failing, then rebuild.",
+            "type": "boolean"
+          },
+          "leverage": {
+            "description": "Target leverage as a plain number between 1.01 and 100: 3 means 3x (not 1e18 fixed-point). An open must borrow, so 1 is not accepted; to add collateral without borrowing, adjust an existing position",
+            "type": "number",
+            "minimum": 1.01,
+            "maximum": 100
+          },
+          "maxPriceImpact": {
+            "description": "Zap-in only: decimal price-impact ceiling (0.1 = 10%)",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "owner": {
+            "description": "EOA that owns the position and signs the steps. The smart account is derived from it server-side.",
+            "type": "string"
+          },
+          "slippage": {
+            "description": "Slippage tolerance as a decimal: 0.005 means 0.5% (not 1e18 fixed-point)",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "strategyId": {
+            "description": "Strategy id from list_strategies (`strategyId`)",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "tokenIn": {
+            "type": "string"
+          },
+          "tokenInSwapper": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount",
+          "borrowToken",
+          "chainId",
+          "collateralToken",
+          "leverage",
+          "owner",
+          "strategyId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "build_adjust",
+      "description": "Build the steps that add collateral ('push': requires collateralToken, amount, borrowToken, leverage) or withdraw it ('pull': requires token, tokenOut, and exactly one of withdrawAmount or withdrawAll). Fields of the other direction are refused, not ignored. Returns UNSIGNED transaction steps for the owner to sign in order; this server never holds keys or sends transactions. The build expires after 300 seconds (`expiresAt`, unix ms): build immediately before signing, not as a plan for later. Builds are single-use: rebuilding an open predicts a different position address, so never replay one. A successful build does not guarantee a successful transaction: pass `steps` to `simulate` and check `ok` before asking anyone to sign. `tokenIn` (zap-in) is build-only: quote in the collateral token, then set `tokenIn` here to add the swap. With `tokenIn` set, `amount` is in `tokenIn` decimals. A zap-in is simulated by the build itself, and a failure gets 422 `simulation_reverted`. Any build the owner funds (open, adjust push, manual repay), zap-in or not, gets 422 `insufficient_balance` (`token`, `required`, `available`) when the owner holds less than it pulls.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "chainId": {
+            "description": "EVM chain id",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "positionAddress": {
+            "description": "Position (vault) address",
+            "type": "string"
+          },
+          "strategyId": {
+            "description": "Strategy id from list_strategies (`strategyId`)",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "amount": {
+            "description": "'push' only: amount to add",
+            "type": "string",
+            "pattern": "^\\d+$"
+          },
+          "approvalMode": {
+            "description": "'push' only",
+            "type": "string",
+            "enum": [
+              "exact",
+              "max"
+            ]
+          },
+          "borrowToken": {
+            "description": "'push' only",
+            "type": "string"
+          },
+          "collateralToken": {
+            "description": "'push' only",
+            "type": "string"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "push",
+              "pull"
+            ]
+          },
+          "forceSwapper": {
+            "description": "'push', or 'pull' into a tokenOut other than the deposit token. Retry only: route the swap through the swapper instead of the routing engine. Set it when simulate reports a build as failing, then rebuild.",
+            "type": "boolean"
+          },
+          "leverage": {
+            "description": "Target leverage as a plain number between 1 and 100: 3 means 3x (not 1e18 fixed-point)",
+            "type": "number",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "maxPriceImpact": {
+            "description": "'push' zap-in only: decimal price-impact ceiling",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "owner": {
+            "description": "EOA that owns the position and signs the steps. The smart account is derived from it server-side.",
+            "type": "string"
+          },
+          "slippage": {
+            "description": "Slippage tolerance as a decimal: 0.005 means 0.5% (not 1e18 fixed-point)",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "token": {
+            "description": "'pull': position collateral token",
+            "type": "string"
+          },
+          "tokenIn": {
+            "description": "'push' only",
+            "type": "string"
+          },
+          "tokenInSwapper": {
+            "description": "'push' only",
+            "type": "string"
+          },
+          "tokenOut": {
+            "description": "'pull': token to receive",
+            "type": "string"
+          },
+          "withdrawAll": {
+            "description": "'pull' only",
+            "type": "boolean"
+          },
+          "withdrawAmount": {
+            "description": "'pull' only: collateral to withdraw, in base units",
+            "type": "string",
+            "pattern": "^\\d+$"
+          }
+        },
+        "required": [
+          "chainId",
+          "positionAddress",
+          "strategyId",
+          "direction",
+          "owner"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "build_borrow",
+      "description": "Build the steps that borrow more against a position. Returns UNSIGNED transaction steps for the owner to sign in order; this server never holds keys or sends transactions. The build expires after 300 seconds (`expiresAt`, unix ms): build immediately before signing, not as a plan for later. Builds are single-use: rebuilding an open predicts a different position address, so never replay one. A successful build does not guarantee a successful transaction: pass `steps` to `simulate` and check `ok` before asking anyone to sign.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "chainId": {
+            "description": "EVM chain id",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "positionAddress": {
+            "description": "Position (vault) address",
+            "type": "string"
+          },
+          "strategyId": {
+            "description": "Strategy id from list_strategies (`strategyId`)",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "borrowAmount": {
+            "type": "string",
+            "pattern": "^\\d+$"
+          },
+          "marketId": {
+            "type": "string"
+          },
+          "owner": {
+            "description": "EOA that owns the position and signs the steps. The smart account is derived from it server-side.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "chainId",
+          "positionAddress",
+          "strategyId",
+          "borrowAmount",
+          "owner"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "build_repay",
+      "description": "Build the steps that repay debt. 'auto' requires slippage; 'manual' repays from the owner's wallet. Returns UNSIGNED transaction steps for the owner to sign in order; this server never holds keys or sends transactions. The build expires after 300 seconds (`expiresAt`, unix ms): build immediately before signing, not as a plan for later. Builds are single-use: rebuilding an open predicts a different position address, so never replay one. A successful build does not guarantee a successful transaction: pass `steps` to `simulate` and check `ok` before asking anyone to sign. Any build the owner funds (open, adjust push, manual repay), zap-in or not, gets 422 `insufficient_balance` (`token`, `required`, `available`) when the owner holds less than it pulls.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "chainId": {
+            "description": "EVM chain id",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "positionAddress": {
+            "description": "Position (vault) address",
+            "type": "string"
+          },
+          "strategyId": {
+            "description": "Strategy id from list_strategies (`strategyId`)",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "approvalMode": {
+            "description": "'manual' only",
+            "type": "string",
+            "enum": [
+              "exact",
+              "max"
+            ]
+          },
+          "forceSwapper": {
+            "description": "'auto' only. Retry only: route the swap through the swapper instead of the routing engine. Set it when simulate reports a build as failing, then rebuild.",
+            "type": "boolean"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "manual"
+            ]
+          },
+          "owner": {
+            "description": "EOA that owns the position and signs the steps. The smart account is derived from it server-side.",
+            "type": "string"
+          },
+          "repayAmount": {
+            "type": "string",
+            "pattern": "^\\d+$"
+          },
+          "slippage": {
+            "description": "Slippage tolerance as a decimal: 0.005 means 0.5% (not 1e18 fixed-point)",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "withdrawAmount": {
+            "description": "'auto' only",
+            "type": "string",
+            "pattern": "^\\d+$"
+          }
+        },
+        "required": [
+          "chainId",
+          "positionAddress",
+          "strategyId",
+          "mode",
+          "owner",
+          "repayAmount"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "build_claim",
+      "description": "Build the steps that claim rewards. Pass `rewards` exactly as quote_claim returned them. 'compound' requires slippage. Returns UNSIGNED transaction steps for the owner to sign in order; this server never holds keys or sends transactions. The build expires after 300 seconds (`expiresAt`, unix ms): build immediately before signing, not as a plan for later. Builds are single-use: rebuilding an open predicts a different position address, so never replay one. A successful build does not guarantee a successful transaction: pass `steps` to `simulate` and check `ok` before asking anyone to sign.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "chainId": {
+            "description": "EVM chain id",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "positionAddress": {
+            "description": "Position (vault) address",
+            "type": "string"
+          },
+          "strategyId": {
+            "description": "Strategy id from list_strategies (`strategyId`)",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "send",
+              "compound"
+            ]
+          },
+          "owner": {
+            "description": "EOA that owns the position and signs the steps. The smart account is derived from it server-side.",
+            "type": "string"
+          },
+          "rewards": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "amount": {
+                  "type": "string",
+                  "pattern": "^\\d+$"
+                },
+                "decimals": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "proof": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "recipient": {
+                  "type": "string"
+                },
+                "symbol": {
+                  "type": "string"
+                },
+                "token": {
+                  "type": "string"
+                },
+                "usdPrice": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "amount",
+                "proof",
+                "recipient",
+                "token"
+              ]
+            }
+          },
+          "slippage": {
+            "description": "Slippage tolerance as a decimal: 0.005 means 0.5% (not 1e18 fixed-point)",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "chainId",
+          "positionAddress",
+          "strategyId",
+          "mode",
+          "owner",
+          "rewards"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "build_close",
+      "description": "Build the steps that close a position in full. Returns UNSIGNED transaction steps for the owner to sign in order; this server never holds keys or sends transactions. The build expires after 300 seconds (`expiresAt`, unix ms): build immediately before signing, not as a plan for later. Builds are single-use: rebuilding an open predicts a different position address, so never replay one. A successful build does not guarantee a successful transaction: pass `steps` to `simulate` and check `ok` before asking anyone to sign.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "chainId": {
+            "description": "EVM chain id",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "positionAddress": {
+            "description": "Position (vault) address",
+            "type": "string"
+          },
+          "strategyId": {
+            "description": "Strategy id from list_strategies (`strategyId`)",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "forceSwapper": {
+            "description": "Retry only: route the swap through the swapper instead of the routing engine. Set it when simulate reports a build as failing, then rebuild.",
+            "type": "boolean"
+          },
+          "owner": {
+            "description": "EOA that owns the position and signs the steps. The smart account is derived from it server-side.",
+            "type": "string"
+          },
+          "receiveToken": {
+            "description": "Token to receive (defaults to the deposit token)",
+            "type": "string"
+          },
+          "slippage": {
+            "description": "Slippage tolerance as a decimal: 0.005 means 0.5% (not 1e18 fixed-point)",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "chainId",
+          "positionAddress",
+          "strategyId",
+          "owner"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "simulate",
+      "description": "Simulate built steps on a fork (Tenderly) from the owner's address before anyone signs. Pass `steps` and `expiresAt` exactly as a build_* tool returned them. Check `ok`; on failure the failing step carries the revert reason; never ask anyone to sign a failing build. A swap-route failure can be retried by rebuilding with `forceSwapper: true` (build_open, build_adjust push or cross-token pull, build_repay auto, build_close). `share` defaults to 'failure-only', so a passing simulation never publishes the owner's calldata as a public link.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "expiresAt": {
+            "description": "The build’s expiresAt (unix ms)",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "from": {
+            "description": "Owner EOA that will sign the steps",
+            "type": "string"
+          },
+          "share": {
+            "type": "string",
+            "enum": [
+              "returned",
+              "failure-only",
+              "none"
+            ]
+          },
+          "steps": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "chainId": {
+                  "description": "EVM chain id",
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "data": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "sca-deploy",
+                    "approve",
+                    "execute"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string",
+                  "pattern": "^\\d+$"
+                }
+              },
+              "required": [
+                "chainId",
+                "data",
+                "kind",
+                "label",
+                "to",
+                "value"
+              ]
+            }
+          }
+        },
+        "required": [
+          "expiresAt",
+          "from",
+          "steps"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.odyssey-finance/loopr",
+    "version": "0.2.0",
+    "remoteUrl": "https://app.odyssey.finance/api/mcp",
+    "publishedAt": "2026-11-05T15:29:29.85355Z",
+    "fetchedAt": "2026-12-18T07:56:42.491Z",
+    "toolsSha256": "5114684c14e32511e66ce0841bd26c7fc37c11d7f638442f40c5529708c29d97"
+  }
+}

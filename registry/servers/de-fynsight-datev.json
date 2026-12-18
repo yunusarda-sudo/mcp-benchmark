@@ -1,0 +1,1192 @@
+{
+  "$schema": "../schema.json",
+  "name": "de.fynsight/datev",
+  "title": "fynsight: MCP server for DATEV",
+  "category": "AI, LLMs & Agents",
+  "description": "DATEV financial data for AI assistants: P&L, KPIs, bookings, budgets and monthly reporting.",
+  "tools": [
+    {
+      "name": "get_all_accounts",
+      "description": "Lists the tenant's accounts with label, category, sub_account, account_ref (\"8400\" or \"8400/130\", the notation of the accounts filters in other tools), is_pnl_account, is_revenue_account and knw_row_number. Each sub-account is its own row. Categories are the tenant's own P&L labels and balance-sheet categories. Filters: exact category, account number range (account_from/account_to) and is_pnl (P&L vs. balance sheet accounts). Without limit every matching account is returned (paginated internally, no row cap); with limit the response reports limit and truncated=true when more accounts exist.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Filter by exact category name (e.g. 'Umsatzerlöse', 'Bank')"
+          },
+          "account_from": {
+            "type": "number",
+            "description": "Minimum account number (inclusive)"
+          },
+          "account_to": {
+            "type": "number",
+            "description": "Maximum account number (inclusive)"
+          },
+          "is_pnl": {
+            "type": "boolean",
+            "description": "Filter by P&L accounts (true) or balance sheet accounts (false)"
+          },
+          "limit": {
+            "type": "number",
+            "description": "Optional cap on the number of accounts returned (positive integer). Omit it to get every matching account. With a limit the query itself is bounded and the response's 'truncated' field says whether more accounts existed beyond the cap."
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "compute_aggregates",
+      "description": "Aggregates bookings and account balances (sum, avg, mom, yoy, cumulative, share, count) by period, cost center, account or category. Amounts are ledger amounts (sign_convention \"ledger\", see sign_convention_note): revenue and expense are both positive as booked, a negative value reduces the account. Sums are therefore not result figures; get_periodic_summaries and aggregate_pnl_by_cost_center return the result effect (revenue +, expense −). A group that contains revenue and expense accounts has mixes_revenue_and_expense=true, and the response adds a warning. With group_by=account every sub-account is its own group; the group key carries account, sub_account (null = none) and account_ref. totals.sum covers all periods in scope regardless of granularity. mom/yoy compare with the previous bucket inside the requested window; the calendar previous month comes from get_periodic_summaries with include_previous. Groups are paged via after_group and pagination.next_cursor. available_range gives the tenant's full data range; an empty page does not mean there is no data. scope.pnl_reconciled=true means each month was cross-checked against the P&L; a warning then names period, both amounts and the difference. With text_query, cost_centers or categories the result is a subset by design and not reconciled. With text_query, scope.text_match gives matched_sum, unfiltered_sum (same accounts, cost centers and months without the search term) and matched_share_pct.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "periods": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9]{4}(-(0[1-9]|1[0-2]|Q[1-4]))?$"
+            },
+            "description": "Months as YYYY-MM. The shorthands 'YYYY' and 'YYYY-Qn' (e.g. '2023', '2023-Q2') expand to exactly the months the tenant has data for. Omit for every available period."
+          },
+          "granularity": {
+            "type": "string",
+            "enum": [
+              "month",
+              "quarter",
+              "year",
+              "total"
+            ],
+            "description": "Time bucket of the returned figures: 'month' (default), 'quarter', 'year' or 'total'. The tool rolls the months up itself."
+          },
+          "cost_centers": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "Cost center numbers; get_cost_center_list maps names to numbers."
+          },
+          "accounts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9]{1,7}(/[0-9]{1,5})?$"
+            },
+            "description": "Accounts as \"8400\" (main account, same as \"8400/000\") or \"8400/130\" (sub-account). Each entry matches exactly that variant (\"8400\" excludes \"8400/130\"); unknown accounts are rejected. This is the account_ref notation of get_all_accounts and of the compute_aggregates groups."
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Account categories, as in the category field of get_all_accounts."
+          },
+          "text_query": {
+            "type": "string",
+            "description": "Case-insensitive text filter on the booking text and reference, e.g. a customer or vendor name."
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "sum",
+                "avg",
+                "mom",
+                "yoy",
+                "cumulative",
+                "share",
+                "count"
+              ]
+            },
+            "description": "Metrics to compute (default: ['sum'])"
+          },
+          "group_by": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "period",
+                "cost_center",
+                "account",
+                "category"
+              ]
+            },
+            "description": "Grouping dimensions"
+          },
+          "share_denominator": {
+            "type": "object",
+            "description": "Denominator of 'share': bookings of one category and/or of the given accounts. Default: the total of all included data.",
+            "properties": {
+              "category": {
+                "type": "string",
+                "description": "Category name whose total is the denominator."
+              },
+              "accounts": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,7}(/[0-9]{1,5})?$"
+                },
+                "description": "Denominator accounts, \"8400\" or \"8400/130\"; exact variants like the accounts filter."
+              }
+            }
+          },
+          "after_group": {
+            "type": "number",
+            "description": "Pagination cursor: pagination.next_cursor of the previous call returns the next page of groups."
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "get_periodic_summaries",
+      "description": "P&L summaries per period: metrics (EBIT, EBITDA, margins, depreciation, financial, tax) and category_totals, as result effect (revenue +, expense −). Each summary's metrics.category_totals_sort_order gives the GuV-Explorer display order per category (lower sorts first). granularity quarter, year or total sums the months in the tool and re-derives the metrics. Per-account balances are omitted by default; include_account_totals=true adds `totals` per summary. include_previous compares each summary with its CALENDAR predecessor (loaded automatically; granularity total has none): previous_period, previous_comparison (per headline figure: current, previous, delta_absolute, delta_percentage) and delta_category_totals (same keys as category_totals, with label_ids, current, previous and the deltas). A category without bookings in a period that has computed metrics counts as 0, not null; delta_percentage is null when the previous value is 0. All deltas are null (not 0) when a side has no computed metrics. For quarter/year, if the bucket or its predecessor covers fewer months than the bucket length (3/12; see months_covered and previous_months_covered), all deltas are null and a warning names the period. Every response carries available_range ({from, to}, YYYY-MM); requested months without a ledger row are listed in missing_periods and named in a warning. An invalid period such as 2026-13 is rejected.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "periods": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"
+            },
+            "description": "Months as YYYY-MM"
+          },
+          "granularity": {
+            "type": "string",
+            "enum": [
+              "month",
+              "quarter",
+              "year",
+              "total"
+            ],
+            "description": "Time bucket of the returned figures: 'month' (default), 'quarter', 'year' or 'total'. The tool rolls the months up itself."
+          },
+          "date_from": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?$",
+            "description": "Start of a date range (YYYY-MM-DD or YYYY-MM), additive to `periods`. Independent of date_to — given alone, the range runs through the tenant's last available period. Omit both for all data."
+          },
+          "date_to": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?$",
+            "description": "End of a date range (YYYY-MM-DD or YYYY-MM), additive to `periods`. Independent of date_from — given alone, the range starts at the tenant's first available period. Omit both for all data."
+          },
+          "include_account_totals": {
+            "type": "boolean",
+            "description": "Attach `totals` (one row per account/sub-account with period_balance and account_ref) to every summary (default false: omitted, answer stays small)."
+          },
+          "include_previous": {
+            "type": "boolean",
+            "description": "Attach previous_period/previous_comparison/delta_category_totals to each summary, comparing it against the calendar predecessor (default false)."
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "search_cost_center_transactions",
+      "description": "Searches individual bookings. Each row has period, cost_center, account, sub_account, contra_account, contra_sub_account (null if none), amount, description, transaction_date (day-exact booking date), `id` (the transaction_id for propose-transaction-correction) and `source` (\"upload\" or \"manual\"), plus correction_status (\"none\" | \"pending\" | \"corrected\") and correction_role (null | \"reversal\" | \"rebooking\"): whether a booking has an open or approved correction, or is itself the reversal/re-booking line of one. accounts takes \"8400\" (main account) or \"8400/130\"; each entry matches exactly that variant and unknown accounts are rejected. text_query is a case-insensitive substring of description OR reference; % and _ are searched as characters, not as wildcards. limit_count is a whole number of at least 1 (default 200, values above 1000 are capped at 1000; anything else is rejected). With truncated=true more bookings match than were returned; beyond 1000 only narrowing the filters helps. available_range gives the tenant's data range. With group_by the response carries `groups` (by period and/or cost center, each with transaction_count and transactions_truncated) instead of `rows`. Counts are reported in total_count (returned bookings), group_count (groups) and transaction_count per group; limit_count is a cap, not a count. The tool returns single bookings; sums per month, cost center or account come from compute_aggregates.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "periods": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"
+            },
+            "description": "Months as YYYY-MM. Omit for every available period."
+          },
+          "cost_centers": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "Cost center numbers; get_cost_center_list maps names to numbers."
+          },
+          "accounts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9]{1,7}(/[0-9]{1,5})?$"
+            },
+            "description": "Accounts as \"8400\" (main account, same as \"8400/000\") or \"8400/130\" (sub-account). Each entry matches exactly that variant (\"8400\" excludes \"8400/130\"); unknown accounts are rejected. This is the account_ref notation of get_all_accounts and of the compute_aggregates groups."
+          },
+          "text_query": {
+            "type": "string",
+            "description": "Literal case-insensitive substring of description OR reference; %, _ and \\ are characters, not wildcards."
+          },
+          "limit_count": {
+            "type": "number",
+            "description": "Max rows: a whole number >= 1 (default: 200; values above 1000 are capped at 1000)"
+          },
+          "date_from": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+            "description": "Day-exact lower bound on transaction_date, inclusive (YYYY-MM-DD). Omit for no lower bound."
+          },
+          "date_to": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+            "description": "Day-exact upper bound on transaction_date, inclusive (YYYY-MM-DD). Omit for no upper bound."
+          },
+          "group_by": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "period",
+                "cost_center"
+              ]
+            },
+            "description": "Optional. Groups the bookings by these fields; the response then carries `groups` instead of `rows`."
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "get_cost_center_list",
+      "description": "Lists all cost centers of the tenant with id and name, plus total_count and hidden_count. Rows carry `hidden: true` when the tenant has hidden that cost center in the app; it still holds bookings and still counts towards company-wide figures, but is no longer selectable.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "aggregate_pnl_by_cost_center",
+      "description": "P&L metrics per cost center and period across the full history, paginated over cost_center via after_cost_center and pagination.next_cursor (with categories each row counts several times against the page budget; the response states the weight). Amounts are result effect (revenue +, expense −). `revenue` is the sum of all labels in the tenant's revenue group; sales deductions and penalties booked on revenue-group labels are already netted in. include_categories=true adds the split per label (category_totals), and revenue is then the sum of the revenue-group categories. granularity quarter, year or total returns the finished rolled-up figures. available_range gives the overall time range. Hidden cost centers stay included and are marked as hidden on each row. Every number in cost_centers must be a known cost center (unknown numbers are rejected); a known cost center without P&L bookings in the range is listed in `warnings`. period_from/period_to must be valid (YYYY-MM or YYYY-MM-DD) and period_from must not be after period_to.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metrics": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "revenue",
+                "gross_margin",
+                "ebitda",
+                "ebit",
+                "ebt",
+                "net_income"
+              ]
+            },
+            "description": "Which metrics to return (default: all six)"
+          },
+          "cost_centers": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "Optional cost center numbers; get_cost_center_list maps names to numbers."
+          },
+          "period_from": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?$",
+            "description": "Start period YYYY-MM or YYYY-MM-DD (optional)"
+          },
+          "period_to": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?$",
+            "description": "End period YYYY-MM or YYYY-MM-DD (optional)"
+          },
+          "granularity": {
+            "type": "string",
+            "enum": [
+              "month",
+              "quarter",
+              "year",
+              "total"
+            ],
+            "description": "Time bucket of the returned figures: 'month' (default), 'quarter', 'year' or 'total'. The tool rolls the months up itself."
+          },
+          "include_categories": {
+            "type": "boolean",
+            "description": "Default false. true adds category_totals (label name → value, revenue +, expense −), category_label_ids (name → ids of the labels summed into it) and category_totals_sort_order to each row; fewer cost centers fit on a page."
+          },
+          "after_cost_center": {
+            "type": "number",
+            "description": "Pagination cursor: pagination.next_cursor of the previous call returns the next page"
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "list_budget_plans",
+      "description": "Lists the tenant's budget plans with id (the plan_id that get_budget_vs_actual takes), name, year, version, status and type, optionally filtered by year and status.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "year": {
+            "type": "number",
+            "description": "Filter by year (e.g. 2025). Omit for all years."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "active",
+              "archived"
+            ],
+            "description": "Filter by status. Omit for all."
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "get_budget_vs_actual",
+      "description": "Budget (Soll) vs. actual (Ist) with variance and YTD summary for one plan (plan_id from list_budget_plans). detail=summary omits period_rows and row_count. Besides the per-category rows (period_rows, ytd_summary) the response carries derived P&L metrics for plan and actual: `metrics` (per period) and `metrics_ytd` (all periods of the response) with revenue, other_income, cogs, opex, depreciation, financial, tax, gross_margin, ebitda, ebit, ebt and net_income (= Jahresueberschuss), each with budget, actual, variance and variance_pct. They are computed from tenant_config.pnl_labels exactly like get_periodic_summaries.metrics. `unmapped_categories` lists categories with amounts but no subtotal_group (not part of any metric). With cost_center set, actuals of the metrics are tenant-wide (see metrics_note). Account level (granularity=account): one row per account/sub-account of the plan, key \"8400\" (the main account = sub-account 000, compared against the actuals of the main account only) or \"8400/130\" (a specific sub-account, compared against that sub-account only); the two never overlap and are not summed. All granularities (category, account and BAB row) use the result view: revenue positive, expense negative, plan and actual alike (budget plans stored with positive expenses are normalized), so the account rows of a category add up to that category's value and a positive variance always means better for the result.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "UUID of the budget plan (the id from list_budget_plans)"
+          },
+          "date_from": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?$",
+            "description": "Start date YYYY-MM-DD or YYYY-MM. Omit for full plan range."
+          },
+          "date_to": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?$",
+            "description": "End date YYYY-MM-DD or YYYY-MM. Omit for full plan range."
+          },
+          "granularity": {
+            "type": "string",
+            "enum": [
+              "category",
+              "account",
+              "knw_row"
+            ],
+            "description": "Breakdown level (default: category)"
+          },
+          "cost_center": {
+            "type": "number",
+            "description": "Optional cost center filter."
+          },
+          "detail": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "rows"
+            ],
+            "description": "rows (default): full period_rows + row_count; summary: only ytd_summary, metrics, metrics_ytd and unmapped_categories."
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": [
+          "plan_id"
+        ]
+      }
+    },
+    {
+      "name": "query_kpis",
+      "description": "Calculates the values of the tenant's active KPIs for a period: value, unit, format_type, previous_value, change and change_percentage (month-over-month change) and positive_trend_is_good per KPI.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+            "description": "Accounting period in YYYY-MM format (e.g. '2025-03')"
+          },
+          "kpi_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional list of KPI IDs to filter. Omit for all active KPIs."
+          },
+          "include_previous": {
+            "type": "boolean",
+            "description": "Include previous-period comparison (default true)"
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": [
+          "period"
+        ]
+      }
+    },
+    {
+      "name": "get_metric_trend",
+      "description": "Time series of a single named metric across periods, with month-over-month and year-over-year change per point (value, change, change_percentage, yoy_change, yoy_change_percentage, compared_period). The metric is one bucket (revenue, other_income, cogs, opex, depreciation, financial, tax), one derived P&L aggregate (gross_margin, ebitda, ebit, ebt, net_income) or one P&L category from tenant_config.pnl_labels. get_periodic_summaries returns all metrics of a period at once (including sort_order and include_previous); compute_aggregates covers account/cost-center/category sums with grouping, share or cumulative but cannot compute the derived aggregates (ebitda etc.). Time range: `periods` (a count of the most recent periods, default 12) or `date_from`/`date_to`; not a period list as in other tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metric": {
+            "type": "string",
+            "description": "Metric name: one of \"revenue\", \"other_income\", \"cogs\", \"opex\", \"depreciation\", \"financial\", \"tax\" (buckets) or \"gross_margin\", \"ebitda\", \"ebit\", \"ebt\", \"net_income\" (aggregates), or any P&L category name from tenant_config.pnl_labels."
+          },
+          "periods": {
+            "type": "number",
+            "description": "Number of most recent periods to include (default 12). A count, not a period list."
+          },
+          "date_from": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?$",
+            "description": "Alternative to `periods`: start of a date range (YYYY-MM-DD or YYYY-MM), independent of date_to."
+          },
+          "date_to": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?$",
+            "description": "Alternative to `periods`: end of a date range (YYYY-MM-DD or YYYY-MM), independent of date_from."
+          },
+          "granularity": {
+            "type": "string",
+            "enum": [
+              "month",
+              "quarter",
+              "year",
+              "total"
+            ],
+            "description": "Time bucket of the returned figures: 'month' (default), 'quarter', 'year' or 'total'. The tool rolls the months up itself."
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": [
+          "metric"
+        ]
+      }
+    },
+    {
+      "name": "export-report",
+      "description": "Generates a structured financial report as JSON. Pass either period (one month) or date_from/date_to (a range), never both; invalid or contradictory values are rejected with an error. report_type=pnl: the P&L lines of the period or range as one list ordered by period, without a period argument ALL months (a long history can be large). report_type=category-breakdown: summary figures and category totals. Default is the latest month with data and the output carries one month. For a range of several months it returns months[] (one entry per month, each with summary, categories and category_totals) plus total (the sum of the months with summary re-derived from the summed buckets, not added up from the monthly summaries). report_type=kpi-dashboard: the KPI values with change against the previous month. Default is the latest month with data; for a range of several months it returns months[] with the KPIs of each month, at most 12 months per call (more is rejected). category-breakdown and kpi-dashboard answer with an error naming the available data range when the period or range has no data; in a multi-month range, months without data are listed in missing_periods.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_type": {
+            "type": "string",
+            "enum": [
+              "pnl",
+              "kpi-dashboard",
+              "category-breakdown"
+            ],
+            "description": "Type of report to generate"
+          },
+          "period": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+            "description": "One month (YYYY-MM). Use either period or date_from/date_to, not both. Without any time argument: pnl returns all months, category-breakdown and kpi-dashboard the latest month with data."
+          },
+          "date_from": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?$",
+            "description": "Start of a range (YYYY-MM-DD or YYYY-MM). Optional on its own: the range then starts at the first month with data. Not allowed together with period."
+          },
+          "date_to": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?$",
+            "description": "End of a range (YYYY-MM-DD or YYYY-MM). Optional on its own: the range then ends at the last month with data. Not allowed together with period; must not be before date_from."
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": [
+          "report_type"
+        ]
+      }
+    },
+    {
+      "name": "create-budget-plan",
+      "description": "Creates a new budget plan. The version is incremented automatically for plans with the same name and year. A plan with type=forecast holds the ACTUAL values of the already closed months plus the forecast for the remaining months of the year; otherwise year and YTD comparisons against actuals are wrong. The closed months can be read via get_periodic_summaries (category_totals) and are loaded together with the forecast via upload-budget-entries as category entries.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Plan name (e.g. \"Jahresplan 2025\")"
+          },
+          "year": {
+            "type": "number",
+            "description": "Planning year (e.g. 2025)"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "budget",
+              "forecast",
+              "scenario"
+            ],
+            "description": "Plan type (default: budget)"
+          },
+          "description": {
+            "type": "string",
+            "description": "Optional description"
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": [
+          "name",
+          "year"
+        ]
+      }
+    },
+    {
+      "name": "upload-budget-entries",
+      "description": "Inserts or updates budget entries (monthly values) of a plan; a value that already exists for the same entry and month is overwritten. Exactly one of category, account or knw_row_number is set per entry. An account entry may name one sub-account as part of the account, e.g. \"8400/130\" (slash, as shown in the app); there is no separate sub_account parameter. The main account is sub-account 000: \"8400\" and \"8400/000\" mean the same and are compared against the actuals of the main account ONLY (not the sum of the sub-accounts; main-account and sub-account entries never overlap). If the account has no main account but exactly ONE sub-account, that one is used; with SEVERAL the entry is rejected (BUDGET_ACCOUNT_AMBIGUOUS, sub-accounts listed). A sub-account that does not exist for the tenant is rejected (BUDGET_ACCOUNT_UNKNOWN). An account unknown to the tenant is still accepted. Amounts are signed (expenses negative); plans created from a file upload that store expenses as positive magnitudes are rejected. For a forecast plan (type=forecast) the entries cover the ACTUAL values of the closed months plus the forecast of the remaining months (see create-budget-plan); without the closed months the year/YTD comparison is wrong. A category name that matches no P&L label is rejected with the list of valid category names and nothing is written.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "UUID of the target budget plan"
+          },
+          "entries": {
+            "type": "array",
+            "description": "Budget entries to upsert",
+            "items": {
+              "type": "object",
+              "properties": {
+                "period": {
+                  "type": "string",
+                  "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?$",
+                  "description": "Month as YYYY-MM or YYYY-MM-DD (e.g. \"2025-01\"); stored as the first of the month"
+                },
+                "category": {
+                  "type": "string",
+                  "description": "P&L category name (e.g. \"Umsatzerlöse\")"
+                },
+                "account": {
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "description": "DATEV account as shown in the app: 4400 or \"4400\" (main account) or \"8400/130\" (account/sub-account, slash); \"8400/000\" = \"8400\""
+                },
+                "knw_row_number": {
+                  "type": "number",
+                  "description": "BAB row number from KNW cost report (e.g. 2190)"
+                },
+                "amount": {
+                  "type": "number",
+                  "description": "Budget amount (negative for expenses)"
+                },
+                "cost_center": {
+                  "type": "number",
+                  "description": "Optional cost center number the entry belongs to"
+                }
+              },
+              "required": [
+                "period",
+                "amount"
+              ]
+            }
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": [
+          "plan_id",
+          "entries"
+        ]
+      }
+    },
+    {
+      "name": "propose-manual-adjustment",
+      "description": "Proposes a manual correction booking (Korrekturbuchung) for a month, e.g. an unbooked invoice or an anomaly correction on a specific account and cost center. This does NOT post to the ledger: it creates a PENDING proposal that a human approves in the web app.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Account as shown in the app: \"4321\", or with sub-account \"8400/130\" (account/sub-account, slash). Without a sub-account the sub-account is resolved automatically when the account has exactly one variant; if there are several, the error lists the known variants. Must exist for the tenant."
+          },
+          "cost_center": {
+            "type": "number",
+            "description": "Cost center / Kostenstelle number (e.g. 93)"
+          },
+          "period": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?$",
+            "description": "Accounting month (YYYY-MM or YYYY-MM-DD)"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Amount in the ledger sign convention: POSITIVE on an expense account books ADDITIONAL expense (an unbooked invoice is positive, never negative), POSITIVE on a revenue account books additional revenue. Use a NEGATIVE amount only to REDUCE a booked amount (e.g. moving cost off an account)."
+          },
+          "contra_account": {
+            "type": "string",
+            "description": "Optional contra account (Gegenkonto), same notation: \"1200\" or \"1200/000\". Any account the tenant knows: in its chart of accounts or already used as a contra account in its bookings (e.g. bank, personal or balance sheet accounts from a KNW import). A bare number resolves if the tenant knows exactly one variant."
+          },
+          "description": {
+            "type": "string",
+            "description": "Booking text, e.g. \"Gies Dienstleistung\""
+          },
+          "note": {
+            "type": "string",
+            "description": "Optional internal note explaining the correction"
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": [
+          "account",
+          "cost_center",
+          "period",
+          "amount"
+        ]
+      }
+    },
+    {
+      "name": "propose-transaction-correction",
+      "description": "Proposes a correction to an EXISTING ledger booking: wrong cost center, wrong account, wrong amount or wrong month. This does NOT change the original booking and does NOT post to the ledger: it creates a PENDING proposal that a human approves in the web app. On approval a reversal of the original booking plus a corrected re-booking are written. The transaction id is the `id` of a row from `search_cost_center_transactions`. A booking that does not exist yet is proposed with `propose-manual-adjustment`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "description": "UUID of the existing booking, from `search_cost_center_transactions`"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the booking is corrected; mandatory for the audit trail"
+          },
+          "new_cost_center": {
+            "type": "number",
+            "description": "New cost center / Kostenstelle — only if the cost center changes"
+          },
+          "new_account": {
+            "type": "string",
+            "description": "New account — only if the account or its sub-account changes. Notation \"4321\" or \"8400/130\". Without a sub-account it is resolved automatically when the account has exactly one variant (the old sub-account is never carried over); if there are several, pass the full account/sub-account."
+          },
+          "new_amount": {
+            "type": "number",
+            "description": "New amount, in the same sign convention as the original booking (positive = expense/revenue on that account) — only if the amount changes; 0 means the booking was a duplicate and is only reversed"
+          },
+          "new_period": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?$",
+            "description": "New accounting month (YYYY-MM or YYYY-MM-DD) — only if the month changes"
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": [
+          "transaction_id",
+          "reason"
+        ]
+      }
+    },
+    {
+      "name": "list-manual-adjustments",
+      "description": "Lists the tenant's manual correction bookings. status is one of pending, approved, rejected or superseded; period (YYYY-MM or YYYY-MM-DD) restricts the list to one month. Without filters all statuses are returned.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "rejected",
+              "superseded"
+            ],
+            "description": "Filter by status: pending, approved, rejected or superseded"
+          },
+          "period": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?$",
+            "description": "Filter by month (YYYY-MM or YYYY-MM-DD)"
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        }
+      }
+    },
+    {
+      "name": "update-manual-adjustment",
+      "description": "Edits a PENDING manual correction proposal (amount, account, cost center, description, note, period). Approved bookings cannot be edited; they are deleted in the app.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "UUID of the pending proposal"
+          },
+          "account": {
+            "type": "string",
+            "description": "New account, \"4321\" or \"8400/130\". Without a sub-account it is resolved automatically when the account has exactly one variant; otherwise pass the full account/sub-account."
+          },
+          "cost_center": {
+            "type": "number",
+            "description": "New cost center"
+          },
+          "period": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?$",
+            "description": "New month (YYYY-MM or YYYY-MM-DD)"
+          },
+          "amount": {
+            "type": "number",
+            "description": "New amount, in the ledger sign convention: POSITIVE on an expense account books additional expense, POSITIVE on a revenue account books additional revenue. Use a NEGATIVE amount only to REDUCE a booked amount."
+          },
+          "contra_account": {
+            "type": "string",
+            "description": "New contra account, same notation and rules as in propose-manual-adjustment."
+          },
+          "description": {
+            "type": "string",
+            "description": "New booking text"
+          },
+          "note": {
+            "type": "string",
+            "description": "New note"
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "withdraw-manual-adjustment",
+      "description": "Withdraws (deletes) a PENDING manual correction proposal that has not been approved yet. Approved bookings are deleted in the app.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "UUID of the pending proposal to withdraw"
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "get-month-run-status",
+      "description": "Returns the status of a Monatsreporting run (month-end close): its phase plus the number of open anomaly cases, open clarification questions and open follow_up checks (follow_ups_open). period (YYYY-MM) selects the active run of that month (not superseded or failed); without a run for it the answer says so. run_id takes precedence over period; with neither, the most recent run is returned. READ ONLY. A run is started with start-month-run; approving, publishing and closing happen only in the app.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Optional UUID of the run. Takes precedence over period."
+          },
+          "period": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+            "description": "Optional month, YYYY-MM: the active run of that month."
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        }
+      }
+    },
+    {
+      "name": "list-open-anomaly-cases",
+      "description": "Lists the anomaly cases of a Monatsreporting run: view summary (default) gives counts, sums and top cases, view cases lists single cases, filtered and paginated. status: open (default), decided (resolved/dismissed) or all. by_cost_center entries carry hidden (hidden in the app) and are never dropped. Amounts (actual, reference, delta = actual - reference, delta_pct) are taken unchanged from the detection rules; only budget_deviation and mom_outlier carry delta (sign_flip: actual = current, duplicate_suspicion: actual = amount, missing_account: no amount). sum_abs_delta is per kind, never mixed across kinds (null plus cases_without_delta for kinds without delta). commentary is the case note (Reporting-Vermerk): material for the comment of the position while the case is open, the short form of that comment once a person accepts it in the app. The report shows comments (list-comment-status), not case notes. commentary_source: ai = AI review, user = a person, null = older case. A follow_up case checks an earlier watch item: watch holds the original statement and the result (recurred true/false/null; position_missing true = position not assessable this month, which is not \"did not recur\"). Each case carries clarification (open or answered question with context, suggestions, answer) or null; the summary counts open_clarifications and follow_ups. updated_at is the last change of the case, not the decision time.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "UUID of the run"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "decided",
+              "all"
+            ],
+            "description": "open (default): unresolved cases; decided: resolved + dismissed; all: both"
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "cases"
+            ],
+            "description": "summary (default): counts, sums and top cases; cases: single cases, paginated"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "budget_deviation",
+              "mom_outlier",
+              "missing_account",
+              "sign_flip",
+              "duplicate_suspicion",
+              "other",
+              "follow_up"
+            ],
+            "description": "Filter by case kind"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "description": "Filter by severity"
+          },
+          "category": {
+            "type": "string",
+            "description": "Filter by P&L category, name as shown in the app. An ambiguous name is rejected; pnl_label_id then identifies the category."
+          },
+          "pnl_label_id": {
+            "type": "string",
+            "description": "Filter by P&L category id (UUID); use when the category name is ambiguous"
+          },
+          "cost_center": {
+            "type": "number",
+            "description": "Filter by cost center"
+          },
+          "min_abs_delta": {
+            "type": "number",
+            "description": "Only cases with abs(delta) at least this amount (cases without delta are excluded)"
+          },
+          "limit": {
+            "type": "number",
+            "description": "view cases: page size (default 50, silently capped at 200)"
+          },
+          "after_id": {
+            "type": "string",
+            "description": "view cases: cursor, the next_cursor of the previous page"
+          },
+          "top": {
+            "type": "number",
+            "description": "view summary: number of top cases (default 20, max 50)"
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": [
+          "run_id"
+        ]
+      }
+    },
+    {
+      "name": "answer-clarification",
+      "description": "Records the answer to an open clarification question raised for an anomaly case. It does NOT approve any correction (corrections are approved in the app).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clarification_id": {
+            "type": "string",
+            "description": "UUID of the clarification question"
+          },
+          "answer": {
+            "type": "string",
+            "description": "The answer (1–4000 chars)"
+          },
+          "suggestion_id": {
+            "type": "string",
+            "description": "Optional: id of the suggestion of the question (clarification.suggestions[].id) that the answer is based on; the answer text is still required and stored as sent"
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": [
+          "clarification_id",
+          "answer"
+        ]
+      }
+    },
+    {
+      "name": "list-comment-status",
+      "description": "For a Monatsreporting run, lists every P&L position and whether it is commented, has an AI draft, or is still open. Covers P&L lines, summary metrics, cost centers and the total, each with a shareable deeplink and the published/draft comment text (body). Optional filters target_type and state. READ ONLY.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "UUID of the run"
+          },
+          "target_type": {
+            "type": "string",
+            "enum": [
+              "pnl_line",
+              "summary_metric",
+              "cost_center",
+              "total"
+            ],
+            "description": "Optional: only positions of this type"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "commented",
+              "draft",
+              "open"
+            ],
+            "description": "Optional: only positions in this state. Counts refer to the filtered set; total_positions is unfiltered."
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": [
+          "run_id"
+        ]
+      }
+    },
+    {
+      "name": "get-variance-bridge",
+      "description": "Result bridge for a month: EBITDA, EBIT and net income from a comparison value to actual, step by step per P&L category. READ ONLY. compare_to: previous_month, previous_quarter_month, previous_year or budget (plan_id optional, only with budget; default is the active plan of the year of the period, without one the call fails with NO_ACTIVE_BUDGET_PLAN). All amounts are result impact (revenue +, expense -, positive = improves the result; deltas = actual - comparison). start/end come from the computed metrics, the steps from category deltas, check.reconciles proves they add up (on unrounded values). unassigned = result change no category of this metric explains (labels without id or subtotal group, accounts without label); excluded lists what is left out (unlabeled_accounts, labels_without_group) and a warning appears when either is non-empty. rounding_difference = end - (start + steps + other + unassigned) on the rounded figures. Steps carry sort_order (P&L order) and auffaellig; the list is sorted by absolute delta. Small steps (below other_threshold, share of the absolute total change, default 0.05) are collapsed into other with their list.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+            "description": "Month, YYYY-MM"
+          },
+          "compare_to": {
+            "type": "string",
+            "enum": [
+              "previous_month",
+              "previous_quarter_month",
+              "previous_year",
+              "budget"
+            ],
+            "description": "Comparison value"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "UUID of the budget plan; only with compare_to budget. Omitted: active plan of the year"
+          },
+          "other_threshold": {
+            "type": "number",
+            "description": "Share (0..0.5, default 0.05) of the absolute total change below which categories are collapsed into other"
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": [
+          "period",
+          "compare_to"
+        ]
+      }
+    },
+    {
+      "name": "start-month-run",
+      "description": "Starts the Monatsreporting run (month-end close) for a month, only when that month has NO run yet (any status except failed/superseded counts, including signed-off months). Otherwise nothing is written and the existing run is returned with already_exists true, its status and a deeplink, so calling it twice is safe. It never replaces a run; restarting happens only in the app, with confirmation. The month must have booking data, otherwise NO_DATA_FOR_PERIOD is returned and no run is created. Starting normalizes the figures, collects anomaly cases and checks due watch items against them (no approval). Nothing runs in the background afterwards: AI reviews and comment drafts are created only when a person asks for them in the app. Follow-up tools: get-month-run-status, list-open-anomaly-cases.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+            "description": "Month, YYYY-MM"
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": [
+          "period"
+        ]
+      }
+    },
+    {
+      "name": "note-anomaly-case",
+      "description": "Writes the reporting note (Reporting-Vermerk) of an open anomaly case, e.g. \"one-off consulting invoice\". The month report shows explanations, not case notes: once the case is decided in the app, the note becomes material from which the explanation draft of the position is written. It changes ONLY this note, never the case status; deciding a case (resolved/dismissed) happens in the app. A case that already has a note is rejected (CASE_NOTE_EXISTS, existing_note returned) unless replace is true, which overwrites the existing note. Only possible before the figures are approved (run status up to awaiting_approval); from approved on, and for decided cases, the call is rejected. The internal processing note is never touched.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "UUID of the anomaly case"
+          },
+          "note": {
+            "type": "string",
+            "description": "The explanation (1–8000 chars)"
+          },
+          "replace": {
+            "type": "boolean",
+            "description": "Required true to overwrite an existing note; without it the call is rejected and the existing text stays."
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": [
+          "case_id",
+          "note"
+        ]
+      }
+    },
+    {
+      "name": "generate-month-report",
+      "description": "Creates the first report draft of a run whose figures a person has already approved in the app (run status approved). Any other status is rejected with the status named; regenerating an existing report is not possible here (it can mark edited texts for review or drop them) and stays in the app. Fynsight's own AI writes the driver sentences of the headlines and the three summary sentences from the computed figures and the published explanations, so the figures and explanation texts of this period are sent to Fynsight's AI provider (see data flows in the documentation). The result is a DRAFT: it is reviewed, published and signed off in the app. If building the report fails, the run goes to failed (a new run and a new approval are then needed). Returns the deeplink to the report.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "UUID of the run (status approved)"
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": [
+          "run_id"
+        ]
+      }
+    },
+    {
+      "name": "draft-report-comment",
+      "description": "Creates an AI DRAFT explanation (status ai_draft) for a position of the month report. The draft has a short form (`summary`: one sentence saying why the number deviates, no figures) and an optional `detail` (may name single amounts from the material). The material is the position's figures plus the notes and clarification answers of the decided cases of the run that belong to it. Drafts are created only on request (here or by a click in the app), never automatically; list-comment-status shows which positions are still open. A draft is never published automatically: a person reviews and publishes it in the app. The response returns `summary` and `detail`. An existing explanation is never overwritten silently (see replace_published).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "UUID of the run"
+          },
+          "target_type": {
+            "type": "string",
+            "enum": [
+              "pnl_line",
+              "summary_metric",
+              "cost_center",
+              "total"
+            ],
+            "description": "Position type"
+          },
+          "target_key": {
+            "type": "string",
+            "description": "Position key: P&L label (tenant category), metric key (e.g. \"ebitda\"), cost center number, or \"total\"."
+          },
+          "instructions": {
+            "type": "string",
+            "description": "Optional hints for the draft"
+          },
+          "replace_published": {
+            "type": "boolean",
+            "description": "Required true to replace a comment that is already published (approved in the app); without it the call is rejected with COMMENT_PUBLISHED and the published text stays."
+          },
+          "organization_id": {
+            "type": "number",
+            "description": "ID of the organization this call runs in (from list_organizations). Required for tools that change data when you belong to more than one organization. Read tools use the active organization when omitted. Does not change the active organization."
+          }
+        },
+        "required": [
+          "run_id",
+          "target_type",
+          "target_key"
+        ]
+      }
+    },
+    {
+      "name": "list_organizations",
+      "description": "List every organisation the authenticated user is a member of. Each entry reports the user's role, whether the org is a holding (is_holding, derived from its holding entitlement), and which org is currently active for this MCP session (is_active=true). parent_organization_id holds the parent organisation's ID for a child organisation, and null otherwise; parent_relation says what kind of child it is: 'client' (client tenant of a service provider) or 'subsidiary' (subsidiary of a holding), null for an organisation without a parent.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "switch_organization",
+      "description": "Switch the active organisation for subsequent MCP tool calls (e.g. get_periodic_summaries, query_kpis). The user must be a member and the target org must have an active subscription. The switch applies to this MCP client only, for every agent that uses it. Agents that work in parallel should not switch; they pass organization_id with each tool call instead, which runs that single call in the named organisation and leaves the active one unchanged.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "organization_id": {
+            "type": "number",
+            "description": "Tenant ID to switch to. Must appear in list_organizations."
+          }
+        },
+        "required": [
+          "organization_id"
+        ]
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "de.fynsight/datev",
+    "version": "1.0.1",
+    "remoteUrl": "https://mcp.fynsight.de/mcp",
+    "publishedAt": "2026-11-05T21:21:55.594011Z",
+    "fetchedAt": "2026-12-18T07:56:42.491Z",
+    "toolsSha256": "98efea97a381ff84971d42a45ab2d25ee04b45f9da1f8b2ae3a9458398d841b0"
+  }
+}

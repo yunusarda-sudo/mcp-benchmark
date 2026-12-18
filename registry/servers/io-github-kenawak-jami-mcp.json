@@ -1,0 +1,916 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.kenawak/jami-mcp",
+  "title": "Jami",
+  "category": "AI, LLMs & Agents",
+  "description": "Jami creator payouts for your agent: ETB checkouts, orders, payouts, webhooks. Powered by ArifPay.",
+  "repository": "https://github.com/kenawak/jami-mcp",
+  "tools": [
+    {
+      "name": "jami_create_checkout",
+      "description": "Start a checkout and get back how the buyer pays — either for one of the organization's published products, or for ANY amount with no product (\"charge this buyer 1,237 ETB for order #1042\").\n\nBuyers pay in ETB via Telebirr, M-Pesa or CBE Birr; nothing is added on top. In LIVE mode a \"direct\" checkout pushes a real payment prompt to the buyer's phone, so only call this when the user actually wants to charge someone.\n\nWhat to charge:\n  - Product: product_id (p_… token or 24-char id, must be published). amount_minor only for flexible-price (pwyw) products.\n  - Custom amount: omit product_id, pass amount_minor (≥ 100 = 1.00 ETB) and description (what the buyer sees, ≤ 120 chars).\n\nHow to collect it:\n  - Direct push: pass gateway + customer_email + customer_phone. The prompt goes straight to the buyer's phone (kind 'direct').\n  - Payment link: omit gateway. You get a Jami link in checkout_url (kind 'redirect') to send the buyer by SMS/Telegram/email; they pick the method and enter their details there, and can retry a failed attempt until the link expires (30 min). customer_* is optional.\n\nArgs:\n  - customer_email / customer_phone: required for a direct push; optional for a link. Phone like \"251911223344\" or \"0911223344\". Sandbox magic numbers: 251900000001 = instant success, 251900000002 = instant failure.\n  - gateway: 'telebirr' | 'mpesa' | 'cbe'. Omit for a payment link.\n  - amount_minor: integer santim. 123700 = 1,237.00 ETB.\n  - metadata: optional string map (e.g. { \"orderId\": \"1042\" }) stored on the order and sent back on order webhooks.\n\nReturns: { session_id, kind: 'free' | 'redirect' | 'direct', checkout_url, order_id }.\n  - free: completed instantly; order_id is set.\n  - redirect: send the buyer to checkout_url.\n  - direct: the buyer confirms on their phone; call jami_wait_for_checkout next.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "description": "Product token (p_…) or id. Omit for a custom-amount checkout.",
+            "type": "string",
+            "pattern": "^(p_[A-Za-z0-9_-]+|[a-f0-9]{24})$"
+          },
+          "description": {
+            "description": "Custom amount only: what the buyer is paying for, e.g. \"Order #1042\"",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "metadata": {
+            "description": "Your own key/values, returned on order webhooks (max 20 keys)",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 500
+            }
+          },
+          "customer_email": {
+            "description": "Buyer email for the receipt. Required with gateway; optional for a payment link",
+            "type": "string",
+            "format": "email",
+            "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+          },
+          "customer_phone": {
+            "description": "Buyer phone, e.g. \"251911223344\"",
+            "type": "string",
+            "minLength": 9,
+            "maxLength": 16
+          },
+          "customer_name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "customer_external_id": {
+            "description": "Your own user id, stored on the customer record",
+            "type": "string",
+            "maxLength": 200
+          },
+          "gateway": {
+            "description": "Payment method for paid products",
+            "type": "string",
+            "enum": [
+              "telebirr",
+              "mpesa",
+              "cbe"
+            ]
+          },
+          "amount_minor": {
+            "description": "Integer santim. Required for custom amounts (≥ 100) and pay-what-you-want products; ignored for fixed prices",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "checkout_link": {
+            "description": "Checkout link token (cl_…) to attribute this session to",
+            "type": "string",
+            "pattern": "^cl_[A-Za-z0-9_-]+$"
+          },
+          "success_url": {
+            "description": "Where to send the buyer after paying",
+            "type": "string",
+            "format": "uri"
+          },
+          "collected_fields": {
+            "description": "Answers to the product's checkout fields, keyed by field id",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_get_checkout_status",
+      "description": "Check a checkout session once. The server reconciles with the payment provider on every call, so this resolves even when webhooks are late.\n\nArgs:\n  - session_id: from jami_create_checkout.\n\nReturns: { session_id, status: 'open' | 'completed' | 'expired', order_id, order_status, amount_minor, amount, expires_at, failure }.\nWhen status is 'expired', failure.code explains why: payment_rejected · payment_failed · payment_canceled · payment_timed_out · initiate_failed · session_expired.\n\nUse jami_wait_for_checkout instead if you want to block until the buyer finishes.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$",
+            "description": "Checkout session id returned by jami_create_checkout, e.g. \"6710c2e8b1a2f0012ab34cd9\""
+          },
+          "response_format": {
+            "default": "markdown",
+            "description": "'markdown' (default) for a readable summary, 'json' for the full structured payload",
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ]
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_wait_for_checkout",
+      "description": "Poll a checkout session until it's paid or ends, up to timeout_seconds. Reports progress while it waits.\n\nIf the buyer hasn't finished when the timeout hits, this returns status 'open' (not an error) — call it again to keep waiting. Sessions expire 30 minutes after creation.\n\nArgs:\n  - session_id: from jami_create_checkout.\n  - timeout_seconds: 5–300 (default 90). This server waits at most 50s per call.\n  - interval_seconds: 2–30 between polls (default 3).\n\nReturns the same shape as jami_get_checkout_status.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$",
+            "description": "Checkout session id returned by jami_create_checkout, e.g. \"6710c2e8b1a2f0012ab34cd9\""
+          },
+          "timeout_seconds": {
+            "default": 90,
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 300
+          },
+          "interval_seconds": {
+            "default": 3,
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 30
+          },
+          "response_format": {
+            "default": "markdown",
+            "description": "'markdown' (default) for a readable summary, 'json' for the full structured payload",
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ]
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_create_product",
+      "description": "Create a product the organization sells, and get its public Jami page (url) and p_… token. Published by default, so the page and checkouts work immediately.\n\nPricing (can't be changed after creation; the amounts can):\n  - fixed: amount_minor is the price, e.g. 250000 = 2,500.00 ETB.\n  - pwyw (flexible): minimum_amount_minor; each checkout then sends its own amount.\n  - free: no price.\n\nSubscription plans: product_type 'recurring' + pricing_model 'fixed' + billing_interval ('week' | 'month' | 'year') and optional interval_count (default 1; ≤ 52 weeks, ≤ 12 months, 1 year). amount_minor is charged from the payer's Jami wallet every period, 100–1,000,000 santim (1–10,000 ETB). The interval is locked after creation; a new price only applies to new subscribers.\n\nArgs: title (1–120 chars), pricing_model, amount_minor / minimum_amount_minor, product_type? ('one_time' default | 'recurring'), billing_interval?, interval_count?, description?, status? ('published' | 'draft').\n\nReturns: { product_id, token, url, title, status, pricing_model, product_type, billing_interval, interval_count, price }. To charge for a one-time product, call jami_create_checkout with product_id = token (omit gateway for a payment link). For a recurring plan, call jami_create_subscription_link instead.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "pricing_model": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "pwyw",
+              "free"
+            ]
+          },
+          "amount_minor": {
+            "description": "Fixed price in santim",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "minimum_amount_minor": {
+            "description": "Flexible price floor in santim",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 5000
+          },
+          "status": {
+            "default": "published",
+            "type": "string",
+            "enum": [
+              "published",
+              "draft"
+            ]
+          },
+          "product_type": {
+            "default": "one_time",
+            "type": "string",
+            "enum": [
+              "one_time",
+              "recurring"
+            ]
+          },
+          "billing_interval": {
+            "description": "Recurring only: how often the payer's wallet is charged",
+            "type": "string",
+            "enum": [
+              "week",
+              "month",
+              "year"
+            ]
+          },
+          "interval_count": {
+            "description": "Recurring only: periods per charge (default 1), e.g. 3 + month = every 3 months",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 52
+          },
+          "response_format": {
+            "default": "markdown",
+            "description": "'markdown' (default) for a readable summary, 'json' for the full structured payload",
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ]
+          }
+        },
+        "required": [
+          "title",
+          "pricing_model"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_update_product",
+      "description": "Change a product's title, description, status or price amount. The pricing model itself is locked.\n\nArgs: product_id (p_… token or id), and any of: title, description, status ('published' | 'draft' | 'archived' — archived stops new sales), amount_minor (fixed price), minimum_amount_minor (flexible floor).",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "pattern": "^(p_[A-Za-z0-9_-]+|[a-f0-9]{24})$",
+            "description": "Product p_… token or id"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 5000
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "published",
+              "draft",
+              "archived"
+            ]
+          },
+          "amount_minor": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "minimum_amount_minor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "response_format": {
+            "default": "markdown",
+            "description": "'markdown' (default) for a readable summary, 'json' for the full structured payload",
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ]
+          }
+        },
+        "required": [
+          "product_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_get_product",
+      "description": "Fetch one product by its p_… token or id: price, status, its public page url, and for a subscription plan its billing interval.\n\nArgs:\n  - product_id: p_… token or 24-character id.\n\nReturns: { product_id, token, url, title, status, pricing_model, product_type, billing_interval, interval_count, price }.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "pattern": "^(p_[A-Za-z0-9_-]+|[a-f0-9]{24})$",
+            "description": "Product p_… token or id"
+          },
+          "response_format": {
+            "default": "markdown",
+            "description": "'markdown' (default) for a readable summary, 'json' for the full structured payload",
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ]
+          }
+        },
+        "required": [
+          "product_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_list_products",
+      "description": "List the organization's products, newest first.\n\nArgs: status ('published' | 'draft' | 'archived', optional), page (default 1), limit 1–100 (default 20).\n\nReturns: { products: [{ product_id, token, url, title, status, pricing_model, price }], total, page, limit, count, has_more, next_page }.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "published",
+              "draft",
+              "archived"
+            ]
+          },
+          "page": {
+            "default": 1,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "limit": {
+            "default": 20,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "response_format": {
+            "default": "markdown",
+            "description": "'markdown' (default) for a readable summary, 'json' for the full structured payload",
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_create_subscription_link",
+      "description": "Create a hosted subscribe link for a recurring product (a plan made with jami_create_product product_type 'recurring'). Send the link to the payer.\n\nNothing is charged by this call. An API key can only PROPOSE a subscription: the payer opens the link, signs in to Jami, reviews the plan, amount and cadence, and approves with their Jami wallet PIN. Only then is the first period charged from their Jami wallet; Jami renews it every period after that until either side cancels. The link is single use and valid 24 hours.\n\nArgs:\n  - product_id: the recurring product's p_… token or id (must be published).\n  - customer_email: optional, prefills / tags the payer.\n  - customer_external_id: optional, your own user id (≤ 200 chars); it comes back on the subscription and its webhooks, and jami_list_subscriptions can filter by it.\n  - success_url / cancel_url: optional absolute http(s) URLs. success_url gets ?subscription_id=sub_… (and {SUBSCRIPTION_ID} is filled).\n  - metadata: optional string map (≤ 20 keys) copied onto the subscription.\n\nReturns: { checkout_id: 'sc_…', url, expires_at, livemode }. Watch for the subscription.created webhook, or call jami_list_subscriptions, to see the approval.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "pattern": "^(p_[A-Za-z0-9_-]+|[a-f0-9]{24})$",
+            "description": "Recurring product p_… token or id"
+          },
+          "customer_email": {
+            "type": "string",
+            "format": "email",
+            "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+          },
+          "customer_external_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "success_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "cancel_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "metadata": {
+            "description": "Your own key/values, copied onto the subscription (max 20 keys)",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 500
+            }
+          },
+          "response_format": {
+            "default": "markdown",
+            "description": "'markdown' (default) for a readable summary, 'json' for the full structured payload",
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ]
+          }
+        },
+        "required": [
+          "product_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_list_subscriptions",
+      "description": "List the organization's wallet subscriptions, newest first.\n\nArgs:\n  - status: 'active' | 'past_due' | 'canceled' (optional). past_due = a renewal failed and is being retried.\n  - product_id: optional p_… token or id of the plan.\n  - customer_external_id: optional, your own user id passed when the link was created.\n  - page (default 1), limit 1–100 (default 20).\n\nReturns: { subscriptions: [{ subscription_id, status, product_title, amount_minor, cadence, next_charge_at, customer_email, … }], total, page, limit, count, has_more, next_page }.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "past_due",
+              "canceled"
+            ]
+          },
+          "product_id": {
+            "type": "string",
+            "pattern": "^(p_[A-Za-z0-9_-]+|[a-f0-9]{24})$",
+            "description": "Recurring product p_… token or id"
+          },
+          "customer_external_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "page": {
+            "default": 1,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "limit": {
+            "default": 20,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "response_format": {
+            "default": "markdown",
+            "description": "'markdown' (default) for a readable summary, 'json' for the full structured payload",
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_get_subscription",
+      "description": "Fetch one wallet subscription with its newest 24 charges (one per billing period) — use it to see why a renewal failed or when the next one runs.\n\nArgs:\n  - subscription_id: the sub_… id.\n\nReturns: { subscription: { subscription_id, status, amount_minor, cadence, current_period_end, next_charge_at, cancel_at_period_end, cancellation_reason, last_failure, … }, charges: [{ charge_id, sequence, status, amount_minor, failure, order_id, paid_at }] }. Failure codes: insufficient_funds, kyc_required, payer_unavailable, simulated_failure, internal_error.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "pattern": "^(sub_[A-Za-z0-9_-]+|[a-f0-9]{24})$",
+            "description": "Subscription id, e.g. \"sub_9f2kQ…\" from jami_list_subscriptions or a subscription.* webhook"
+          },
+          "response_format": {
+            "default": "markdown",
+            "description": "'markdown' (default) for a readable summary, 'json' for the full structured payload",
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ]
+          }
+        },
+        "required": [
+          "subscription_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_cancel_subscription",
+      "description": "Cancel a wallet subscription so the payer is not charged again. Confirm with the user first — a cancel the payer didn't ask for loses a customer, and there are no refunds.\n\nArgs:\n  - subscription_id: the sub_… id.\n  - at_period_end: default true — no more charges, and it ends at current_period_end (the payer keeps what they paid for). You can undo this kind of cancel before then with jami_resume_subscription. false ends it immediately (a past_due subscription always ends immediately).\n  - confirm: true only after the user approved this cancel. A client that can't show a confirmation prompt (always the case over HTTP) gets the question back first, and nothing changes.\n\nReturns the updated subscription: { subscription_id, status, cancel_at_period_end, ended_at, cancellation_reason, … }. Idempotent: cancelling twice is harmless.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "pattern": "^(sub_[A-Za-z0-9_-]+|[a-f0-9]{24})$",
+            "description": "Subscription id, e.g. \"sub_9f2kQ…\" from jami_list_subscriptions or a subscription.* webhook"
+          },
+          "at_period_end": {
+            "default": true,
+            "type": "boolean"
+          },
+          "confirm": {
+            "description": "Set to true only after the user has approved this exact action. Needed when the client can't show a confirmation prompt (always the case over HTTP); clients that can show one still ask the user.",
+            "type": "boolean"
+          },
+          "response_format": {
+            "default": "markdown",
+            "description": "'markdown' (default) for a readable summary, 'json' for the full structured payload",
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ]
+          }
+        },
+        "required": [
+          "subscription_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_resume_subscription",
+      "description": "Undo a cancel that YOU scheduled (jami_cancel_subscription with at_period_end true), so the subscription keeps renewing at next_charge_at.\n\nOnly works on a cancel the organization scheduled and while the subscription hasn't ended yet. A cancel the customer made can't be undone by the organization (the payer has to subscribe again), and an ended subscription can't be resumed — both return 409 not_allowed.\n\nArgs:\n  - subscription_id: the sub_… id.\n\nReturns the updated subscription: { subscription_id, status, cancel_at_period_end: false, next_charge_at, … }. Idempotent: resuming an already-renewing subscription changes nothing.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "pattern": "^(sub_[A-Za-z0-9_-]+|[a-f0-9]{24})$",
+            "description": "Subscription id, e.g. \"sub_9f2kQ…\" from jami_list_subscriptions or a subscription.* webhook"
+          },
+          "response_format": {
+            "default": "markdown",
+            "description": "'markdown' (default) for a readable summary, 'json' for the full structured payload",
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ]
+          }
+        },
+        "required": [
+          "subscription_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_simulate_subscription_renewal",
+      "description": "Sandbox only: run a subscription's next renewal right now, succeeding or failing, to test subscription.renewed / subscription.payment_failed / subscription.canceled handling without waiting a billing period. No money moves.\n\nRefused with a live (jamidev_live_) token — live renewals only run on schedule.\n\nArgs:\n  - subscription_id: the sub_… id of a sandbox subscription.\n  - outcome: 'success' (default) or 'failure'. Failures follow the real dunning schedule: retries at 1, 3 and 7 days, then the subscription is canceled with cancellation_reason payment_failed.\n\nReturns: { result: 'renewed' | 'retry_scheduled' | 'canceled' | 'skipped' | 'deferred', subscription }.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "pattern": "^(sub_[A-Za-z0-9_-]+|[a-f0-9]{24})$",
+            "description": "Subscription id, e.g. \"sub_9f2kQ…\" from jami_list_subscriptions or a subscription.* webhook"
+          },
+          "outcome": {
+            "default": "success",
+            "type": "string",
+            "enum": [
+              "success",
+              "failure"
+            ]
+          },
+          "response_format": {
+            "default": "markdown",
+            "description": "'markdown' (default) for a readable summary, 'json' for the full structured payload",
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ]
+          }
+        },
+        "required": [
+          "subscription_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_list_orders",
+      "description": "List the organization's orders, newest first, one page at a time.\n\nArgs:\n  - status: 'paid' | 'pending' | 'failed' (optional filter).\n  - page: 1-based page (default 1).\n  - limit: 1–100 per page (default 20).\n\nReturns: { orders: [{ order_id, status, amount_minor, amount, product: { id, title }, customer: { id, email, name }, paid_at, created_at, metadata }], total, page, limit, count, has_more, next_page }.\n\nTo total revenue or find a specific buyer, page through with next_page until has_more is false. Amounts are integer santim (100 = 1.00 ETB); this is what buyers paid, before any withdrawal fee.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "paid",
+              "pending",
+              "failed"
+            ]
+          },
+          "page": {
+            "default": 1,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "limit": {
+            "default": 20,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "response_format": {
+            "default": "markdown",
+            "description": "'markdown' (default) for a readable summary, 'json' for the full structured payload",
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_get_balance",
+      "description": "Get the organization's withdrawable JamiDev earnings — the ceiling on what jami_create_withdrawal can pay out.\n\nReturns: { balance_minor, balance, eligible, currency }.\neligible is false (and balance 0) when the org can't withdraw yet: it's a sandbox org, Developer Mode is off, or KYC isn't approved.\nThe money itself sits in the owner's unified Jami wallet, so a withdrawal can still fail with 402 if that wallet was spent elsewhere.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "response_format": {
+            "default": "markdown",
+            "description": "'markdown' (default) for a readable summary, 'json' for the full structured payload",
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_quote_withdrawal",
+      "description": "Preview what reaches the destination for a withdrawal — offline, no API call, works without a token.\n\nThe JamiDev usage fee (7% unless Jami set a custom rate on the account) and any government tax are cut FROM the amount: you withdraw amount, the account receives net. Rounding is round-half-up per component. The server is authoritative; the real breakdown comes back on the withdrawal.\n\nArgs:\n  - amount_minor: gross santim (min 10000 = 100.00 ETB).\n  - fee_rate / tax_rate: optional overrides (0–1) if you know the account's real rates.\n\nReturns the breakdown plus whether the amount auto-pays (≤ 10,000 ETB) or goes to manual review, and the per-org 100,000 ETB rolling-24h cap.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Gross amount in integer santim — the fee is cut from this. 10000 = 100.00 ETB (the minimum)."
+          },
+          "fee_rate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "tax_rate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "response_format": {
+            "default": "markdown",
+            "description": "'markdown' (default) for a readable summary, 'json' for the full structured payload",
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ]
+          }
+        },
+        "required": [
+          "amount_minor"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_get_withdrawal",
+      "description": "Fetch one withdrawal by id to track it from pending → processing → completed (or rejected).\n\nArgs:\n  - withdrawal_id: from jami_create_withdrawal or jami_list_withdrawals.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "withdrawal_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "response_format": {
+            "default": "markdown",
+            "description": "'markdown' (default) for a readable summary, 'json' for the full structured payload",
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ]
+          }
+        },
+        "required": [
+          "withdrawal_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_list_withdrawals",
+      "description": "List the organization's withdrawals, newest first.\n\nArgs:\n  - status: 'pending' | 'reviewing' | 'approved' | 'rejected' | 'processing' | 'completed' (optional).\n  - page (default 1), limit 1–100 (default 20).\n\nReturns: { withdrawals: [...], total, page, limit, count, has_more, next_page }.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "reviewing",
+              "approved",
+              "rejected",
+              "processing",
+              "completed"
+            ]
+          },
+          "page": {
+            "default": 1,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "limit": {
+            "default": 20,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "response_format": {
+            "default": "markdown",
+            "description": "'markdown' (default) for a readable summary, 'json' for the full structured payload",
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_verify_webhook",
+      "description": "Check whether a webhook delivery is genuine — the same timing-safe HMAC check and replay guard the SDK runs. Use it to debug \"signature mismatch\" errors in a handler.\n\nArgs:\n  - payload: the RAW request body exactly as received (not re-serialized JSON — whitespace matters).\n  - signature: the X-JamiDev-Signature header, \"t=<unix>,v1=<hex>\".\n  - secret: the subscription's webhook secret (defaults to JAMI_WEBHOOK_SECRET).\n  - tolerance_seconds: max age of the timestamp (default 300). Raise it to check an old captured delivery.\n\nReturns: { valid, reason, event_type, event_id, livemode }. An invalid signature is a normal result (valid: false), not an error.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "payload": {
+            "type": "string",
+            "minLength": 2,
+            "description": "Raw request body"
+          },
+          "signature": {
+            "type": "string",
+            "minLength": 5,
+            "description": "X-JamiDev-Signature header value"
+          },
+          "secret": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tolerance_seconds": {
+            "default": 300,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31536000
+          }
+        },
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_create_test_webhook",
+      "description": "Build a correctly signed JamiDev webhook delivery for testing a handler locally — no real event needed.\n\nArgs:\n  - type: 'order.created' | 'order.completed' | 'benefit.granted' | 'checkout.session.expired' | 'withdrawal.paid' | 'withdrawal.failed' | 'subscription.created' | 'subscription.renewed' | 'subscription.payment_failed' | 'subscription.updated' | 'subscription.canceled'.\n  - secret: signing secret (defaults to JAMI_WEBHOOK_SECRET; any string works for a local test).\n  - data: optional fields to merge over the realistic sample payload.\n  - livemode: default false (sandbox).\n\nReturns: { payload, signature, headers, curl } — the exact body and X-JamiDev-Signature to send. Handlers must verify the RAW body and reply 2xx within 10 seconds.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "order.created",
+              "order.completed",
+              "benefit.granted",
+              "checkout.session.expired",
+              "withdrawal.paid",
+              "withdrawal.failed",
+              "subscription.created",
+              "subscription.renewed",
+              "subscription.payment_failed",
+              "subscription.updated",
+              "subscription.canceled"
+            ]
+          },
+          "secret": {
+            "type": "string",
+            "minLength": 1
+          },
+          "data": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "livemode": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_search_docs",
+      "description": "Search the official JamiDev developer docs (https://dev.jami.bio/docs) — the source of truth for integrating Jami payments. Works without an API token.\n\nUse this before writing integration code: SDK usage, REST endpoints, webhooks and signature checks, sandbox magic numbers, Sign in with Jami (OAuth/OIDC), the wallet API, the browser storefront, fees and limits.\n\nArgs:\n  - query: what you need, e.g. \"verify webhook signature express\", \"pay what you want amount\", \"withdrawal fee\".\n  - limit: 1–10 results (default 5).\n\nReturns: { results: [{ title, path, url, snippet }] }. Read a full page with jami_read_doc(path).",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 200
+          },
+          "limit": {
+            "default": 5,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jami_read_doc",
+      "description": "Read one JamiDev docs page as markdown, with every code sample intact.\n\nArgs:\n  - path: a docs path from jami_search_docs, e.g. \"/docs/webhooks\", \"api/checkout\", or a full URL. Use \"/docs\" for the overview.\n  - offset: character offset for long pages (default 0); the result says where to continue.\n\nReturns: { title, url, markdown, offset, next_offset? }.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "offset": {
+            "default": 0,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.kenawak/jami-mcp",
+    "version": "0.4.1",
+    "remoteUrl": "https://mcp.jami.bio/mcp",
+    "publishedAt": "2026-12-17T20:25:31.909829Z",
+    "fetchedAt": "2026-12-18T07:56:42.491Z",
+    "toolsSha256": "33d4a0285bd67642d749e395cff5d391528b4a4d9c0ab59414ad08c15eebf0fa"
+  }
+}
