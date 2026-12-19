@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-14539_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-15099_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -197,16 +197,16 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-12-18 | **golfdata.io golf course data** · `io.golfdata/golf-course-data` | `A` | 93 | 10 | [json](registry/servers/io-golfdata-golf-course-data.json) |
-| 2026-12-18 | **Tziroi.gr** · `gr.tziroi/mcp` | `A+` | 96 | 4 | [json](registry/servers/gr-tziroi-mcp.json) |
-| 2026-12-18 | **Agent Resource Library** · `com.mankatowebsolutions.api/agent-resource-library` | `A` | 90 | 21 | [json](registry/servers/com-mankatowebsolutions-api-agent-resource-library.json) |
-| 2026-12-18 | [**ErgoScan**](https://github.com/ergoscan/mcp) · `io.github.ergoscan/mcp` | `A+` | 95 | 24 | [json](registry/servers/io-github-ergoscan-mcp.json) |
-| 2026-12-18 | **SherryStay** · `com.sherrystay/sherrystay` | `A+` | 95 | 7 | [json](registry/servers/com-sherrystay-sherrystay.json) |
-| 2026-12-18 | **The Charter Desk** · `com.thecharterdesk/yacht-charter` | `B` | 87 | 7 | [json](registry/servers/com-thecharterdesk-yacht-charter.json) |
-| 2026-12-18 | **BION LAB SERVICE Lab Supply** · `com.bionlabservice/lab-supply` | `B` | 87 | 5 | [json](registry/servers/com-bionlabservice-lab-supply.json) |
-| 2026-12-18 | **Yespark** · `fr.yespark/parking` | `A` | 88 | 4 | [json](registry/servers/fr-yespark-parking.json) |
-| 2026-12-18 | **EU Payments Law** · `eu.paymentslaw/legislation` | `C` | 77 | 18 | [json](registry/servers/eu-paymentslaw-legislation.json) |
-| 2026-12-18 | [**XVcache**](https://github.com/xvcache/xvcache) · `io.github.xvcache/xvcache` | `B` | 87 | 16 | [json](registry/servers/io-github-xvcache-xvcache.json) |
+| 2026-12-19 | [**OIYO World Tax, Payroll &amp; Tenancy**](https://github.com/yuli3/api-oiyo) · `io.github.yuli3/oiyo-world` | `A` | 94 | 217 | [json](registry/servers/io-github-yuli3-oiyo-world.json) |
+| 2026-12-19 | [**OIYO Korea Welfare &amp; Benefits**](https://github.com/yuli3/api-oiyo) · `io.github.yuli3/oiyo-welfare` | `A` | 94 | 24 | [json](registry/servers/io-github-yuli3-oiyo-welfare.json) |
+| 2026-12-19 | [**OIYO Korea Calculators**](https://github.com/yuli3/api-oiyo) · `io.github.yuli3/oiyo-calculations` | `A` | 93 | 362 | [json](registry/servers/io-github-yuli3-oiyo-calculations.json) |
+| 2026-12-19 | **Our Form** · `com.gethisform.build/our-form` | `A+` | 96 | 3 | [json](registry/servers/com-gethisform-build-our-form.json) |
+| 2026-12-19 | [**OpenVFX**](https://github.com/open-era/OpenVFX) · `io.github.open-era/openvfx` | `A+` | 96 | 2 | [json](registry/servers/io-github-open-era-openvfx.json) |
+| 2026-12-19 | **Frontier: research impact &amp; USCIS citation benchmarks** · `co.frontierresearch/frontier` | `A` | 90 | 16 | [json](registry/servers/co-frontierresearch-frontier.json) |
+| 2026-12-19 | [**TravelKit Skills MCP**](https://github.com/travelkitdev/mcp) · `dev.travelkit/skills-mcp` | `A` | 93 | 3 | [json](registry/servers/dev-travelkit-skills-mcp.json) |
+| 2026-12-19 | [**TravelKit Itinerary MCP**](https://github.com/travelkitdev/mcp) · `dev.travelkit/itinerary-mcp` | `B` | 82 | 2 | [json](registry/servers/dev-travelkit-itinerary-mcp.json) |
+| 2026-12-19 | [**TravelKit Passenger Rights MCP**](https://github.com/travelkitdev/mcp) · `dev.travelkit/passenger-rights-mcp` | `A+` | 96 | 3 | [json](registry/servers/dev-travelkit-passenger-rights-mcp.json) |
+| 2026-12-19 | [**AssetClaw Markets, Bridge &amp; Trading**](https://github.com/assetclaw-labs/markets-api) · `io.github.sachstoshinakamoto/markets` | `A` | 90 | 15 | [json](registry/servers/io-github-sachstoshinakamoto-markets.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top Synced Servers
@@ -219,21 +219,21 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 | 3 | **Sidetrip Hacker News** · `ai.sidetrip.connect/hackernews` | `A+` | 100 | 5 | 142 | [json](registry/servers/ai-sidetrip-connect-hackernews.json) |
 | 4 | **Sidetrip demo: Less Annoying CRM** · `ai.sidetrip.connect/lacrm` | `A+` | 100 | 2 | 189 | [json](registry/servers/ai-sidetrip-connect-lacrm.json) |
 | 5 | **Akashic \(1892–2026\)** · `app.akashic/elections` | `A+` | 100 | 17 | 288 | [json](registry/servers/app-akashic-elections.json) |
-| 6 | **Iljinlab Almanac \(일진랩 날짜 정보\)** · `app.iljinlab/almanac` | `A+` | 100 | 4 | 129 | [json](registry/servers/app-iljinlab-almanac.json) |
-| 7 | **Lortu community apps** · `app.lortu/comunidad` | `A+` | 100 | 3 | 147 | [json](registry/servers/app-lortu-comunidad.json) |
-| 8 | **Tab Organizer App documentation** · `app.taborganizer/docs` | `A+` | 100 | 4 | 127 | [json](registry/servers/app-taborganizer-docs.json) |
-| 9 | **Crazy Golf Deals** · `au.com.crazygolfdeals/deals` | `A+` | 100 | 3 | 304 | [json](registry/servers/au-com-crazygolfdeals-deals.json) |
-| 10 | **Golfer** · `au.com.golfer/golf` | `A+` | 100 | 4 | 323 | [json](registry/servers/au-com-golfer-golf.json) |
-| 11 | **Thinkery** · `ch.thinkery/thinkery` | `A+` | 100 | 6 | 165 | [json](registry/servers/ch-thinkery-thinkery.json) |
-| 12 | **GoLive Software** · `co.golivesoftware/golivesoftware` | `A+` | 100 | 5 | 131 | [json](registry/servers/co-golivesoftware-golivesoftware.json) |
-| 13 | **DropFlow** · `co.stylecloud.dropflow/mcp` | `A+` | 100 | 5 | 124 | [json](registry/servers/co-stylecloud-dropflow-mcp.json) |
-| 14 | [**3GPP Scout \(pay per call, x402\)**](https://github.com/carrotlabsai/3gpp-scout-mcp) · `com.3gppscout/scout-x402` | `A+` | 100 | 4 | 170 | [json](registry/servers/com-3gppscout-scout-x402.json) |
-| 15 | **エージェント図鑑（医療・介護・保育）** · `com.agentzukan/japan-medical-facilities` | `A+` | 100 | 10 | 151 | [json](registry/servers/com-agentzukan-japan-medical-facilities.json) |
+| 6 | **Chess DNA** · `app.chessdna/chess-dna` | `A+` | 100 | 3 | 141 | [json](registry/servers/app-chessdna-chess-dna.json) |
+| 7 | **Iljinlab Almanac \(일진랩 날짜 정보\)** · `app.iljinlab/almanac` | `A+` | 100 | 4 | 129 | [json](registry/servers/app-iljinlab-almanac.json) |
+| 8 | **Lortu community apps** · `app.lortu/comunidad` | `A+` | 100 | 3 | 147 | [json](registry/servers/app-lortu-comunidad.json) |
+| 9 | **Overseen docs** · `app.overseen/overseen-docs` | `A+` | 100 | 2 | 118 | [json](registry/servers/app-overseen-overseen-docs.json) |
+| 10 | **Tab Organizer App documentation** · `app.taborganizer/docs` | `A+` | 100 | 4 | 127 | [json](registry/servers/app-taborganizer-docs.json) |
+| 11 | **Crazy Golf Deals** · `au.com.crazygolfdeals/deals` | `A+` | 100 | 3 | 304 | [json](registry/servers/au-com-crazygolfdeals-deals.json) |
+| 12 | **Golfer** · `au.com.golfer/golf` | `A+` | 100 | 4 | 323 | [json](registry/servers/au-com-golfer-golf.json) |
+| 13 | **Thinkery** · `ch.thinkery/thinkery` | `A+` | 100 | 6 | 165 | [json](registry/servers/ch-thinkery-thinkery.json) |
+| 14 | **GoLive Software** · `co.golivesoftware/golivesoftware` | `A+` | 100 | 5 | 131 | [json](registry/servers/co-golivesoftware-golivesoftware.json) |
+| 15 | **DropFlow** · `co.stylecloud.dropflow/mcp` | `A+` | 100 | 5 | 124 | [json](registry/servers/co-stylecloud-dropflow-mcp.json) |
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**14539 servers · 181703 tools · last sync 2026-12-18.**
-Last run: 97186 registry entries scanned, 61848 auth-free remote candidates, 918 returned tools, 537 required authentication, 45 failed (probe cap reached).
+**15099 servers · 187279 tools · last sync 2026-12-19.**
+Last run: 98322 registry entries scanned, 62634 auth-free remote candidates, 976 returned tools, 496 required authentication, 28 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 

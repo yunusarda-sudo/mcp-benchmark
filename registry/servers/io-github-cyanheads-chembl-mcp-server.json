@@ -1,0 +1,384 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.cyanheads/chembl-mcp-server",
+  "category": "Developer Tools & DevOps",
+  "description": "Link compounds to protein targets, rank bioactivity, and look up drug mechanisms and indications.",
+  "repository": "https://github.com/cyanheads/chembl-mcp-server",
+  "tools": [
+    {
+      "name": "chembl_search_molecules",
+      "description": "Discovery entry point for compounds. Find by name / ChEMBL ID / InChIKey with the default search_type=name (supply query), run a structure search with search_type exact | similarity | substructure (supply structure as a SMILES), or read a shortlist of known molecule IDs in one call with molecule_chembl_ids (the first 100 distinct are looked up, in the order given; the rest come back in deferred_ids and an ID with no molecule in not_found_ids). At least one of query, structure, or molecule_chembl_ids is required, structure is required for the three structure modes, and molecule_chembl_ids cannot be combined with query or structure. Returns ChEMBL ID, preferred name, canonical SMILES, formula, MW, AlogP, Lipinski violations, QED, max clinical phase, and the family parent_chembl_id on every row; only search_type=similarity adds a Tanimoto similarity percent. Chain molecule_chembl_id into chembl_get_bioactivities or chembl_get_drug_info. A salt often ranks ahead of its parent and carries a small share of the family's measurements, so check parent_chembl_id before chaining. A capped result carries nextCursor — pass it back as cursor with the same filters to read the next page.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "query": {
+            "description": "Search text for search_type=name — a drug name, ChEMBL ID, or InChIKey, e.g. \"imatinib\" or \"CHEMBL25\". A canonical uppercase ChEMBL ID or an InChIKey (any case) resolves to that one record, with or without max_phase_min; a lowercase ChEMBL ID is searched as a name.",
+            "type": "string"
+          },
+          "molecule_chembl_ids": {
+            "description": "ChEMBL molecule IDs to read in one call, e.g. [\"CHEMBL941\", \"CHEMBL553\", \"CHEMBL3353410\"]: up to 1000, any case; an empty list reads as omitted. The first 100 distinct IDs are looked up and returned in the order given; the rest come back in deferred_ids and IDs with no molecule in not_found_ids. max_phase_min applies; search_type, similarity_threshold, limit, and cursor do not, and the notice names each one set. Cannot be combined with query or structure.",
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^\\s*[Cc][Hh][Ee][Mm][Bb][Ll]\\d+\\s*$"
+            }
+          },
+          "structure": {
+            "description": "SMILES string for structure search, e.g. \"CC(=O)Oc1ccccc1C(=O)O\". Required when search_type is exact/similarity/substructure. Sent to ChEMBL unchanged; for substructure, omit the / and \\ E/Z markers (ChEMBL matches none with them).",
+            "type": "string"
+          },
+          "search_type": {
+            "default": "name",
+            "description": "name = text lookup (query); exact = matches ChEMBL's canonical SMILES, so a compound written another way misses, and the notice says what ChEMBL holds with the same connectivity; similarity = Tanimoto ≥ threshold; substructure = contains the structure, but ChEMBL's substructure search matches nothing for a SMILES with E/Z bond-direction markers (/ or \\), so write the substructure without them (the notice gives the marker-free SMILES). All structure modes need `structure`.",
+            "type": "string",
+            "enum": [
+              "name",
+              "exact",
+              "similarity",
+              "substructure"
+            ]
+          },
+          "similarity_threshold": {
+            "default": 70,
+            "description": "Minimum Tanimoto similarity percent for search_type=similarity (40–100; ChEMBL rejects below 40). Every other search_type ignores it, and the notice names a value other than the default 70 as ignored.",
+            "type": "integer",
+            "minimum": 40,
+            "maximum": 100
+          },
+          "max_phase_min": {
+            "description": "Restrict to compounds at or above this max clinical phase, e.g. 4 for drugs that reached approval, withdrawn ones included. Applies to every search_type, to a query that is a ChEMBL ID or InChIKey (checked on its one record), and to molecule_chembl_ids; a compound with no recorded phase never passes, even at 0.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4
+          },
+          "limit": {
+            "description": "Maximum molecules to return, up to 100 — a larger value is served at 100, with a notice saying so. Defaults to the server default (25) when omitted.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "cursor": {
+            "description": "Opaque continuation token from a previous call's nextCursor — resumes where that page ended. Omit for the first page. Re-send the same query/structure/filters that minted it (only limit may change; it sets this page's size); redeeming it against different filters walks a different result set.",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "chembl_get_bioactivities",
+      "description": "Read measurements for a molecule, target, assay, or source document. Supply at least one of molecule_chembl_id (from chembl_search_molecules), target_chembl_id (from chembl_search_targets), assay_chembl_id (from chembl_get_assay or an activity row), or document_chembl_id (from chembl_get_documents, chembl_get_assay, or an activity row). Every supplied ID narrows the same query: a molecule and target read that compound–target pair, and a molecule and document read that compound within one source. A drug's measurements are often split across its salts and other alternate forms, so molecule_chembl_id reads that one form unless include_alternate_forms widens it to the whole family under its parent (a salt's ID included), every view, page, and spill reading the same family. Filter by standard_type (IC50/Ki/EC50/…), minimum potency pchembl_value_min, assay_type, organism, and variant (wild type, or one recorded mutant such as \"T315I\"). Each row carries its activity_comment and data_validity_comment, its assay variant, its source document for citation, its family parent_molecule_chembl_id (merge a drug with its salts on it), ChEMBL's potential_duplicate flag for repeat citations, and its assay format (bao_label). Not every measurement has a derivable pchembl_value, so potency_view picks which side of that split you get: the default \"potency_ranked\" returns the measurements that have one, most potent first (ChEMBL sorts the rest first otherwise, which is why they are not merged), and \"null_potency\" returns exactly the measurements that have none. totalCount is the honest full match count across both views either way. Mixing measurement types (IC50 vs Ki) is a scientific error — set standard_type to compare like with like. A popular target carries tens of thousands of rows: results spill to a DataCanvas table (call chembl_dataframe_describe for its columns, then chembl_dataframe_query for honest aggregates across the staged set), while an inline preview answers the immediate question. Each view stages its own table by default (bioactivities / bioactivities_null_potency), so running both against one canvas_id lets a UNION ALL rebuild the full set; set table_name to stage a call under a name of your own instead, so cohorts from several calls (JAK1 vs JAK2, wild type vs a mutant, IC50 vs Ki) stay side by side on one canvas_id for a JOIN in chembl_dataframe_query. A canvas is minted only when a view spills; pass its canvas_id back and every later non-cursor call re-stages its table (table_name, else its view's default) with its own rows, even when they fit inline or none match, so a successful call never leaves rows from an earlier query under that name, and a spill that fails or is cancelled leaves the earlier table in place. The spill is bounded by a row cap (CHEMBL_MAX_SPILL_ROWS) and a time budget (CHEMBL_SPILL_DEADLINE_MS); when either stops it short of the view, truncated is true, truncated_by names the bound, and the table is a bounded slice, not the complete view. The inline rows are always capped at limit, so compare that against totalCount before treating them as the whole answer. Spilling needs the canvas, which is on unless the server sets CANVAS_PROVIDER_TYPE=none. Whenever a call stages nothing and rows remain past this page — the canvas is off, or the view fit inline with no canvas_id — nextCursor continues the view: pass it back as cursor, with the same filters and potency_view, for the next page. A cursor page is always returned inline and never staged, canvas or not.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "molecule_chembl_id": {
+            "description": "ChEMBL molecule ID (from chembl_search_molecules), e.g. \"CHEMBL941\". One of the required scope IDs. Combines with any target, assay, or document supplied.",
+            "type": "string"
+          },
+          "include_alternate_forms": {
+            "default": false,
+            "description": "Widen molecule_chembl_id to its whole family: the parent it belongs to and every salt and other alternate form ChEMBL files under it (a drug's measurements are often split across them). A salt's ID reaches its parent's family; each row keeps the molecule_chembl_id of the form it was measured on. Requires molecule_chembl_id; combines with every other scope ID and filter. Defaults to false: that one form's measurements only.",
+            "type": "boolean"
+          },
+          "target_chembl_id": {
+            "description": "ChEMBL target ID (from chembl_search_targets), e.g. \"CHEMBL203\". One of the required scope IDs. Combines with any molecule, assay, or document supplied.",
+            "type": "string",
+            "pattern": "^\\s*(?:[Cc][Hh][Ee][Mm][Bb][Ll]\\d+\\s*)?$"
+          },
+          "assay_chembl_id": {
+            "description": "Restrict to one assay, e.g. \"CHEMBL683040\" from chembl_get_assay or an activity row. A scope ID that works alone or combines with any other scope IDs.",
+            "type": "string",
+            "pattern": "^\\s*(?:[Cc][Hh][Ee][Mm][Bb][Ll]\\d+\\s*)?$"
+          },
+          "document_chembl_id": {
+            "description": "Restrict to one source document, e.g. \"CHEMBL1129035\" from chembl_get_documents, an assay, or an activity row. A scope ID that works alone or combines with any other scope IDs.",
+            "type": "string",
+            "pattern": "^\\s*(?:[Cc][Hh][Ee][Mm][Bb][Ll]\\d+\\s*)?$"
+          },
+          "standard_type": {
+            "description": "Restrict to one measurement type, e.g. \"IC50\", \"Ki\", \"EC50\". Matched exactly, case included — ChEMBL records distinct types that differ only by case, such as \"Kd\" and \"KD\". Set this to compare potencies validly.",
+            "type": "string"
+          },
+          "pchembl_value_min": {
+            "description": "Minimum pchembl_value (−log10 molar potency), e.g. 7 keeps sub-100 nM activities. Only valid on the potency_ranked view — the null_potency rows have no pchembl_value to compare against.",
+            "type": "number"
+          },
+          "potency_view": {
+            "description": "Which side of the pchembl_value presence split to retrieve. \"potency_ranked\" (default) returns the measurements that have a derivable pchembl_value, most potent first. \"null_potency\" returns exactly the measurements that have none — the rows the ranked view excludes, otherwise unreachable. The two partition the match set and stage to separate canvas tables.",
+            "default": "potency_ranked",
+            "type": "string",
+            "enum": [
+              "potency_ranked",
+              "null_potency",
+              ""
+            ]
+          },
+          "assay_type": {
+            "description": "Restrict to an assay type code: \"B\" (binding), \"F\" (functional), \"A\" (ADMET), \"T\" (toxicity), \"P\" (physicochemical), \"U\" (unassigned).",
+            "type": "string",
+            "pattern": "^\\s*(?:(?:[Bb]|[Bb][Ii][Nn][Dd][Ii][Nn][Gg]|[Ff]|[Ff][Uu][Nn][Cc][Tt][Ii][Oo][Nn][Aa][Ll]|[Aa]|[Aa][Dd][Mm][Ee]|[Aa][Dd][Mm][Ee][Tt]|[Tt]|[Tt][Oo][Xx][Ii][Cc][Ii][Tt][Yy]|[Pp]|[Pp][Hh][Yy][Ss][Ii][Cc][Oo][Cc][Hh][Ee][Mm][Ii][Cc][Aa][Ll]|[Uu]|[Uu][Nn][Aa][Ss][Ss][Ii][Gg][Nn][Ee][Dd]|[Uu][Nn][Cc][Ll][Aa][Ss][Ss][Ii][Ff][Ii][Ee][Dd])\\s*)?$"
+          },
+          "organism": {
+            "description": "Restrict to a target organism, e.g. \"Homo sapiens\" (case-insensitive exact match).",
+            "type": "string"
+          },
+          "variant": {
+            "description": "Restrict to one assay variant of the target. \"wild_type\" keeps the measurements that record no variant; \"wild type\", \"wild-type\", \"wildtype\", and \"wt\" read the same, in any case. Any other value keeps those whose recorded assay_variant_mutation equals it whole, case-insensitively, with spaces beside \",\" or \"/\" ignored: a substitution (\"T315I\"), a deletion (\"F508del\"), a multi-mutant in the order ChEMBL records it (\"L858R,T790M\"; \"T790M,L858R\" matches nothing, and \"L858R\" alone matches only the single mutant), or \"UNDEFINED MUTATION\" for an unspecified mutant. Read assay_variant_mutation on unfiltered rows for the recorded strings.",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Maximum rows in the inline preview or cursor page, up to 1000 — a larger value is served at 1000, with a notice saying so. Defaults to the server default (25). With the canvas enabled, a view that spills still stages in full whatever the limit; when a call stages nothing, nextCursor reaches the rows past limit.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "canvas_id": {
+            "description": "Optional canvas ID from a prior call to reuse the same canvas. With it, the call re-stages its table (table_name, else the selected potency_view's default) with this call's rows whether they spill, fit inline, or are empty, so a second query into the SAME table name REPLACES (overwrites) its prior rows once it succeeds — it does not append, and a spill that fails or is cancelled leaves them — while every table under another name is left intact, which is what lets both views, or several named cohorts, coexist on one canvas. Omit it and a fresh canvas is minted only if the view spills. Left untouched on a cursor page, which never stages.",
+            "type": "string",
+            "pattern": "^\\s*$|^[A-Za-z0-9_-]{10}$"
+          },
+          "table_name": {
+            "description": "Name to stage this call's table under, so cohorts from several calls sit side by side on one canvas_id and chembl_dataframe_query can JOIN them (e.g. \"jak1_ic50\" and \"jak2_ic50\" for two targets). Letters, digits, and underscores, starting with a letter or underscore, up to 63 characters, not a SQL keyword; trimmed and lowercased (\"Jak1\" stages \"jak1\"). A table already holding that name on the canvas, another cohort's or the default of either view, is replaced when the call succeeds. Omit it (or leave it blank) to stage \"bioactivities\" for potency_ranked and \"bioactivities_null_potency\" for null_potency. Ignored on a cursor page, which never stages.",
+            "type": "string"
+          },
+          "cursor": {
+            "description": "Opaque continuation token from a previous call's nextCursor — resumes the view where that page ended. Omit for the first page. Re-send the same scope IDs, include_alternate_forms, filters, and potency_view that minted it (only limit may change; it sets this page's size); redeeming it against different filters walks a different result set. A cursor page is returned inline and never staged, even with the canvas enabled.",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "chembl_search_targets",
+      "description": "Resolve the ChEMBL target ID for chembl_get_bioactivities. Supply accession (UniProt, e.g. P00533), gene_symbol (an exact component synonym such as EGFR), or query (a substring of the preferred name or a component synonym, or a ChEMBL target ID such as CHEMBL203). With gene_symbol, query narrows by preferred name. Filter further by organism and target_type. Results include target type, organism, component UniProt accessions and gene symbols. Pass nextCursor back as cursor with the same filters to continue.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "query": {
+            "description": "Case-insensitive substring of the preferred name or a component synonym, e.g. \"COX-2\"; pasted Unicode dashes, curly quotes, and non-breaking spaces match as their ASCII forms. With gene_symbol, query matches preferred names only. A ChEMBL target ID in any case, e.g. \"CHEMBL203\", instead matches that one target.",
+            "type": "string"
+          },
+          "accession": {
+            "description": "UniProt accession of a target component, e.g. \"P00533\". The most precise resolver — from the uniprot/protein server.",
+            "type": "string"
+          },
+          "gene_symbol": {
+            "description": "Gene symbol or other recorded component synonym, e.g. \"EGFR\" or \"COX-2\" (case-insensitive exact match).",
+            "type": "string"
+          },
+          "organism": {
+            "description": "Restrict to a source organism by the scientific name ChEMBL records, e.g. \"Homo sapiens\" (case-insensitive exact match) — a common name such as \"human\" matches nothing.",
+            "type": "string"
+          },
+          "target_type": {
+            "description": "Restrict to one target class, named in full, e.g. \"SINGLE PROTEIN\" or \"PROTEIN COMPLEX\" (exact match on the whole class, case-insensitive here) — a partial class such as \"PROTEIN\" matches nothing.",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Maximum targets to return, up to 100 — a larger value is served at 100, with a notice saying so. Defaults to the server default (25) when omitted.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "cursor": {
+            "description": "Opaque continuation token from a previous call's nextCursor — resumes where that page ended. Omit for the first page. Re-send the same accession/gene_symbol/query/filters that minted it (only limit may change; it sets this page's size); redeeming it against different filters walks a different result set.",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "chembl_get_drug_info",
+      "description": "Drug pharmacology from ChEMBL: mechanisms of action and their targets, indications and their phases, withdrawal and boxed-warning records, and the sources ChEMBL cites for each. The molecule_chembl_id can identify the parent, a salt, or another alternate form. Both flags and every list cover the family under parent_molecule_chembl_id, including isotope-labelled forms. max_phase and first_approval describe the queried form. Withdrawn drugs retain phase 4; read withdrawn and warnings for market status. Set indication_phase_min to filter indication rows before merging by MeSH/EFO pair. Each indication keeps the contributing forms, their own phases, and distinct references. A mechanism's target_chembl_id chains into chembl_get_bioactivities. Set sections to return only some of the three lists; a list left out is counted, not read. Set include_family_forms to also list the member forms of the family (the parent, salts, stereoisomers, and deuterated or radiolabelled analogs) with the own phase, approval year, and flags of each. Each list marks its retrieval state: \"complete\" covers the selected rows, \"truncated\" hit the page cap or was left out by sections, and \"failed\" leaves the list and its count unknown; see the matching *_failure.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "indication_phase_min": {
+            "description": "Minimum recorded phase for indication rows, from −1 to 4 (4 = approved, 0.5 = early phase 1). Applied before rows merge. Omit for all indications.",
+            "type": "number",
+            "minimum": -1,
+            "maximum": 4
+          },
+          "include_family_forms": {
+            "description": "Set true to also list the drug's family forms (the parent, its salts, stereoisomers, and deuterated or radiolabelled analogs) in family_forms, each at its own ID, name, phase, first-approval year, and flags, with family_forms_status, family_forms_total_count, and family_forms_failure. Default false: none of those four keys appears. Costs no extra request.",
+            "type": "boolean"
+          },
+          "molecule_chembl_id": {
+            "description": "ChEMBL molecule ID (from chembl_search_molecules), e.g. \"CHEMBL939\" for gefitinib, or the molecule's standard InChIKey, e.g. \"XGALLCVXEZPNRQ-UHFFFAOYSA-N\". A salt or other alternate form answers with its parent's family, the same as the parent.",
+            "type": "string",
+            "minLength": 1
+          },
+          "sections": {
+            "description": "The lists to return, e.g. [\"mechanisms\"]: any of \"mechanisms\", \"indications\", and \"warnings\". Omit for all three. A list left out is counted, not read: its array comes back empty, \"truncated\" at the rows ChEMBL records for it, or \"complete\" when it records none. The header, withdrawn and black_box_warning included, is the same whatever this selects.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "mechanisms",
+                "indications",
+                "warnings"
+              ]
+            }
+          }
+        },
+        "required": [
+          "molecule_chembl_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "chembl_search_drugs",
+      "description": "Find drugs and clinical candidates with a curated mechanism for a target, a recorded indication for a disease, or both in the same molecule family. Supply a target from chembl_search_targets, a disease term or ontology ID, or both. ChEMBL can file a mechanism on a protein complex or family rather than on the single protein, so to cover a protein, pass every target chembl_search_targets returns for its UniProt accession in target_chembl_ids (the first 100 distinct are searched). Each result represents a source record or matching pair, so a family may appear several times. Use parent_molecule_chembl_id with chembl_get_drug_info for warnings, cited evidence and withdrawal status.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "target_chembl_id": {
+            "description": "Target with a recorded drug mechanism, e.g. CHEMBL1862.",
+            "type": "string",
+            "pattern": "^\\s*(?:[Cc][Hh][Ee][Mm][Bb][Ll]\\d+\\s*)?$"
+          },
+          "target_chembl_ids": {
+            "description": "Targets searched as one set with target_chembl_id, e.g. [\"CHEMBL1962\", \"CHEMBL2093872\"]: a protein's single-protein target and the complexes and families that contain it, as chembl_search_targets lists them for its UniProt accession. Up to 1000, any case; an empty list reads as omitted. The first 100 distinct are searched and the rest come back in deferred_target_ids.",
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^\\s*[Cc][Hh][Ee][Mm][Bb][Ll]\\d+\\s*$"
+            }
+          },
+          "indication": {
+            "description": "Case-insensitive substring of a MeSH heading or EFO term, or an exact disease identifier such as D015464, MESH:D015464, or EFO:0000339. Pasted Unicode dashes, curly quotes, and non-breaking spaces match as their ASCII forms.",
+            "type": "string"
+          },
+          "max_phase_min": {
+            "description": "Minimum phase for each selected record. Phase 4 includes drugs withdrawn after approval.",
+            "type": "number",
+            "minimum": -1,
+            "maximum": 4
+          },
+          "limit": {
+            "description": "Maximum evidence rows this page, up to 100.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "cursor": {
+            "description": "Continuation from nextCursor. Resend the same target, indication and phase floor.",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "chembl_get_assay",
+      "description": "Assay provenance behind bioactivity rows, for one assay or a shortlist in one call: description, type (binding / functional / ADMET / toxicity), BioAssay Ontology format (single protein, cell-based, organism-based, …), the target it measures, organism, cell type, tissue, strain, source document, and ChEMBL's 0–9 confidence score (9 = direct single protein target, lower = homologous, complex, or non-protein targets, 0 = no target assigned yet). Supply assay_chembl_ids from chembl_get_bioactivities rows: the first 100 distinct IDs are looked up and returned in the order given, the rest come back in deferred_ids to pass again, and an ID with no assay record (a compound or target ID included) is listed in not_found_ids rather than failing the call. Call this to judge whether measurements are comparable before ranking them together. Pass the returned assay_chembl_id to chembl_get_bioactivities to read the measurements in that assay.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "assay_chembl_ids": {
+            "minItems": 1,
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^\\s*[Cc][Hh][Ee][Mm][Bb][Ll]\\d+\\s*$"
+            },
+            "description": "ChEMBL assay IDs from bioactivity rows' assay_chembl_id, e.g. [\"CHEMBL674637\", \"CHEMBL3877213\"]: 1–1000, any case. The first 100 distinct IDs are looked up; the rest come back in deferred_ids."
+          }
+        },
+        "required": [
+          "assay_chembl_ids"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "chembl_get_documents",
+      "description": "The publication, patent, or deposited dataset behind ChEMBL document IDs, for one document or a shortlist in one call: type, title, authors, journal, year, volume, issue, pages, PubMed ID, DOI, and patent number. Supply document_chembl_ids from the document_chembl_id of chembl_get_bioactivities rows or chembl_get_assay records: the first 100 distinct IDs are looked up and returned in the order given, the rest come back in deferred_ids to pass again, and an ID with no document record (a compound, target, or assay ID included) is listed in not_found_ids rather than failing the call. Call this to cite a measurement; a pubmed_id or doi chains to a PubMed or Crossref server for the abstract. Pass the returned document_chembl_id to chembl_get_bioactivities to read the measurements from that source.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "document_chembl_ids": {
+            "minItems": 1,
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^\\s*[Cc][Hh][Ee][Mm][Bb][Ll]\\d+\\s*$"
+            },
+            "description": "ChEMBL document IDs from the document_chembl_id of bioactivity rows or assay records, e.g. [\"CHEMBL3351701\", \"CHEMBL1240298\"]: 1–1000, any case. The first 100 distinct IDs are looked up; the rest come back in deferred_ids."
+          }
+        },
+        "required": [
+          "document_chembl_ids"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "chembl_dataframe_query",
+      "description": "Run a read-only SQL SELECT over the bioactivity rows chembl_get_bioactivities staged on a canvas — rank, group, dedupe, and aggregate across the FULL set, not the inline preview. Reference each staged table by the name chembl_get_bioactivities returned — the table_name the call set, else bioactivities for its potency_ranked view and bioactivities_null_potency for null_potency; calls staged under different table_name values on one canvas hold separate cohorts a single query can JOIN; discover the staged tables and their columns with chembl_dataframe_describe. Compute honest aggregates here (e.g. SELECT parent_molecule_chembl_id, MEDIAN(pchembl_value) AS med FROM bioactivities WHERE standard_type = 'IC50' AND potential_duplicate IS NOT TRUE GROUP BY 1 ORDER BY 2 DESC, which merges a drug with its salts and drops likely repeat citations). Every row the SQL returns comes back on both structuredContent and content[], so bound the result in the SQL itself: project only the columns you need and set a LIMIT. truncated is true when the result exceeded the canvas row cap; page past it with ORDER BY a unique column (e.g. activity_id) and LIMIT/OFFSET written into the query, in place of any LIMIT it already has — offsets reach rows beyond the cap. Unavailable when the server sets CANVAS_PROVIDER_TYPE=none.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "canvas_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{10}$",
+            "description": "Canvas ID returned by chembl_get_bioactivities — non-null whenever that call staged a table."
+          },
+          "sql": {
+            "type": "string",
+            "description": "A read-only SELECT against the staged tables. Reference tables by the names chembl_get_bioactivities returned."
+          }
+        },
+        "required": [
+          "canvas_id",
+          "sql"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "chembl_dataframe_describe",
+      "description": "List the tables and columns staged on a canvas by chembl_get_bioactivities — inspect before calling chembl_dataframe_query to write correct SQL. Returns each table with its row count, kind (table | view), and column names + types. Unavailable when the server sets CANVAS_PROVIDER_TYPE=none.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "canvas_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{10}$",
+            "description": "Canvas ID returned by chembl_get_bioactivities — non-null whenever that call staged a table."
+          }
+        },
+        "required": [
+          "canvas_id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.cyanheads/chembl-mcp-server",
+    "version": "0.7.3",
+    "remoteUrl": "https://chembl.caseyjhand.com/mcp",
+    "publishedAt": "2026-12-18T15:17:22.179469Z",
+    "fetchedAt": "2026-12-19T07:40:03.394Z",
+    "toolsSha256": "67b820bcf4a7f14e3122826e23ff9214240f837ed7bcc46c4dbd59dcd576eeca"
+  }
+}

@@ -1,0 +1,457 @@
+{
+  "$schema": "../schema.json",
+  "name": "cn.kindlemusic/kindlemusic",
+  "title": "Kindle Music",
+  "category": "Social, Media & Knowledge",
+  "description": "Anonymous music search for ads, films and games. Share picks with website confirmation.",
+  "tools": [
+    {
+      "name": "km_vocabulary",
+      "description": "列出曲库全部可用的筛选值（流派/情绪/乐器/速度/适用场景/厂牌）。\nLists every filterable facet value in the catalog (genre, mood, instrumentation, tempo, music-for, label).\n\n何时用 / When: 在 km_search 里使用任何 include*/exclude* 筛选之前，先用本工具确认取值。\nCall this BEFORE using any include*/exclude* filter in km_search.\n\n入参 / Args: field（可选，facet 字段名子串，如 \"genre\"/\"mood\"/\"library\"）；query（可选，对取值与中文名做不区分大小写的子串过滤，中文也能查，如 query=\"悲伤\"）。\n\n返回 / Returns: 每个 facet 字段的 { param, values }，values 里每项是 { value, labelZh, count }。param 就是 km_search 里该字段对应的入参名。\n顶层另有 labels[]：320 个厂牌的 { library_name, library_type, company, album_count, track_count }，可用来判断某个厂牌值不值得单独收窄。\n⚠️ value 必须**原样**回填到 km_search，不要翻译、改大小写或去掉 \"Parent;Leaf\" 里的分号；改动过的值一律匹配不上。labelZh 只供你把中文 brief 映射到 canonical 值，不要回填。\ncount 用来防过度收窄：候选值 count < 200 时考虑放宽或换父级（例：`sad` 有 8.6 万首，而叶子 `sad;breakup` 只有 38 首，直接用叶子会把结果掐死）。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string",
+            "description": "Substring of a facet field name, e.g. \"genre\", \"mood\", \"instrumentation\", \"library\"."
+          },
+          "query": {
+            "type": "string",
+            "description": "Case-insensitive substring filter applied to the facet values and their Chinese labels."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "km_search",
+      "description": "在 Kindle Music 正版曲库里检索曲目或专辑，支持关键词、facet 筛选、BPM 与时长区间。\nSearches the Kindle Music production-music catalog: keyword + facet filters + bpm/duration ranges.\n检索文本用 keyword，检索模式用 searchField（如 {\"keyword\":\"piano\",\"searchField\":\"keywords\"}）。未知字段会报错；允许空条件或仅筛选。\nUse keyword for query text and searchField for search mode. Unknown fields are rejected; empty or filter-only queries are allowed.\n\nsearchField 怎么选 / Choosing searchField:\n- keywords：关键词匹配，默认值。多个词之间是 OR、按命中词数排序，所以加不同维度的词（用途 + 情绪 + 乐器）比堆近义词有用；英文加双引号是短语匹配（\"epic trailer\"）。不要写 AND/OR/NOT；开头的 -term 按字面匹配，不表示排除。\n  剧情词和抽象词（逆袭、对峙、回忆、高级感）曲库标签里很少出现，会把排序带偏：先翻译成情绪 / 乐器 / 速度这类音乐描述再检索。\n  expand=\"fast\"：中文按词翻译 + 同义扩展（结果稳定，同一个词每次扩成一样）；expand=\"deep\"：映射到曲库标准词，召回更窄、最慢约 1 分钟。不带 expand 时 keyword 必须是英文。\n  带 expand 时中文否定从句（不要X / 去掉X / 避免X）会从 keyword 里剥离并映射成 exclude（「不要太X」这类程度否定映射成降权），一次最多 3 条，结果见 derivedNegations。\n- ai：一句自然语言描述（可中文），后端整句理解改写后检索，结果看前排而不是总数。一两个词的需求用 keywords 更好。\n- semantic：text→audio 语义检索（英文效果最好），适合\"听感\"类描述；不可用或 0 结果时自动降级 ai。\n- track：按英文原曲名查（去掉前导序号与扩展名，中文译名搜不到）。album：按专辑编号/名查，编号不区分大小写、连字符、空格与前导零。\n- lyrics：按歌词查（可中文）。composer：按作曲者查（只能英文）。\n- 手里是下载文件名、UPM 链接、本站链接或 PUC-045 这类编号时，先用 km_resolve 定位，不要拿它当关键词。\n\n⚠️ 硬约束 / Hard constraint: searchField=keywords（未带 expand）或 composer 时 keyword 只能是英文。\nPassing Chinese with searchField=composer, or with keywords and no expand, is rejected up front (Solr matches literally → zero hits).\n\n否定 / Negation:\n- keywords：英文的 no / without X 不会被识别（反而把 X 当正向词召回），用 exclude*；中文否定需带 expand（见上）。客户的硬性排除任何模式都用 exclude* 兜底。\n- ai：直接写进句子（不要/无/别/去掉/避免 X，no/not/without X），一次最多 4 项；「不要太X」只让 X 往后排不去掉；排除后 0 结果会自动放宽。\n  响应里的 derivedNegations 说明每条否定被映射成了哪个 facet 值、是否被放宽——交付前核对它。\n\ninclude*/exclude* 的取值必须先用 km_vocabulary 取，并原样回填。同一维度多个值是 AND（includeLabels / includeAlbums 例外，是 OR）；exclude* 命中任一即排除。\n关键词不匹配厂牌名，按厂牌收窄用 includeLabels。\npartition：independent = 网站「独立精选」分区，universal = 「环球UPM」分区；不传 = 两个分区合并检索（网站精选站默认只显示独立精选）。\nbpmMin/bpmMax 与 durationMin/durationMax（秒）必须成对给出。\n\nfields 怎么选 / Choosing fields:\n- slim（默认）：每首 25 个字段（含 track_number、四维标签 + 中英文描述 + 可播放的 url），够直接做精排与交付。pageSize 上限 50。\n- compact：每首只回 10 个字段（id / album_code / track_number / track_title / track_version / track_bpm / track_duration / library_name / library_type / web_url），pageSize 上限放宽到 200。\ncompact 粗筛后用 km_get_tracks 按 ID 补详情。固定时长项目用 km_fit_to_duration。maxPerAlbum 限每页同专辑数量，定向专辑跳过。includeVersionSummary、musicalKey 和 prefer* 需 agent:search，每页最多 20 首，按本页原文线索筛选或排序，非全库统计。search_url 仅复现基础搜索。\n\n⚠️ BPM 半速口径 / Half-time BPM: 本曲库 55/60 与 110/120 常常是同一个脉冲的两种记法（标注方按半速还是双速记没有统一）。\n在架主曲落在 60–90 BPM 的有 12.6 万首，一刀切 bpmMin=95,bpmMax=125 会静默漏掉一大片听感完全对的曲子。\n按 BPM 收窄时要把半速区间也检索一遍再合并，否则会漏召回。\n\n返回 / Returns: { total, appliedSearchField, searchId, fields, tracks[]（字段集见 fields，含可直接打开的 web_url）, search_url（C 端复现本次检索的链接）}。\n有扩展时另带 ai_keyword / expanded（实际检索用的英文词）；有否定时带 derivedNegations。\ntranslation_failed:true 表示中文扩展失败、按空结果返回，不代表曲库里没有：换英文或改 searchField=ai 重试。\nai / lyrics / expand 受后端每日 LLM 配额；超额时返回 llmQuotaExceeded:true 且 appliedSearchField 降级为 keywords。\n\n返回的 track_url 仅供试听/临时分析，见 audioNotice。\nReturned track_url values are for audition / temporary analysis only; see audioNotice.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "keyword": {
+            "type": "string",
+            "description": "Query text. MUST be English for composer, and for keywords unless expand is set."
+          },
+          "searchField": {
+            "type": "string",
+            "enum": [
+              "keywords",
+              "ai",
+              "semantic",
+              "album",
+              "track",
+              "lyrics",
+              "composer"
+            ],
+            "description": "Default \"keywords\". Use \"ai\" for natural-language / Chinese briefs."
+          },
+          "expand": {
+            "type": "string",
+            "enum": [
+              "fast",
+              "deep"
+            ],
+            "description": "keywords mode only. \"fast\": translate + expand Chinese per word. \"deep\": map to canonical catalog terms (narrower, up to ~1 min)."
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "tracks",
+              "albums"
+            ],
+            "description": "Default \"tracks\"."
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "relevance",
+              "newest",
+              "oldest",
+              "duration"
+            ]
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "1-based page number, default 1."
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Default 20. Clamped to 50 with fields=\"slim\", to 200 with fields=\"compact\". Version summary, key or preferences cap either mode at 20."
+          },
+          "fields": {
+            "type": "string",
+            "enum": [
+              "slim",
+              "compact"
+            ],
+            "description": "Track field set. Default \"slim\" (25 fields). \"compact\" has 10 base fields plus requested enrichment fields."
+          },
+          "bpmMin": {
+            "type": "integer",
+            "description": "Give together with bpmMax."
+          },
+          "bpmMax": {
+            "type": "integer"
+          },
+          "durationMin": {
+            "type": "integer",
+            "description": "Seconds. Give together with durationMax."
+          },
+          "durationMax": {
+            "type": "integer"
+          },
+          "libraryType": {
+            "type": "string",
+            "description": "e.g. \"production\" | \"trailer\" | \"promotion\"."
+          },
+          "partition": {
+            "type": "string",
+            "enum": [
+              "independent",
+              "universal"
+            ],
+            "description": "Site partition: \"independent\" (独立精选) or \"universal\" (环球UPM). Omit to search both."
+          },
+          "withFacets": {
+            "type": "boolean",
+            "description": "Also return facet counts for the current result set (slower). Default false."
+          },
+          "includeLabels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "includeLabels: facet values copied verbatim from km_vocabulary (\"Parent\" or \"Parent;Leaf\")."
+          },
+          "excludeLabels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "excludeLabels: facet values copied verbatim from km_vocabulary (\"Parent\" or \"Parent;Leaf\")."
+          },
+          "includeAlbums": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "includeAlbums: facet values copied verbatim from km_vocabulary (\"Parent\" or \"Parent;Leaf\")."
+          },
+          "excludeAlbums": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "excludeAlbums: facet values copied verbatim from km_vocabulary (\"Parent\" or \"Parent;Leaf\")."
+          },
+          "includeInstrumentation": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "includeInstrumentation: facet values copied verbatim from km_vocabulary (\"Parent\" or \"Parent;Leaf\")."
+          },
+          "excludeInstrumentation": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "excludeInstrumentation: facet values copied verbatim from km_vocabulary (\"Parent\" or \"Parent;Leaf\")."
+          },
+          "includeTempo": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "includeTempo: facet values copied verbatim from km_vocabulary (\"Parent\" or \"Parent;Leaf\")."
+          },
+          "excludeTempo": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "excludeTempo: facet values copied verbatim from km_vocabulary (\"Parent\" or \"Parent;Leaf\")."
+          },
+          "includeGenre": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "includeGenre: facet values copied verbatim from km_vocabulary (\"Parent\" or \"Parent;Leaf\")."
+          },
+          "excludeGenre": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "excludeGenre: facet values copied verbatim from km_vocabulary (\"Parent\" or \"Parent;Leaf\")."
+          },
+          "includeMood": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "includeMood: facet values copied verbatim from km_vocabulary (\"Parent\" or \"Parent;Leaf\")."
+          },
+          "excludeMood": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "excludeMood: facet values copied verbatim from km_vocabulary (\"Parent\" or \"Parent;Leaf\")."
+          },
+          "includeMusicFor": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "includeMusicFor: facet values copied verbatim from km_vocabulary (\"Parent\" or \"Parent;Leaf\")."
+          },
+          "excludeMusicFor": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "excludeMusicFor: facet values copied verbatim from km_vocabulary (\"Parent\" or \"Parent;Leaf\")."
+          },
+          "maxPerAlbum": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "description": "Per result page. Ignored for targeted albums."
+          },
+          "musicalKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 30,
+            "description": "Exact catalog key, e.g. Cm. Missing keys are excluded."
+          },
+          "preferVoiceOver": {
+            "type": "boolean"
+          },
+          "preferEnergy": {
+            "type": "string",
+            "enum": [
+              "building",
+              "steady",
+              "high",
+              "low"
+            ]
+          },
+          "preferEnding": {
+            "type": "string",
+            "enum": [
+              "resolved",
+              "unresolved",
+              "fade"
+            ]
+          },
+          "includeVersionSummary": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "km_track_versions",
+      "description": "列出同一首曲子的全部剪辑版本（Full Length / 60 Sec / 30 Sec / 20 Sec / 15 Sec 等）。\nLists every cutdown version of one track (Full Length / 60 Sec / 30 Sec / 20 Sec / 15 Sec …).\n\n用 id 传任意主版、分轨或剪辑版 ID（需 agent:search），或沿用 albumCode + 主曲 trackNumber + libraryType。两种方式互斥。\n按时长降序返回 versions，含 isMain、kind、nominalSeconds、instrument、vocals。Backing Vocals Only 仍有人声。unknown/conflict 需复核。\n按时长找新曲用 km_fit_to_duration。交付清单用选定版本 id。按 ID 查只返回元数据。\n\n返回的 track_url 仅供试听/临时分析，见 audioNotice。\nReturned track_url values are for audition / temporary analysis only; see audioNotice.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,9}$"
+              },
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0
+              }
+            ]
+          },
+          "albumCode": {
+            "type": "string"
+          },
+          "trackNumber": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "libraryType": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "km_resolve",
+      "description": "把用户手里的下载文件名、UPM 链接、本站链接（专辑 / 厂牌 / 选曲清单 / 歌单 / 搜索结果页）、外站链接或带连字符的专辑编号，定位成下一步可用的对象。\nResolves a download filename, UPM link, kindlemusic.cn link (album / label / pick list / playlist / search page), other web link or hyphenated album code into something the other km_* tools can act on.\n\n何时用 / When: 用户贴的是 KM_PUC045_TK003_xxx.mp3、universalproductionmusic.com 链接、www.kindlemusic.cn/… 链接或 PUC-045 这类编号时，先调本工具；不要把它们当关键词丢进 km_search（会零结果）。\n\n返回 / Returns: { q, resolved }。resolved 为 null 表示认不出或库里没有。按 kind 接下一步：\n- kind=\"track\"，source 为 upm / filename（文件名 / UPM 链接）：{ albumCode, trackNumber（主曲曲号）, trackIdentity, trackTitle, albumTitle }。剪辑版文件名一律映射到主版本；接着用 km_track_versions(albumCode, trackNumber) 取全部版本，或 km_search(searchField=\"album\", keyword=albumCode) 拿曲目 id。\n- kind=\"album\"，source=\"code\"（编号）：{ albumCode, albumTitle }。接着用 km_search(searchField=\"album\", keyword=albumCode)。\n- source=\"site\"（本站链接）：\n  - kind=\"track\" 带 trackId：用 km_track_versions(id) 取主曲及同曲版本，主曲 ID 可喂 km_similar_by_track；带 trackNumber（专辑页 ?trackNumber=）：可直接喂 km_track_versions(albumCode, trackNumber)。\n  - kind=\"album\"：{ albumCode, trackId:null }，同上接 km_search(searchField=\"album\")。\n  - kind=\"label\"：{ includeLabels:[厂牌名] }，原样放进 km_search 的 includeLabels 按厂牌收窄。\n  - kind=\"resultSet\"：{ code }，选曲清单（/picks/<code>），用 km_get_result_set(code) 读回。\n  - kind=\"playlist\"：{ playlistId } 或 { shareType, shareCode }，网站歌单 / 歌单分享链接，MCP 没有读取歌单的工具，请让用户在网站打开，或说出想要的风格改用 km_search。\n  - kind=\"search\"：{ tier, args }，网站搜索结果页的条件已还原成 km_search 入参，原样传给 km_search 即可复现用户看到的那次检索。\n  - kind=\"page\"：本站首页 / 列表页 / 场景页 / 指南，没有可直接检索的对象。\n- kind=\"keywords\"，source=\"slug\"（外站链接、或本站认不出的路径）：{ keyword }，取自链接里的搜索参数或最后一段路径；可作为 km_search 的关键词（含中文时带 expand=\"fast\"，或改用 searchField=\"ai\"）。视频网站链接通常取不出曲名，有参考音频请走 km_similar_by_audio。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "The filename, link or album code exactly as the user gave it."
+          }
+        },
+        "required": [
+          "q"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "km_similar_by_track",
+      "description": "以曲库里一首已有曲目为锚点，找音频听感相似的曲目（向量检索，不是关键词）。\nAudio-similarity search anchored on an existing catalog track (vector search, not keywords).\n\n何时用 / When: 用户说\"再来一些像这首的\"，或你已经命中一首合适的曲目、想扩出一组候选时。\n接力用法：对\"七八分像\"的曲目取相似 → 挑出更像的一首再取相似，两三轮通常就能逼近目标。\n\n入参 / Args: id = km_search 返回的曲目 id（不是 track_identity），须是主版本。limit 默认 12，上限 50。\n不认 partition（独立精选 / 环球UPM 分区）；要按 BPM / 时长 / 标签收窄，拿结果在本地筛。\n返回 / Returns: { searchId, total, tracks[] }，曲目字段与 km_search 一致。\n\n返回的 track_url 仅供试听/临时分析，见 audioNotice。\nReturned track_url values are for audition / temporary analysis only; see audioNotice.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "description": "Track id as returned by km_search (field \"id\")."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Default 12, clamped to 50."
+          },
+          "libraryType": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "km_get_result_set",
+      "description": "按 code 读回一份已发布的选曲清单（含分段、曲目与每首的状态）。\nReads back a published pick list by its code, including sections, tracks and each track status.\n\n何时用 / When: 用户要在既有清单上继续增删改，或要确认清单里的曲目是否仍在架。\n返回 / Returns: 清单全文；已过期或已撤销时 sections 为空数组（看 expired / revoked 字段）。\n\n返回的 track_url 仅供试听/临时分析，见 audioNotice。\nReturned track_url values are for audition / temporary analysis only; see audioNotice.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The pick-list code returned by km_create_result_set."
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "km_prepare_pick_list",
+      "description": "仅当用户明确要求生成或分享已有候选清单时使用。无需配置连接器或 OAuth。跨 MCP 会话保留原曲目顺序和 searchIds，不重复搜索。用户说“已确认”时查原任务，不重新创建。\n只向用户展示完整 confirmUrl（保留 # 后的内容），请用户在网站登录或注册后亲自确认。不可代为确认。此时清单尚未发布。\nOnly for explicitly requested sharing. An “already confirmed” reply belongs to the original task; use km_pick_list_status instead of preparing again. Show the full confirmUrl only to the requester. The requester must sign in or register and confirm personally; the list is not published yet.\n调用 km_prepare_pick_list 前先安排安全的跨轮次存储。优先客户端原生私密会话存储或系统密钥库，将 pollToken 和 expiresAt 绑定当前用户、客户端对话与任务，限本任务使用；MCP 传输会话更换不改变该绑定。\n具备安全存储能力的命令型客户端可以在本机当前用户专属、限制访问权限且不在项目或同步目录内的私密存储短期保存；支持跨轮次保活命令时，可让原进程仅在内存中保存凭据，等待用户下一轮明确触发查询，超时退出。执行即退出的进程不能充当跨轮次存储。\n不得将 pollToken 或含它的原始响应写入项目、聊天、命令行参数、历史、日志、URL 或同步目录。命令型客户端应在私密进程内读取响应、构造 JSON 请求体，或通过安全的标准输入传递，不得将原始响应打印到聊天。仅向发起人展示完整 confirmUrl。\n保存期最迟为 create.expiresAt + 30 分钟：待确认初始截止后，仍可能处于决定后30分钟的终态查询期，不能仅凭初始截止判定过期。收到 confirmed、declined 或 expired 后立即删除 pollToken；达到最迟期限也须删除并结束保活进程。\n若当前客户端没有安全存储或跨轮次保活能力，调用前明确说明无法安全保证后续取回，不能声称已保存；如果接收凭据必然将其暴露到聊天或日志，就不要调用准备工具。\nBefore calling km_prepare_pick_list, arrange secure cross-turn retention. Prefer native private session storage or a system keychain, with pollToken and expiresAt isolated to the current user, conversation and task. This binding is to the private client conversation and survives an MCP transport session change.\nA command-based client with secure storage can use short-lived, access-restricted local storage outside the project and synced directories. If it supports cross-turn command sessions, keep the token in memory in a live process waiting for an explicit next-turn query; exit at the deadline. A process that exits after one command is insufficient.\nNever put pollToken or a raw response containing it in project files, chat, command-line arguments, history, logs, URLs or synced directories. Read the response and construct the JSON body privately in memory or through secure stdin. Do not print the raw response to chat. Show only the complete confirmUrl to the requester.\nDelete pollToken immediately on confirmed, declined or expired, and in any case by create.expiresAt + 30 minutes. The initial expiresAt is the confirmation deadline; the terminal status is available for another 30 minutes after the decision, so do not treat the initial deadline alone as proof of expiry.\nIf there is no secure storage or cross-turn process support, explain the inability to guarantee later retrieval before preparing; do not claim the token was saved. Do not call the prepare tool if receiving the token would expose it in chat or logs.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+          },
+          "trackIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[1-9]\\d{0,9}$"
+            },
+            "minItems": 1,
+            "maxItems": 20,
+            "description": "Ordered unique track id strings from the original candidates."
+          },
+          "searchIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,16}$"
+            },
+            "minItems": 1,
+            "maxItems": 20,
+            "description": "Original searchId values, including those from earlier sessions."
+          }
+        },
+        "required": [
+          "title",
+          "trackIds",
+          "searchIds"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "km_pick_list_status",
+      "description": "查询已发起的原选曲任务。保留候选以便用户继续匿名选曲。\n用户只说“已确认”时，查找当前用户同一对话中的原任务，凭原 pollToken 调用一次 km_pick_list_status；初始 expiresAt 已过仍可能已确认，未达到最迟期限且凭据仍在时照常查原任务。不重新搜索或准备清单。多个待处理任务或指代不清时先询问是哪一份清单（如标题），不要猜测或跨用户/对话取凭据。\nconfirmUrl、确认链接中的 fragment、searchId/searchIds 和曲目 ID 均不能替代 pollToken，也不能据此推导或猜测查询凭据。仅将原 pollToken 作为 km_pick_list_status 的私密 JSON 参数传递。若没有原凭据、无法安全取回或查询失败，明确说明限制，不要求用户提供私密令牌，不自动重建清单。\npending 时等待下一次用户明确请求，勿高频轮询；confirmed 时仅交付返回的 url。可关联原任务保留非敏感的最终清单链接，再次索取时直接交付已取得的原链接。收到 confirmed、declined 或 expired 后立即删除 pollToken 并停止查询，或最迟在 create.expiresAt + 30 分钟删除。不要把查询失败当作用户拒绝或确认。\nWhen the user only says “已确认” (already confirmed), look up the original task within the current user and conversation and call km_pick_list_status once with its original pollToken. After the initial expiresAt, the task may already be confirmed; query the original while its token remains available within the maximum retention window. If multiple tasks match or the reference is ambiguous, ask which task (for example, by title) before querying. Do not search other conversations or guess.\nThe confirmation link (confirmUrl or its fragment), searchId/searchIds and track IDs are not a pollToken. Never substitute, derive or guess it; send only the original pollToken as a private JSON argument. If it is missing, cannot be retrieved securely or the query fails, explain the limitation and do not recreate the list or ask the user to provide the private token.\nIf pending, wait for the next explicit user request; do not poll in a loop. On confirmed, share only the returned url; the non-secret final link may be retained with the original task. If already retrieved, return that original url on a subsequent request. Delete pollToken on confirmed, declined or expired, or by create.expiresAt + 30 minutes at the latest. Do not infer confirmation or refusal from a query error.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pollToken": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "description": "Original private pollToken from km_prepare_pick_list, retrieved from the same user, conversation and task. JSON only; do not substitute confirmUrl, searchId or track IDs."
+          }
+        },
+        "required": [
+          "pollToken"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "km_connect_for_task",
+      "description": "用户明确选择 OAuth 或 API Key 分享本会话候选，或上传参考音频找相似时调用。无需连接的分享请用 km_prepare_pick_list。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "resultset",
+              "audio"
+            ]
+          },
+          "searchId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "cn.kindlemusic/kindlemusic",
+    "version": "0.12.0",
+    "remoteUrl": "https://share.kindlemusic.cn/mcp",
+    "publishedAt": "2026-12-18T14:54:01.143723Z",
+    "fetchedAt": "2026-12-19T07:40:03.394Z",
+    "toolsSha256": "ef98c9f0e301f51bc22b2a90b3bfc93e48cb3eb1991d170356e1eee28146ccf4"
+  }
+}

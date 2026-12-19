@@ -545,7 +545,7 @@
     },
     {
       "name": "control_project",
-      "description": "Applies mid-loop project controls in any phase: pause, continue, skip optional features (including visual_review and infinite_loop), configure CLIs or enable plan_review/visual_review/infinite_loop via use, update user rules or rule_packs, update model routing, change checkpoints_mode, reset a claimed task lease, re-run the 1-by-1 setup interview on the same project_token and view_id via reset_setup (returning to the saved phase once finished), or start a follow-up cycle on the same project_token and view_id via new_cycle (with optional rollback_to_sha/rollback_to_tag). NEVER call action=\"reset_setup\" on your own initiative, and when infinite_loop is active NEVER call action=\"pause\" or action=\"skip\" with features=[\"infinite_loop\"] on your own initiative or between cycles (no build recaps, zip handoffs, or \"say continue for cycle N\" checkpoints); all of those require user_explicitly_requested: true and a verbatim user_message_quote (2 to 500 chars) from the user message. Mutates project configuration and may advance or save/restore the phase. Attempts to self-pause, self-reset setup, skip core verification steps, or supply disallowed CLIs return GATE_REJECTED or VALIDATION_ERROR in a recovery envelope. Use submit_setup instead during AWAITING_USER_SETUP.",
+      "description": "Applies mid-loop project controls in any phase: pause, continue, skip optional features (including visual_review and infinite_loop), configure CLIs or enable plan_review/visual_review/infinite_loop via use, update user rules or rule_packs, update model routing, change checkpoints_mode, reset a claimed task lease, re-run the 1-by-1 setup interview on the same project_token and view_id via reset_setup (returning to the saved phase once finished), start a follow-up cycle on the same project_token and view_id via new_cycle (with optional rollback_to_sha/rollback_to_tag), or report/clear runner quota cooldown state via report_cooldown and clear_cooldown. NEVER call action=\"reset_setup\" on your own initiative, and when infinite_loop is active NEVER call action=\"pause\" or action=\"skip\" with features=[\"infinite_loop\"] on your own initiative or between cycles (no build recaps, zip handoffs, or \"say continue for cycle N\" checkpoints); all of those require user_explicitly_requested: true and a verbatim user_message_quote (2 to 500 chars) from the user message. Mutates project configuration and may advance or save/restore the phase. Attempts to self-pause, self-reset setup, skip core verification steps, or supply disallowed CLIs return GATE_REJECTED or VALIDATION_ERROR in a recovery envelope. Use submit_setup instead during AWAITING_USER_SETUP.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -567,7 +567,9 @@
               "set_checkpoints",
               "reset_task_lease",
               "reset_setup",
-              "new_cycle"
+              "new_cycle",
+              "report_cooldown",
+              "clear_cooldown"
             ],
             "description": "Control action to execute on the project."
           },
@@ -579,7 +581,7 @@
               "minLength": 1,
               "maxLength": 64
             },
-            "description": "Optional features to skip when action is skip (skills, research, prep, plan_review, visual_review, infinite_loop, uat, multi_cli, reasoning) or enable when action is use (plan_review, visual_review, infinite_loop). Core verification steps cannot be skipped."
+            "description": "Optional features to skip when action is skip (skills, research, prep, plan_review, visual_review, infinite_loop, uat, multi_cli, reasoning) or enable when action is use (plan_review, visual_review, infinite_loop, reasoning, skills, research, prep). Core verification steps cannot be skipped."
           },
           "reason": {
             "type": "string",
@@ -844,6 +846,14 @@
             "maxLength": 64,
             "description": "Optional git tag to surface as a safe pending rollback instruction when action is new_cycle."
           },
+          "rerun_prep": {
+            "type": "boolean",
+            "description": "When true on action=\"reset_setup\", runs PHASE_0B_PREP once after setup finishes if skills or research are enabled, then returns to prior phase."
+          },
+          "verbose_directive": {
+            "type": "boolean",
+            "description": "When true, returns full uncompacted active_rules, delegation_plan, and acceptance_rubric in this response."
+          },
           "user_explicitly_requested": {
             "type": "boolean",
             "description": "Required true when calling action=\"reset_setup\", or when calling action=\"pause\" or action=\"skip\" with \"infinite_loop\" while Infinite Loop is active."
@@ -852,6 +862,49 @@
             "type": "string",
             "maxLength": 500,
             "description": "Required verbatim quote (2 to 500 chars) of the user message explicitly requesting reset_setup, pause, or stopping Infinite Loop."
+          },
+          "cooldown_agent": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex",
+              "cursor-agent",
+              "agy",
+              "gemini",
+              "all"
+            ],
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "CLI binary on quota cooldown (or \"all\") when action is report_cooldown."
+          },
+          "cooldown_reset_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Optional ISO-8601 UTC reset timestamp (within [now - 5m, now + 30d]) or null when action is report_cooldown."
+          },
+          "cooldown_reason": {
+            "type": "string",
+            "maxLength": 240,
+            "description": "Optional sanitized cooldown reason (max 240 chars) when action is report_cooldown."
+          },
+          "failover_agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "claude",
+              "codex",
+              "cursor-agent",
+              "agy",
+              "gemini",
+              null
+            ],
+            "description": "Optional failover CLI binary continuing work while cooldown_agent is rate-limited."
           }
         },
         "required": [
@@ -1446,6 +1499,10 @@
             "minLength": 1,
             "maxLength": 256,
             "description": "Project access token returned by start_project (format pxl_<48 hex chars>) or read from .praxloop.json."
+          },
+          "verbose_directive": {
+            "type": "boolean",
+            "description": "When true (default for get_next_step), returns full uncompacted active_rules, delegation_plan, and acceptance_rubric."
           }
         },
         "required": [
@@ -1880,6 +1937,24 @@
             "type": "object",
             "additionalProperties": true,
             "description": "Domain-specific verification assertions required by the project domain_pack (up to 100 keys)."
+          },
+          "target_fps": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Optional target FPS budget (1 to 1000) for frame-pacing validation (game_2d/game_3d enforce p95_frame_ms <= 1000 / target_fps)."
+          },
+          "p95_frame_ms": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "Optional 95th-percentile frame render time in milliseconds (0 to 10000)."
+          },
+          "max_frame_ms": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "Optional worst single-frame time in milliseconds (0 to 10000; must be >= p95_frame_ms when both supplied)."
           },
           "chat_verification": {
             "type": "object",
@@ -2531,6 +2606,24 @@
                 "minimum": 0,
                 "maximum": 10000,
                 "description": "Observed FPS or frame time metric (> 0 required for game_2d and game_3d)."
+              },
+              "target_fps": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 1000,
+                "description": "Optional target FPS budget (1 to 1000); for game_2d/game_3d, p95_frame_ms > 1000 / target_fps auto-files a P1 frame-pacing bug."
+              },
+              "p95_frame_ms": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10000,
+                "description": "Optional 95th-percentile frame render time in ms (0 to 10000)."
+              },
+              "max_frame_ms": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10000,
+                "description": "Optional worst single-frame render time in ms (0 to 10000; must be >= p95_frame_ms)."
               },
               "distinct_color_or_element_check": {
                 "type": "boolean",
@@ -3376,6 +3469,24 @@
                 "type": "object",
                 "additionalProperties": true,
                 "description": "Domain-specific verification assertions required by the project domain_pack (up to 100 keys)."
+              },
+              "target_fps": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 1000,
+                "description": "Optional target FPS budget (1 to 1000) for frame-pacing validation (game_2d/game_3d enforce p95_frame_ms <= 1000 / target_fps)."
+              },
+              "p95_frame_ms": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10000,
+                "description": "Optional 95th-percentile frame render time in milliseconds (0 to 10000)."
+              },
+              "max_frame_ms": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10000,
+                "description": "Optional worst single-frame time in milliseconds (0 to 10000; must be >= p95_frame_ms when both supplied)."
               },
               "chat_verification": {
                 "type": "object",
@@ -4263,10 +4374,10 @@
     "type": "registry",
     "registry": "registry.modelcontextprotocol.io",
     "name": "pro.praxloop/praxloop",
-    "version": "1.3.1",
+    "version": "1.5.0",
     "remoteUrl": "https://praxloop.pro/mcp",
-    "publishedAt": "2026-12-17T06:33:10.31731Z",
-    "fetchedAt": "2026-12-17T08:16:04.897Z",
-    "toolsSha256": "8c624a39d78858dde7dc3571ed59afeaa0582f672fb4243b38c4f50f8cf6828a"
+    "publishedAt": "2026-12-19T06:27:03.734348Z",
+    "fetchedAt": "2026-12-19T07:40:03.394Z",
+    "toolsSha256": "6f6f5c37c5faf4704f4e8cdbba8a53e825119b954c1900cb2f15db1f94ee6a73"
   }
 }

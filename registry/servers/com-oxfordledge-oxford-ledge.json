@@ -1,0 +1,1627 @@
+{
+  "$schema": "../schema.json",
+  "name": "com.oxfordledge/oxford-ledge",
+  "title": "Oxford Ledge",
+  "category": "Other",
+  "description": "SEC filings, XBRL fundamentals, 13F holdings, insider trades, BDC loans, FRED and Treasury data.",
+  "repository": "https://github.com/hs902/oxford-ledge-mcp",
+  "tools": [
+    {
+      "name": "get_13f_holdings",
+      "description": "What one institutional filer owns: the largest positions in its latest SEC 13F-HR, plus QoQ changes (keyless: from stored quarters). Accepts a numeric CIK (preferred), a ticker (BRK-B or BRK.B for Berkshire), or a filer NAME (3-80 characters): ONE name-prefix match in the curated 13F filer universe resolves to its CIK (`resolved_from` says so); an ambiguous name is refused with candidates, never guessed. Returns {cik, fundName, filingDate, periodOfReport, totalHoldings, totalValue, holdings}; rows carry name, title_of_class, value (whole USD), shares, type, position_type, lots. There is NO ticker field and `cusip` is stripped on every channel (no plan carries a CUSIP Global Services licence today); `title_of_class` is the share-class discriminator. `position_type` is COM|PRN|PUT|CALL: do NOT sum across types. Source: SEC EDGAR 13F-HR, ~45-day quarterly delay. Heavy operation, max 2 concurrent.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fund": {
+            "type": "string",
+            "description": "Fund CIK (e.g. 1067983, Berkshire Hathaway), preferred; a ticker with at most one class suffix (BLK, or BRK-B / BRK.B; bare 'BRK' does not resolve); or a filer NAME (3-80 chars) -- no unique match names ol_13f_filer_search. Other shapes: INVALID_PARAMS."
+          },
+          "max_holdings": {
+            "type": "integer",
+            "description": "Maximum number of holdings to return (default 50)",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "required": [
+          "fund"
+        ]
+      }
+    },
+    {
+      "name": "get_access_status",
+      "description": "Who this server resolved the caller as (caller.kind api_key / bearer / cookie / anonymous, key_presented, key_accepted), the plan, the hourly data-tool budget left (anonymous calls share one budget per network address), and data_through for the 13F and BDC stores. Asking does not spend that budget. A rejected key is refused 401 invalid_api_key before any tool runs. No personal data. Source: Oxford Ledge account and store metadata.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    },
+    {
+      "name": "get_activist_stakes",
+      "description": "Schedule 13D/13G >5% beneficial-owner filings for a ticker -- event-driven stake-building, unlike quarterly 13F. Returns {ticker, count, filings}, newest first, limit default 50 (hard cap 200); rows carry filer_name, filing_date, form_type, shares, percent_of_class, accession_number and is_activist (a FORM-TYPE label: true iff the form is a 13D, not a judgement). `reports_zero` is the filer's own statement that it no longer owns more than 5% -- an exit OR a reporting realignment, so cross-check get_institutional_holders before reading it as a sale. FRESHNESS: keyless callers are served STORED rows and never trigger the EDGAR refresh -- read `stale` and `stale_basis`. Complements get_institutional_consensus. Source: SEC EDGAR.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Stock ticker symbol (e.g. AAPL)"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max filings to return (default 50)",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "get_anomaly_flags",
+      "description": "Run 15 red-flag screens on a ticker (short interest >12%, Altman Z distress, net leverage >4x, negative FCF, P/E >50, dividend yield >6%, insider net selling, revenue decline, payout >90%, goodwill >50% of assets, SBC >10% of revenue, declining ROIC and others). Returns {ticker, available, flags, count}; each flag is {severity, label, detail, scrollTo}: SEVERITY IS ONLY 'red' OR 'amber', red first. A flag is a question to investigate, NOT a sell signal. available: false (+ reason, no flags) = not checked. Empty flags is no all-clear either: a screen missing its input is skipped. Pair with get_fundamentals and ol_intrinsic_value. Source: vendor quote/fundamentals snapshot plus computed heuristics. Needs a free API key set by the client's operator.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Stock ticker symbol (e.g. AAPL)"
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "get_bdc_holdings",
+      "description": "One BDC's portfolio holdings at its latest SERVED SEC filing, paged: `limit` (default 40, max 100) and `offset` window the `holdings` rows (borrower, industry, security type, lien, rate, maturity, par/cost/fair value, mark); `page` and `completeness` say what is left, and every total is the whole filing's. A withheld filing is never served as the book (`withheldFilings` names it). Money is whole USD; marks are percent of par. get_bdc_list lists the tickers. Source: SEC EDGAR schedule-of-investments, Oxford Ledge parse.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "BDC ticker, e.g. ARCC (get_bdc_list lists them)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Holding rows per page (default 40, max 100)."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5000,
+            "description": "Rows to skip before the page (default 0). Past the end returns an empty page with page.total intact."
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "get_bdc_list",
+      "description": "Roster of the ACTIVE BDCs tracked by Oxford Ledge, sorted by portfolio size -- our coverage, not the whole BDC universe; wound-down issuers are excluded by design. No arguments. Returns {bdcs, count}; per BDC: ticker, name, listed (false for a non-traded BDC carried under a pseudo-ticker such as AGTC), holdingCount, totalFairValue (whole USD, latest filing), filingDate, lastParsed and a reconciliation block (reportedTotalFairValue, fairValueBasis, parsedRowSumFairValue, fairValueRefused, fairValueGap, fairValueGapNote). READ fairValueBasis BEFORE using totalFairValue, and fairValueGap with it: an under-counting parse keeps the parsed-row sum, which UNDERSTATES the book. holdingCount, totalFairValue and the arbitration are Oxford Ledge's parse, not filer-published figures. Borrower-keyed counterpart: search_bdc_borrower. Source: SEC EDGAR BDC filings (Oxford Ledge parse).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "get_business_summary",
+      "description": "First-party business summary for a ticker from its SEC annual report (10-K Item 1; 20-F Item 4 for a foreign private issuer): a curated, verifier-gated overview of what the company does. Returns `summary` (a one-line status line, NOT the content), `available`, `business_summary` (prose truncated at ~2400 chars), `short_summary`, and provenance (source_form, source_period, source_url, generated_at). available=false means the store answered with no verified row and the provenance keys are ABSENT; an unreachable store is REFUSED (DATA_UNAVAILABLE). Rows generated before 2026-09-13 carry '10-K' and an empty `source_period` regardless of filer until Oxford Ledge re-stamps their provenance. For semantic passage retrieval over the full filing corpus use ol_filing_search. Source: SEC EDGAR annual report (Oxford Ledge first-party summary); FREE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Stock ticker symbol (e.g. AAPL)"
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "get_capital_allocation",
+      "description": "Where a company sent its cash, up to 30 annual labels. Returns {ticker, capitalAllocation:{years, periods, dividends, netBuybacks, grossRepurchases, netDebtChange, acquisitions, sharesOut, isDilutive, basis, summary}} as PARALLEL ARRAYS aligned to `years` (newest first, fiscal labels). netBuybacks is a NET, DERIVED DILUTION PROXY, not a buyback figure (repurchases minus issuance, IPO proceeds and SBC); grossRepurchases is the filed line. Share-count cells on a pre-split basis are withheld, never shown as a phantom buyback. An IFRS reporter is REFUSED, never served zeros. Complements get_fundamentals and get_debt_maturities. Source: SEC EDGAR XBRL cash-flow tags, 24h cache. Requires Researcher tier.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Stock ticker symbol (e.g. AAPL)"
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "get_corporate_events",
+      "description": "The most recent 8-K item events for a ticker from Oxford Ledge's 8-K index of SEC EDGAR, NEWEST FIRST: `limit` 1-20 (default and hard cap 20), so a recent-events feed, not a history. Returns {ticker, events, count, coverage, summary}; each event is {ticker, eventDate, eventType, headline, description, counterparty, counterpartyTicker, sourceUrl, source}. `eventType` is Oxford Ledge's 8-K item-to-category map. The event_type filter matches STORED CATEGORIES ONLY; for M&A use acquisition_disposition. Dual-class siblings (GOOG/GOOGL) are unioned. An unreachable store REFUSES (DATA_UNAVAILABLE) rather than serving events=[]. For Form 4 insider transactions use get_insider_activity. Source: SEC EDGAR 8-K index (Oxford Ledge parse), re-indexed about every 7 days.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Stock ticker symbol (e.g. AAPL)"
+          },
+          "event_type": {
+            "type": "string",
+            "description": "Optional filter, case-insensitive; one category, a comma-separated list, or ALL (the default). The STORED vocabulary is the 17 8-K item categories: material_agreement, material_agreement_termination, bankruptcy, acquisition_disposition, earnings, new_debt_obligation, debt_obligation_trigger, material_impairment, delisting, auditor_change, financial_restatement, change_of_control, executive_change, bylaw_amendment, shareholder_vote, reg_fd_disclosure, other_event. Anything else (acquisition, divestiture, restructuring, dividend, split, merger) matches no stored row and is refused (INVALID_PARAMS)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum events to return, newest first (default 20, hard cap 20).",
+            "minimum": 1,
+            "maximum": 20
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "get_debt_maturities",
+      "description": "Forward debt maturity ladder parsed from the latest 10-K/20-F footnote. Returns {ticker, maturities:[{year, amount}], thereafter, confidence, confidence_score, source, validation}. AMOUNTS ARE IN MILLIONS OF USD, not raw dollars -- 400 means $400M. THE LADDER IS AS OF the filing date, not today: the current-year bucket may already be repaid or refinanced. Check `validation` (the balance-sheet cross-check) before quoting a total. Every empty answer carries `refusal_reason` and a readable `refusal_note`. For historical issuance/repayment use get_capital_allocation. Source: SEC EDGAR 10-K note extraction. Requires Researcher tier.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Stock ticker symbol (e.g. AAPL)"
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "get_economic_calendar",
+      "description": "Upcoming US macro DATA-RELEASE DATES (a schedule, not estimates) for the 8 tracked releases (CPI, Employment Situation, GDP, Jobless Claims, PCE, PPI, Industrial Production, Retail Sales). Returns {days, events, count, withheld, source_status, error}; each event is {date, event, release_id, release_name, label_source}: release_name is FRED's OWN name; event is our label only when label_source is 'ol'. No values; no FOMC dates. `days` default 90; above 180 is REFUSED. ALWAYS CHECK source_status: every failure returns events=[], like a quiet calendar. Cached 6h. Source: FRED releases/dates. Needs a free API key set by the client's operator.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "integer",
+            "description": "Number of days to look ahead (default 90)",
+            "minimum": 1,
+            "maximum": 180
+          }
+        }
+      }
+    },
+    {
+      "name": "get_fails_to_deliver",
+      "description": "SEC fails-to-deliver history for one ticker -- the settlement-failure side of short pressure. Returns {ticker, days, history, count, window, coverage, as_of, summary}; each row is {date (settlement date), fails (SHARES, not dollars), price (USD), description}, OLDEST-FIRST. `days` (default 180, hard cap 730) is anchored to the latest LOADED settlement date, not to today; `end_date` ends it elsewhere. An empty or thin history describes the loaded SEC files, not an absence of fails: read `coverage` and `summary` before reading a gap. Prices are NOT split-adjusted. An unreachable store REFUSES (DATA_UNAVAILABLE). Pair with ol_short_interest_trend for the other half. Source: SEC Fails-to-Deliver dataset (published twice monthly, ~3-week lag).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Stock ticker symbol (e.g. GME)"
+          },
+          "days": {
+            "type": "integer",
+            "description": "Trailing window in days (default 180, max 730), ending at `as_of` unless end_date is given",
+            "minimum": 1,
+            "maximum": 730
+          },
+          "end_date": {
+            "type": "string",
+            "description": "ISO date (YYYY-MM-DD) the window ends on; default = the latest loaded settlement date. Pass today's date to measure against the calendar."
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "get_fred_data",
+      "description": "One series from Oxford Ledge's macro SNAPSHOT (about 41 FRED / Treasury series, newest observation each) by FRED id. Returns {series, data: {series, name, value, date, ytdChange, _source}, observation: 'latest_only', note} -- ONE observation, never a history. A series outside the snapshot returns {series, error, available}. THIRD-PARTY LICENSED SERIES ARE REFUSED WITH THE REASON (2026-09-13): the ICE BofA OAS credit spreads (BAMLH0A0HYM2, BAMLC0A0CM, BAMLC0A1CAAA, BAMLH0A1HYBB, BAMLH0A2HYB, BAMLH0A3HYC), VIXCLS and UMCSENT are licensed content FRED redistributes under its own terms and Oxford Ledge does not; the answer is {series, data: null, refusal_reason: 'third_party_licence', licensor, error, note, directional, directional_unavailable_reason}. Needs a free API key set by the client's operator.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "series": {
+            "type": "string",
+            "description": "FRED series ID (e.g. GDP, UNRATE, CPIAUCSL, DFF)"
+          }
+        },
+        "required": [
+          "series"
+        ]
+      }
+    },
+    {
+      "name": "get_fundamentals",
+      "description": "Full XBRL financial history for one ticker. Returns {ticker, fundamentals:{years, periods, metrics, balanceSheet, quarterly, basis, as_of}, source_period, as_of}: `years` is newest-first, UP TO 30 annual labels, and every entry under `metrics` / `balanceSheet` is a PARALLEL ARRAY aligned to it by index (revenue, netIncome, opCF, capex, epsDiluted, totalDebt, cash, derived fcf and margins ...). Dollar figures are whole USD; *Pct values are percentage numbers. A year the filer did not tag is null, never 0. Per-share cells on a pre-split basis are WITHHELD (null) rather than rescaled -- read `basis`. An IFRS reporter or a filer with no annual us-gaap fact returns {error, taxonomy, formsSeen, unitsSeen}. For cash deployment use get_capital_allocation; for per-share fair value ol_intrinsic_value; for industry operating metrics ol_operating_kpis. Source: SEC EDGAR company-facts XBRL (~45-day post-quarter lag), 24h cache.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Stock ticker symbol (e.g. AAPL)"
+          },
+          "years": {
+            "type": "integer",
+            "description": "Keep only the newest N fiscal years of the annual arrays (optional; omitted returns every stored year, up to 30). `quarterly` and `basis` are not cut.",
+            "minimum": 1,
+            "maximum": 30
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "get_insider_activity",
+      "description": "Use for one ticker's own Form 4 insider transaction rows. Returns {ticker, transactions}: THE 20 MOST RECENT TRANSACTION ROWS ONLY, newest by filing date; `days` filters within those 20 (it never reaches past the 20). Rows carry insiderName, position (the role, the load-bearing signal), transType (the raw SEC code: 'P' reported buy, 'S' sale, 'A' grant, 'M' option exercise; filter on it yourself), shares, pricePerShare, totalValue (USD, computed by Oxford Ledge at ingest), isDerivative (read it before treating `shares` as common stock) and url. A 4/A that repeats its original line is served once. Leave issuerSelfFiled rows out of any total. No tier needed: ol_insider_recent_buys (market-wide), ol_insider_cluster_scan (clusters); >5% stakes: get_activist_stakes. Source: SEC EDGAR Form 4 (~2-day filing deadline). Requires Researcher tier.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Stock ticker symbol (e.g. AAPL)"
+          },
+          "days": {
+            "type": "integer",
+            "description": "Optional. Keeps only rows filed within this many days, applied to the 20 newest rows. Omitted: no date filter.",
+            "minimum": 1,
+            "maximum": 1825
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "get_institutional_consensus",
+      "description": "Use for 'what do the tracked 13F filers hold most widely?' (takes no ticker). Returns {as_of_quarter, tickers_found, min_funds, consensus}; each row is {ticker, issuer_name, fund_count, total_value_usd, total_shares, funds}, ranked by fund_count then value. `consensus` is truncated to top_n (default 10, cap 200) and each row's `funds` to funds_per_ticker (default 5, cap 25); `tickers_found` is the FULL count meeting min_funds (default 2, cap 20). COMMON STOCK ONLY: an ownership tally, not exposure. Each fund contributes its own latest quarter. For one ticker's buyers: ol_ownership_changes. Source: SEC EDGAR 13F-HR, ~45-day quarterly delay.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "top_n": {
+            "type": "integer",
+            "description": "Maximum number of consensus tickers to return (default 10, max 200).",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "funds_per_ticker": {
+            "type": "integer",
+            "description": "Fund rows listed under each ticker, by value (default 5, max 25).",
+            "minimum": 1,
+            "maximum": 25
+          },
+          "min_funds": {
+            "type": "integer",
+            "description": "Minimum number of notable funds that must hold a ticker for it to appear (default 2, max 20).",
+            "minimum": 1,
+            "maximum": 20
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "get_institutional_holders",
+      "description": "Use for 'who holds X?': which institutions hold one ticker, and which way each moved. Returns {ticker, holders, total_holders, as_of_quarter, coverage}. `holders`: the first `limit` (default 25, max 100) of the top 100 by value; `total_holders` is the TRUE filer count. Each holder carries fund_name, fund_cik, shares, value_usd (whole USD), quarter, change_type and pct_change vs that fund's prior quarter. Check `coverage.basis` ('universe' vs 'top_display') before quoting an aggregate. Common stock only; quarters can differ per row. Rows are CUSIP-resolved: a resolution failure drops or mis-attributes a row. For 'are they buying X?' use ol_ownership_changes; by fund: get_13f_holdings. Source: SEC EDGAR 13F-HR, ~45-day quarterly delay.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Stock ticker symbol (e.g. AAPL)"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Holders to return from the top-100-by-value page (default 25, max 100); total_holders and coverage are unchanged.",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "get_news",
+      "description": "Read the Oxford Ledge news archive by ticker and/or keyword, newest first. Default limit 25, hard cap 100; no pagination offset. THE RESPONSE SHAPE DEPENDS ON THE ARGUMENTS: ticker only returns {articles, total}; any free-text query returns {articles, count} with richer rows (publisher, snippet, sentimentScore, tickers, tags). Handle both. `sentiment` is a LABEL string, NOT a number. Query matching is prefix-word, not semantic. Source: Oxford Ledge news archive (multi-provider, cron-populated). Needs a free API key set by the client's operator.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query (e.g. 'tariff', 'earnings beat')"
+          },
+          "ticker": {
+            "type": "string",
+            "description": "Filter to a specific ticker (e.g. AAPL)"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max results to return (default 25, max 100)",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "get_portfolio_positions",
+      "description": "Stored positions of one saved portfolio. Returns {portfolio_id, positions, error} on EVERY path (error is null on success, a string on failure, and positions is [] either way). Each position is ONLY {ticker, shares, costBasis (whole USD, may be null)}, ticker-sorted. THERE IS NO PRICE LEG: no price, market value, gain/loss or weight -- value the positions yourself. An unknown portfolio_id yields positions=[] with error=null, so an empty list does not prove the portfolio exists. For the catalog-wide sector mix use get_sector_breakdown. Source: the portfolio's stored positions. Needs a free API key set by the client's operator.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "portfolio_id": {
+            "type": "string",
+            "description": "Portfolio identifier (default: 'default')"
+          }
+        }
+      }
+    },
+    {
+      "name": "get_sector_breakdown",
+      "description": "How Oxford Ledge's covered universe splits across sectors and industries (the whole catalog, NOT a portfolio). No arguments. Returns a BARE LIST of {sector, industry, tickerCount, totalMarketCap}, one row per sector+industry PAIR -- aggregate rows to get a sector total. totalMarketCap IS ALWAYS NULL: a count-only breakdown. Rows with a blank sector are excluded; a blank industry is null. Each industry sits under the ONE sector holding most of its tickers. Returns {error} (a dict) when the read fails. For a named portfolio use get_portfolio_positions. Source: Oxford Ledge company profiles, ~5,200 tickers.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "get_value_investing_fact",
+      "description": "Curated value-investing principle, historical fact or attributed paraphrase from Oxford Ledge's corpus (~2,000 entries about Buffett, Graham, Munger, Klarman and others). THE WORDING IS NOT VERIFIED against the primary source: none is a verbatim quotation unless `verbatim` is true -- so never present the text as the author's exact words, and credit it with the `attribution` line. THE SHAPE DEPENDS ON THE ARGUMENTS: a `query` returns {facts, count, total_facts} (facts capped at 10); a bare `category` or no arguments returns {fact, total_facts} (one random pick). Pedagogical content only -- never a market signal. Cached 24h per argument set.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "principle",
+              "historical_fact",
+              "psychology",
+              "quote",
+              "case_study",
+              "contrarian",
+              "mistake"
+            ],
+            "description": "Optional category filter, one of the listed values (case-insensitive); omit for a random pick. Any other value is refused (INVALID_PARAMS) naming the values."
+          },
+          "query": {
+            "type": "string",
+            "description": "Optional search query to find facts by keyword (e.g. 'moat', 'fear')"
+          }
+        }
+      }
+    },
+    {
+      "name": "get_yield_curve",
+      "description": "US Treasury yield curve, plus (by default) the wider macro dashboard. TWO DIFFERENT SHAPES. include_history=true returns PARALLEL ARRAYS over 11 tenors (1M..30Y) -- today, ~91 days ago and ~1 year ago -- for steepening/inversion work. include_history false (the DEFAULT) returns {data: [...]}, a flat LIST of latest-value rows that mixes the Treasury tenors WITH CPI, unemployment, GDP, mortgage-rate and national-debt series. UNITS: yields are PERCENT numbers (4.25 means 4.25%). The credit-spread OAS series and UMCSENT were removed 2026-07-21 (licensed data) and are NOT in the list. Source: Treasury.gov daily par yields (FRED fallback) plus FRED series; cached 4h.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include_history": {
+            "type": "boolean",
+            "description": "Include yield curve from 1 year ago for comparison (default false)"
+          }
+        }
+      }
+    },
+    {
+      "name": "ol_13f_filer_analytics",
+      "description": "Institutional-filer behavior derived purely from 13F holdings: concentration (top-N %, normalized HHI), turnover, and persistence (long-term holder vs fast money) for one filer. Pass a NUMERIC CIK (a ticker will not resolve here; ol_13f_filer_search finds it). Returns {summary, fund, quarter, n_positions, reported_long_equity_value, analytics}. The denominator is the filer's REPORTED 13F long-equity value, explicitly NOT AUM. NO position list -- use get_13f_holdings. A filer with one stored quarter gets no fabricated turnover rate; an unreachable store is REFUSED (DATA_UNAVAILABLE). Source: SEC EDGAR 13F-HR (public domain; Oxford Ledge derived); FREE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fund": {
+            "type": "string",
+            "description": "13F filer CIK (e.g. 1067983)."
+          }
+        },
+        "required": [
+          "fund"
+        ]
+      }
+    },
+    {
+      "name": "ol_13f_filer_search",
+      "description": "Resolve a 13F FILER name to its CIK -- the front door to get_13f_holdings and ol_13f_filer_analytics when you know the manager ('Berkshire Hathaway', 'Baupost') and not its CIK (search_company resolves ISSUERS). Returns {summary, query, filers: [{cik, name, last_filing, page_url}], count}; name-PREFIX matches rank first. THE UNIVERSE IS CURATED -- the filers Oxford Ledge ingests plus featured filers, never a live EDGAR full-text search. filers=[] means the store answered and nothing matched; an unreachable store is REFUSED (DATA_UNAVAILABLE). `query` 3-80 characters; `limit` default 5, hard cap 10. Source: SEC EDGAR 13F-HR (public domain; Oxford Ledge derived); FREE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Filer name or fragment, 3-80 characters (e.g. 'Berkshire', 'Baupost').",
+            "minLength": 3,
+            "maxLength": 80
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max filers to return (default 5, hard cap 10).",
+            "minimum": 1,
+            "maximum": 10
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "ol_bank_structure_events",
+      "description": "FDIC STRUCTURAL EVENTS for one bank -- failures, assisted resolutions, mergers, acquisitions, charter changes -- newest first, with is_failure flagged from the FDIC CHANGECODE taxonomy. Pass `cert` (FDIC certificate) or `name`; a name resolves against active institutions AND closed charters, so a FAILED or merged-away bank (Signature Bank, First Republic) IS found, and `resolved_from` says which charter matched. Ambiguous names return an `ambiguous` candidate list instead of guessing -- call again with the `cert`. An unreachable FDIC store is DATA_UNAVAILABLE, never an empty list. Complements ol_fdic_bank (active institutions only). Source: FDIC public data; FREE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cert": {
+            "type": "integer",
+            "description": "FDIC certificate number."
+          },
+          "name": {
+            "type": "string",
+            "description": "Bank name to resolve when cert is unknown."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max events (default 25, cap 100).",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "ol_bdc_borrower_dispersion",
+      "description": "Use for 'do the lenders agree on this loan?': cross-lender loan-pricing DISPERSION for one private-credit borrower -- how N different BDCs each price the SAME loan (spread / mark / fair value). Pass `borrower_norm` (a key from ol_bdc_top_borrowers or search_bdc_borrower, or a name). Returns {summary, borrower_norm, count, lender_count, tranche_count, lenders, ...}: ONE row per BDC lender, widest spread first, tranches nested. UNITS TRAP: `spread` is the raw as-filed number and mixes percent and bps across filers -- compare lenders on `spread_bps` only. Exited/inactive lenders are excluded by default (include_stale shows them). Default 25 lenders, cap 100. Source: SEC EDGAR BDC schedules of investments (Oxford Ledge parse; ol-derived).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "borrower_norm": {
+            "type": "string",
+            "description": "Borrower key (from ol_bdc_top_borrowers or search_bdc_borrower) or a borrower name such as 'Coupa Holdings, LLC'; resolved to the stored key (see match_type)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max LENDERS to return (default 25, hard cap 100); each lender's tranches ride nested.",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "include_stale": {
+            "type": "boolean",
+            "description": "Include NON-CURRENT lenders: those whose newest filing no longer names this borrower (stale marks) and inactive (wound-down) filers' frozen final filings, listed after the current lenders. Default false."
+          }
+        },
+        "required": [
+          "borrower_norm"
+        ]
+      }
+    },
+    {
+      "name": "ol_bdc_borrower_news_today",
+      "description": "MOAT / daily pulse: recent VERIFIED news for the private-credit borrowers held across MULTIPLE BDCs -- 'what broke recently for the cross-BDC borrowers I should watch?'. Returns {summary, count, items}; each item is {borrower, headline, source, url, date}. Matcher-VERIFIED only (>=0.9 confidence) and headline + link only, NO provider summary, so a false attribution cannot surface. Caps: limit default 25 / hard 100; since_days default 7 / hard 90; min_holders default 2 (max 50). No recent headlines returns items=[] -- absence is not a signal; an unreachable store is REFUSED (DATA_UNAVAILABLE). Source: Google News, matched to SEC EDGAR BDC borrowers; FREE. Needs a free API key set by the client's operator.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "since_days": {
+            "type": "integer",
+            "description": "How many days back to look (default 7, hard cap 90).",
+            "minimum": 1,
+            "maximum": 90
+          },
+          "min_holders": {
+            "type": "integer",
+            "description": "Minimum number of BDC lenders a borrower must appear in (default 2).",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max news items to return (default 25, hard cap 100).",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "ol_bdc_common_borrowers",
+      "description": "Borrowers common to a GIVEN SET of BDCs -- the cross-portfolio set question ('what do ARCC, OBDC and AGTC all lend to?') in ONE call. Returns per borrower: borrower, borrower_norm, holder_count, holder_tickers, holders ([{ticker, name}]), total_fair_value and total_par_amount in USD, and as_of_oldest/as_of_newest. Each BDC is read at ITS most recent filing, so rows MIX filing dates -- read as_of_range before treating the marks as contemporaneous. Debt positions only. Caps: bdc_tickers truncated at 25, limit 50/200, min_holders max 50. Feed a borrower_norm to ol_bdc_borrower_dispersion for cross-lender pricing. Source: SEC EDGAR BDC schedules of investments (Oxford Ledge parse -- ol-derived); FREE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bdc_tickers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "BDC symbols to intersect, e.g. [\"ARCC\",\"OBDC\",\"AGTC\"] (max 25)"
+          },
+          "min_holders": {
+            "type": "integer",
+            "description": "Minimum number of the supplied BDCs that must hold the borrower (default 2, min 2 -- this answers what is SHARED; for one BDC's book use ol_bdc_top_borrowers)",
+            "minimum": 2,
+            "maximum": 50
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max borrowers to return (default 50, max 200)",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": [
+          "bdc_tickers"
+        ]
+      }
+    },
+    {
+      "name": "ol_bdc_credit_quality",
+      "description": "BDC non-accrual credit-deterioration signal: the share of debt fair value on non-accrual (loans that stopped paying) in the latest filing, plus the trailing-quarter trend. Returns {summary, ticker, latest, trend}; `trend` is OLDEST-FIRST. flagged_pct is a percentage over the DETERMINATE-flag denominator, never total_debt_fv, and it is deliberately NULL (withheld, never zero) when determinate coverage is under 90% of debt fair value or the flag rate looks like a parse misread -- read `coverage_state` before reading flagged_pct. `quarters` default 12, hard cap 24. Pairs with ol_bdc_borrower_dispersion and ol_bdc_top_borrowers. Source: SEC EDGAR BDC schedule-of-investments non-accrual flags (Oxford Ledge parse); FREE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "BDC ticker (e.g. ARCC, ORCC, FSK)."
+          },
+          "quarters": {
+            "type": "integer",
+            "description": "Trailing quarters of trend (default 12, hard cap 24).",
+            "minimum": 1,
+            "maximum": 24
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "ol_bdc_fee_load",
+      "description": "BDC fee load + NII-based dividend coverage for ONE fiscal year (not a series). Returns {summary, ticker, fiscal_year, fees, dividend_coverage}; `fees` holds base and incentive fees and net investment income in whole USD; `dividend_coverage` is NII divided by dividends paid, a ratio (0.92 means 0.92x) -- under 1.0 means the dividend is funded partly from capital. Fee RATE percentages and the dividend amount are not returned. A missing input is served as null and named, never as zero; an unreachable store is REFUSED (DATA_UNAVAILABLE). An internally-managed BDC carries no fee lines by construction. Source: SEC EDGAR 10-K/10-Q Statement-of-Operations XBRL, NOT a vendor fundamentals feed; FREE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "BDC ticker (e.g. ARCC, MAIN, HTGC)."
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "ol_bdc_loan_pricing_trend",
+      "description": "Per-quarter loan-pricing trend for ONE BDC, from the parsed schedule of investments: fair-value-weighted average credit spread, average mark and position counts, OLDEST-FIRST. Returns {summary, ticker, count, spread_unit, trend}. `weighted_avg_spread` is in BASIS POINTS, normalized at the store (the as-filed column mixes percent and bps, so never average a raw spread yourself). Prefer `priced_borrowers` over `debt_positions` across quarters: position counts are parser-grain-dependent. `quarters` default 16, max 24. Honest-empty (trend=[]) for an unparsed BDC. Pairs with ol_bdc_borrower_dispersion. Source: SEC EDGAR BDC 10-Q/10-K schedules of investments (Oxford Ledge parse); FREE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "BDC ticker (e.g. ARCC)."
+          },
+          "quarters": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 24,
+            "description": "Quarters to return (default 16, max 24)."
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "ol_bdc_mark_changes",
+      "description": "MOAT / private credit: the largest quarter-over-quarter MARK moves across a SET of BDC portfolios -- 'which borrowers got marked up or down the most last quarter, and by whom' in ONE deterministic call. Returns {increases, decreases}, each a global ranking; each row is {borrower, portfolio, prior_mark, latest_mark, mark_delta, prior_filing, latest_filing}. Marks are percent of par, fair-value-weighted across the BDC's tranches; mark_delta is in points. A borrower enters only when |mark_delta| >= 1.0 point and its fair value is >= $500k. Implausible moves are held in `suspect_moves` rather than ranked. `coverage` names every BDC that was NOT read and why. bdc_tickers capped at 25; limit default 10 / hard 50 per direction. Source: SEC 10-K/10-Q schedules of investments (Oxford Ledge parse); FREE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bdc_tickers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "BDC symbols to compare, e.g. [\"ARCC\",\"FSK\",\"OBDC\"] (max 25; the excess is reported in `coverage.not_covered_detail` rather than dropped)"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Rows per direction (default 10, hard cap 50). Ranking is GLOBAL across the supplied portfolios, not per BDC.",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "required": [
+          "bdc_tickers"
+        ]
+      }
+    },
+    {
+      "name": "ol_bdc_top_borrowers",
+      "description": "MOAT / BDC discovery: the private-credit borrowers syndicated across the MOST BDCs, ranked by ACTIVE lender count (holder_count_active), then holder_count, then exposure -- the entrypoint for the BDC/private-credit category. Returns {summary, count, borrowers}; each row is {borrower, borrower_norm (the key other ol_bdc_* tools take), holder_count, total_fair_value (whole USD, latest filings), industry}. Feed a borrower_norm into ol_bdc_borrower_dispersion for cross-lender pricing. Caps: limit default 10 / hard 100; min_holders default 2 (max 50). Parser mis-ingests are filtered out when the filter is available (`borrower_filters` says whether it ran). Source: SEC EDGAR BDC schedules of investments (Oxford Ledge parse); FREE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "min_holders": {
+            "type": "integer",
+            "description": "Minimum number of BDC lenders a borrower must appear in (default 2).",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max borrowers to return (default 10, hard cap 100).",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "ol_bond_directory_screen",
+      "description": "Screen the corporate-bond browse directory by issuer name, grade (IG or HY), and optional coupon and maturity bands. Returns {summary, count, total_matching, bonds}; each bond is {key, issuer_name, coupon (percent number), coupon_type, maturity_date, grade, source_etf}. REFERENCE DATA ONLY -- no price, yield, spread or trade activity, and no security identifier. `grade` is the coarse SOURCE BUCKET (IG=LQD, HY=HYG), NOT a credit rating. limit default 25, hard cap 100. NOTE ON PROVENANCE: the directory is sourced from the LQD (investment-grade) and HYG (high-yield) ETF holdings. Its ingest-source redistribution posture is unresolved (Oxford Ledge legal review, 2026-07-07), so this is a FIRST-PARTY-only tool and is off the third-party redistribution surface until cleared. FREE. Needs a free API key set by the client's operator.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "description": "Issuer-name substring to match (optional). Identifier lookups are not supported."
+          },
+          "grade": {
+            "type": "string",
+            "enum": [
+              "IG",
+              "HY"
+            ],
+            "description": "Source bucket: 'IG' (LQD universe) or 'HY' (HYG universe), case-insensitive. Not a rating."
+          },
+          "coupon_min": {
+            "type": "number",
+            "description": "Minimum coupon percent, applied in-tool over the fetched page (optional)."
+          },
+          "coupon_max": {
+            "type": "number",
+            "description": "Maximum coupon percent, applied in-tool over the fetched page (optional)."
+          },
+          "maturity_after": {
+            "type": "string",
+            "description": "Only bonds maturing on/after this ISO date (YYYY-MM-DD), optional."
+          },
+          "maturity_before": {
+            "type": "string",
+            "description": "Only bonds maturing on/before this ISO date (YYYY-MM-DD), optional."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max bonds to return (default 25, hard cap 100).",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Pagination offset. Not accepted with a coupon/maturity band (a band reads the first 200 issuer/grade matches; there is no banded page to offset into).",
+            "minimum": 0,
+            "maximum": 100000
+          }
+        }
+      }
+    },
+    {
+      "name": "ol_borrower_profile",
+      "description": "Use for 'who is this borrower?': profile + verified M&A/ownership history for one private-credit borrower (pricing: ol_bdc_borrower_dispersion). Pass `borrower_norm` (a key from ol_bdc_top_borrowers, or a name). Returns {summary, borrower_norm, borrower, profile, acquisitions, count, public_footprint}: the `profile` (description, industry, known_lenders, lien_position, estimated_size, notes, source), VERIFIED-only `acquisitions` (unaudited or refuted events never surface), and `public_footprint` (patents, federal contracts, corporate events) matched by exact normalized name, with `matched_entities` provenance -- a same-name match is never a guaranteed identity, and an empty footprint is normal for a private borrower. An unknown key returns empty. Source: SEC EDGAR BDC Schedule-of-Investments + attributed public M&A events (Oxford Ledge proprietary parse).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "borrower_norm": {
+            "type": "string",
+            "description": "Borrower key (from ol_bdc_top_borrowers) or a borrower name such as 'Coupa Holdings, LLC'; resolved to the stored key (see match_type)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max M&A/ownership events to return (default 20, hard cap 100).",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "borrower_norm"
+        ]
+      }
+    },
+    {
+      "name": "ol_cftc_cot",
+      "description": "CFTC Commitments-of-Traders positioning for THREE curated markets (keys gold, crude_oil, sp500). Pass `market` for its weekly history, NEWEST FIRST (names are normalised: 'wti', 'GOLD', 'e-mini s&p' resolve), or omit it for the latest report across the three. Returns {summary, market, matched_market, rows}. mm_* and open_interest are CONTRACT counts, not dollars, and mm_* cover ONE speculative category per report family (Managed Money for gold and crude_oil, Leveraged Funds for sp500). `limit` (series only) default 52, hard cap 156. An unreachable store is REFUSED (DATA_UNAVAILABLE). Source: CFTC.gov (public domain); FREE. ATTRIBUTION: every field is CFTC verbatim EXCEPT market_key and market_label (Oxford Ledge's curated market catalog) and mm_net (mm_long minus mm_short, computed by Oxford Ledge).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "market": {
+            "type": "string",
+            "description": "Market key, CFTC report name or desk symbol -- gold / GC / XAU, crude_oil / CL / WTI, sp500 / ES / S&P (case-insensitive; omit for the latest all-market snapshot)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Weekly reports for a market series (default 52, hard cap 156).",
+            "minimum": 1,
+            "maximum": 156
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "ol_earnings_calendar",
+      "description": "Upcoming EARNINGS DATES for one issuer, provenance-labelled: published_events are dates the ISSUER posted on its own IR calendar; estimate is an Oxford Ledge projection from the issuer's SEC filing cadence, with its confidence. Returns {ticker, published_events, published_events_degraded, estimate, provenance_rule, note}. The two are NOT merged: prefer a published date yourself, and never present the estimate as a company announcement. SCOPE: US domestic 8-K filers only. Read published_events_degraded before reading the note as an issuer fact. Distinct from get_economic_calendar (macro releases). Source: issuer IR pages + SEC filing cadence (Oxford Ledge); FREE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Issuer symbol."
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "ol_etf_lookthrough",
+      "description": "ETF look-through: expand up to 25 ETF tickers into the underlying holdings the fund ITSELF filed on Form N-PORT. Returns {summary, count, etfs, units}; per ETF {etf, name, category, net_assets, in_catalog, series_id, opaque, reason, period_date, holdings_available, top_holdings}. `top_holdings` is value-ranked (default 10, hard cap 50), each with underlying_ticker, issuer_name, value_usd (whole USD), pct_of_nav (as filed) and weight_pct (Oxford Ledge derived; the shown rows will not sum to 100). HOLDINGS-ONLY: no yield, NAV or premium. An ETF with no filed holdings comes back opaque=true with `reason`; a store outage is DATA_UNAVAILABLE, never opaque. Source: SEC EDGAR N-PORT, latest filed period per series (~60-day lag); FREE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tickers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "ETF ticker symbols to expand (e.g. ['VOO','QQQ']). Max 25.",
+            "maxItems": 25
+          },
+          "top_holdings": {
+            "type": "integer",
+            "description": "Max underlying holdings per ETF (default 10, hard cap 50).",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "required": [
+          "tickers"
+        ]
+      }
+    },
+    {
+      "name": "ol_fdic_bank",
+      "description": "FDIC-insured banks and thrifts. Pass `query` for a name PREFIX search against ACTIVE institutions (largest-asset first), or omit it for the largest active institutions. Returns {summary, query?, found?, institutions}. UNITS: `asset` and `dep` are THOUSANDS of dollars. The store is loaded ACTIVE-ONLY, so a bank that merged away or failed is absent by construction; a name miss says whether a structure event explains it (`structure_event`). An unreachable store is REFUSED (DATA_UNAVAILABLE). `limit` default 25, hard cap 100. Source: FDIC.gov (public domain); FREE. ATTRIBUTION: every field is FDIC BankFind verbatim EXCEPT `ticker`, which is an Oxford Ledge-verified CERT-to-ticker mapping, not an FDIC-published field.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Institution name prefix (omit for the top-by-assets list)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max institutions (default 25, hard cap 100).",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "ol_federal_contracts",
+      "description": "Federal-contract obligation history for a ticker, OR the fiscal-year leaderboard -- for government-revenue-dependence diligence. TWO SHAPES: exactly one of `ticker` or `fiscal_year` is REQUIRED (both is refused). With `ticker`: per-fiscal-year obligations (USD, the ten largest recipients, dropped_unresolved), NEWEST FY FIRST; with fiscal_year only: a leaderboard of the public companies on Oxford Ledge's USAspending crosswalk, largest first -- not of all federal contractors. A fiscal year still in progress is PARTIAL (period_complete false) and year-to-date -- never compare it to a full year. Obligations are federal awards, not company-reported revenue. `limit` default 20, hard cap 100. An unreachable store is REFUSED (DATA_UNAVAILABLE). Source: USAspending.gov (public domain; OL ticker-crosswalked); FREE. Attributing awards to a ticker is an Oxford Ledge curated crosswalk.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Stock ticker for its per-year history (omit for the FY leaderboard; not with fiscal_year)."
+          },
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Fiscal year for the top-contractors leaderboard (not with ticker)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max rows (default 20, hard cap 100).",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "ol_filing_search",
+      "description": "Semantic retrieval over EMBEDDED SEC filings for a ticker. Ask a natural-language question ('what did they say about supply-chain risk?') and get the most relevant filing CHUNKS back from an Oxford Ledge hybrid retrieval (lexical BM25 plus a dense pass, fused by reciprocal rank). This is the ONE metered tool: it draws on your daily AI quota (25 searches/day, UTC reset, plus a burst limiter) -- it needs a signed-in account or an API key, and an anonymous call fails AUTH_REQUIRED. Returns {summary, ticker, count, chunks, quota_remaining_today}; each chunk is {section, text (an excerpt), accession, url, score}. `score` is the FUSED RANK score (4dp), NOT a similarity: compare it only within one response. `k` default 5, hard cap 15. Source: SEC EDGAR filings (Oxford Ledge embedded corpus). Needs a free API key set by the client's operator.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Stock ticker symbol (e.g. AAPL)"
+          },
+          "query": {
+            "type": "string",
+            "description": "Natural-language question to retrieve relevant filing passages for."
+          },
+          "k": {
+            "type": "integer",
+            "description": "Number of chunks to return (default 5, hard cap 15).",
+            "minimum": 1,
+            "maximum": 15
+          }
+        },
+        "required": [
+          "ticker",
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "ol_form_d_raises",
+      "description": "Recent SEC Form D private-placement filings from the SEC's QUARTERLY Form D data set -- newest first, optionally scoped to an industry group and/or a trailing filing-date window. Returns {summary, count, days, industry, offerings}. Amounts are whole USD as disclosed; total_offering_amount is a ceiling, not money raised. The data set lands about one quarter after quarter-end, so a short `days` window is EMPTY BY CONSTRUCTION -- not evidence that nothing was filed. `limit` default 50, hard cap 200. Source: SEC EDGAR Form D data sets (public domain); FREE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "industry": {
+            "type": "string",
+            "description": "Industry group filter (optional)."
+          },
+          "days": {
+            "type": "integer",
+            "description": "Trailing filing-date window in days (optional). The data set is quarterly with ~1 quarter of posting lag: a window shorter than that is empty by construction.",
+            "minimum": 1,
+            "maximum": 1825
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max offerings (default 50, hard cap 200).",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "ol_fundamentals_screen",
+      "description": "Threshold screen over up to 10 caller-supplied tickers (extras named in `dropped`) on latest-year SEC EDGAR XBRL fundamentals. Optional criteria: min_revenue, min_free_cash_flow, min_ebit_margin_pct, min_gross_margin_pct, max_debt_to_assets_pct, min_current_ratio, min_net_income (whole USD; *_pct as percentage numbers). Each result carries verdict: pass, fail (a reported value misses a threshold, in failed_criteria) or unknown (a metric not filed for the latest year, in unevaluated_criteria; unknown is not a fail). Not a universe screen; a fundamentals filter, NOT a buy signal. Source: SEC EDGAR company-facts XBRL.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tickers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "2-10 candidate ticker symbols to screen (hard-capped at 10)."
+          },
+          "min_revenue": {
+            "type": "number",
+            "description": "Min latest-year revenue (USD)."
+          },
+          "min_free_cash_flow": {
+            "type": "number",
+            "description": "Min latest-year free cash flow (USD)."
+          },
+          "min_ebit_margin_pct": {
+            "type": "number",
+            "description": "Min EBIT margin (percent)."
+          },
+          "min_gross_margin_pct": {
+            "type": "number",
+            "description": "Min gross margin (percent)."
+          },
+          "max_debt_to_assets_pct": {
+            "type": "number",
+            "description": "Max debt-to-assets (percent)."
+          },
+          "min_current_ratio": {
+            "type": "number",
+            "description": "Min current ratio."
+          },
+          "min_net_income": {
+            "type": "number",
+            "description": "Min latest-year net income (USD)."
+          }
+        },
+        "required": [
+          "tickers"
+        ]
+      }
+    },
+    {
+      "name": "ol_glossary_term",
+      "description": "Oxford Ledge's editorial GLOSSARY: ~1,500 finance and investing terms written for lifelong students of the market -- definition, worked example, etymology, pronunciation, related terms (see-also), and the learning paths that teach the concept. Look up one term by name (case and punctuation tolerant: 'first lien', 'convexity', 'duration'). Use it to ground explanations in the SAME definitions the platform teaches from, instead of improvising one. Source: Oxford Ledge editorial (reviewed in-house); FREE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "term": {
+            "type": "string",
+            "description": "The term to look up, e.g. 'duration'."
+          }
+        },
+        "required": [
+          "term"
+        ]
+      }
+    },
+    {
+      "name": "ol_insider_cluster_scan",
+      "description": "Use for 'are insiders buying or selling together?': ACTIVE multi-insider cluster-buy/sell signals (distinct-actor Form 4 clusters with statistical strength), not single trades (those: ol_insider_recent_buys). THREE GRAINS: pass `tickers` for a watchlist, a single `ticker` for that name's recent fired clusters, or NEITHER for the MARKET-WIDE scan (top fired clusters across every ticker, one row per ticker and direction). Returns {summary, count, events, grain, since_days, limit}; each event is {ticker, direction, insider_count, z_score, sector_z_score, percentile, window_start, window_end}. No fired clusters returns events=[] -- absence is not a signal; an unreachable store is REFUSED. Source: SEC EDGAR Form 4, windowed on FILING date so it is look-ahead-safe.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tickers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Watchlist of ticker symbols (e.g. ['AAPL','MSFT']). Max 100. Use this OR `ticker`, not both.",
+            "maxItems": 100
+          },
+          "ticker": {
+            "type": "string",
+            "description": "Single ticker for its recent fired clusters (alternative to `tickers`). Omit BOTH for the market-wide scan."
+          },
+          "since_days": {
+            "type": "integer",
+            "description": "Window in days: watchlist default 7 (max 365); market-wide default 30 (max 90; more is refused); not accepted with `ticker` (that grain has no window).",
+            "minimum": 1,
+            "maximum": 365
+          },
+          "min_insider_count": {
+            "type": "integer",
+            "description": "Minimum distinct insiders for a fired cluster (default 3).",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max events to return (default 25, hard cap 100; market-wide grain: default 10, max 25, more is refused).",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "ol_insider_recent_buys",
+      "description": "Use for 'who is buying lately, market-wide?' (takes NO ticker): recent REPORTED insider PURCHASES (SEC code 'P') across the Oxford Ledge issuer catalog (~5.3k tickers). Returns {summary, since_days, count, buys}, NEWEST FIRST; each buy carries ticker, filing and transaction dates, insiderName, position, shares, pricePerShare, totalValue (USD), url. since_days default 30 (hard cap 180), limit default 25 (hard cap 100). SAMPLING TRAP: when the window holds more purchases than `limit`, you get the NEWEST N filings, not the whole window -- never total these rows and call it the period's insider buying. totalValue and the fallback `position` label are the two derived fields. Source: SEC EDGAR Form 4 (public domain). One ticker: ol_insider_cluster_scan or get_insider_activity.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "since_days": {
+            "type": "integer",
+            "description": "Trailing window in days (default 30, hard cap 180).",
+            "minimum": 1,
+            "maximum": 180
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max purchases (default 25, hard cap 100).",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "common_only": {
+            "type": "boolean",
+            "description": "Common stock only (default true): drops derivative rows and any security title naming preferred / pfd / warrant / debenture / note. Series-named common classes (\"Series A Common Stock\") are kept. false restores every 'P' row."
+          },
+          "min_value": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Only purchases with totalValue >= this many USD (optional). Rows whose totalValue is null -- the filed price failed the plausibility gate -- are dropped when this is set."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "ol_institutional_confluence",
+      "description": "Use for a one-line 'accumulating or distributing?' verdict on one ticker: latest-vs-prior-quarter 13F accumulation x insider Form 4 net buying x buy-cluster confirmation, fused on the ticker's reference 13F quarter. Returns a `verdict` (confluence_accumulation / confluence_distribution / partial_net_adding / partial_net_reducing / neutral, or insufficient_13f_coverage / insufficient_history, never coerced to neutral), plus `institutional`, `insider`, `cluster`, `coverage` and a one-line `summary`. A DERIVED verdict, not raw data: no per-fund rows. Per-fund rows: ol_ownership_changes (a ~4-quarter window, so its counts differ). Source: SEC EDGAR 13F-HR + Form 4 (Oxford Ledge derived fusion).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Stock ticker symbol, e.g. AAPL."
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "ol_intrinsic_value",
+      "description": "Per-share intrinsic value from SEC EDGAR XBRL -- three textbook models: a levered-FCF DCF, a Greenwald Earnings-Power-Value, and the Graham number. Returns {summary, ticker, available, dcf_per_share, epv_per_share, graham_number, inputs, assumptions, as_of}; all three values are USD PER SHARE. `assumptions` are FIXED model constants, not per-name (10% discount, 2.5% terminal growth, 10y horizon, 21% tax). NO current price, market cap or margin of safety is returned -- fetch a price yourself and compare. A model is null when its inputs are negative or missing (null_reasons names the input), never computed as if debt-free. reason 'fetch_error' is transient: retry. The DCF is FCFE-style, not comparable to an enterprise-value DCF. Source: SEC EDGAR company-facts XBRL.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Stock ticker symbol (e.g. AAPL)."
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "ol_issuer_kpi_panel",
+      "description": "Tier-3 KPI PANEL for ONE issuer -- curated per-issuer metric rows (ARR, RPO/cRPO, NRR, logo retention, DAU/MAU, capacity utilization, ...) extracted from SEC filing exhibits, WITH the issuer's own metric definitions and full provenance. ABSENCE IS FIRST-CLASS: a row with value=null and is_absence=true is an answer (metric_availability says why), not a gap to fill from memory. Values are confidence-gated; needs_review rows are EXCLUDED. Optional filters: metric, period, industry. Per-issuer by design. For broad operating KPIs across 26 configured industries use ol_operating_kpis. Source: SEC 10-K/10-Q/8-K/6-K exhibits (Oxford Ledge parse); FREE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Issuer symbol (single issuer, mandatory). There is deliberately NO cross-issuer panel read -- one metric across many issuers is not an answerable question on this surface."
+          },
+          "metric": {
+            "type": "string",
+            "description": "Optional metric key filter, e.g. arr, crpo, nrr."
+          },
+          "period": {
+            "type": "string",
+            "description": "Optional fiscal-period label, e.g. 2026-Q2."
+          },
+          "industry": {
+            "type": "string",
+            "description": "Optional panel tag filter, e.g. enterprise_saas."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 800,
+            "description": "Max rows (default 200, hard cap 800)."
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "ol_learn_ask",
+      "description": "Show a LEARN check's answer choices as buttons, where the host can draw them. Call it on a check step of ol_learn_lesson with the same module_id and step; any other step is refused (INVALID_PARAMS). Returns the same check as ol_learn_lesson: the question and lettered options, NEVER the answer. Ask the question as written either way and wait: the learner selects an option and presses Check answer in the card, which grades it with ol_learn_check, or replies with a letter. Source: Oxford Ledge LEARN (authored); FREE for every caller, no key needed; nothing is stored.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "module_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Module id such as 'val-1', or its slug ('pe-ratio'), or '<path>/<slug>'."
+          },
+          "step": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 200,
+            "description": "The 0-based index of the check step."
+          }
+        },
+        "required": [
+          "module_id",
+          "step"
+        ]
+      }
+    },
+    {
+      "name": "ol_learn_check",
+      "description": "Grade the learner's answer to a LEARN check. item 'self_check' with section (the check's step index) and selected_option (0-based) is graded on the server for every caller, no key needed, and returns correct, correct_option and the lesson's own explanation, which you relay as written. The module quiz (item 'quiz') and the apply task (item 'apply') are graded only where their check says graded_over_mcp, for a key; else, graded: false and the lesson goes on. Submit ONLY the option the learner chose, never your own pick; pass hint_used: true if they asked for the hint. A step that is not a self-check, or an option out of range, is refused (INVALID_PARAMS). Source: Oxford Ledge LEARN (authored); FREE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "module_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Module id such as 'val-1', or its slug ('pe-ratio'), or '<path>/<slug>'."
+          },
+          "item": {
+            "type": "string",
+            "enum": [
+              "self_check",
+              "quiz",
+              "apply"
+            ],
+            "description": "self_check (graded for all); quiz or apply (graded for a key)."
+          },
+          "section": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 200,
+            "description": "For self_check only: the step index of the check."
+          },
+          "selected_option": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9,
+            "description": "0-based index of the option the LEARNER chose (A = 0)."
+          },
+          "hint_used": {
+            "type": "boolean",
+            "default": false,
+            "description": "True if the learner asked for the hint first."
+          },
+          "options_digest": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The check's options_digest from the step answered. Required for quiz/apply; a stale one is refused."
+          },
+          "more": {
+            "type": "string",
+            "enum": [
+              "working",
+              "why_not",
+              "second_case",
+              "terms"
+            ]
+          },
+          "attempt_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "module_id",
+          "item",
+          "selected_option"
+        ]
+      }
+    },
+    {
+      "name": "ol_learn_find",
+      "description": "Find an Oxford Ledge LEARN lesson to teach: 40 learning paths and 433 modules written for lifelong students and investors. No arguments lists the paths plus a start_here module; `path` lists one path's modules in teaching order; `query` searches module titles, section headings and glossary terms ('P/E ratio', 'free cash flow'). Each module row carries module_id, title, level, est_minutes, prereqs, check counts and lesson_url. `completed` (module ids the learner has finished; advisory, never stored) picks start_here and next_up by path order and prerequisites. Teach the module with ol_learn_lesson. Educational content, never a recommendation to buy or sell a security. Source: Oxford Ledge LEARN (authored); FREE for every caller, no key needed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Words to search for, e.g. 'P/E ratio'."
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "beginner",
+              "intermediate",
+              "advanced"
+            ],
+            "description": "Only paths at this level."
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "A path id such as 'valuation-101': list its modules in order."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10,
+            "description": "Most modules a `query` returns (1..50, default 10)."
+          },
+          "completed": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "description": "Module ids the learner has finished. Advisory; never stored."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "ol_learn_lesson",
+      "description": "Teach one Oxford Ledge LEARN module a step at a time. Call with module_id and no step for the outline, then step=0, 1, 2 and so on. A step is one lesson section as body_markdown, plus where the lesson has them: a formula, a table, live filing figures each with its as-of date (market prices are withheld and named in `withheld`), and suggested_calls naming Oxford Ledge tools the learner can try the idea on. A check step carries the question and options, NEVER the answer: ask it exactly as written, wait for the learner, then submit their choice with ol_learn_check. hint: true adds the hint to a check step. The last step is the module check. include_presentation: true adds, where a reviewed one exists, a script for drawing the lesson: the picture on the outline, its scenes on each step. The teaching protocol rides tool_notes. Source: Oxford Ledge LEARN (authored); FREE for every caller, no key needed; nothing is stored.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "module_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Module id such as 'val-1', or its slug ('pe-ratio'), or '<path>/<slug>'."
+          },
+          "step": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 200,
+            "description": "0-based step; omit it for the outline."
+          },
+          "hint": {
+            "type": "boolean",
+            "default": false,
+            "description": "On a check step, include the hint. Only when the learner asks."
+          },
+          "include_presentation": {
+            "type": "boolean",
+            "default": false,
+            "description": "Add the lesson's presentation script: the outline gains `presentation` and the renderer guide, a step gains its `scenes`."
+          },
+          "guide_version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "description": "The presentation_guide_version you already hold; the guide is then not sent again."
+          },
+          "after_predict": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "description": "A predict scene id: the rest of its step, once answered."
+          }
+        },
+        "required": [
+          "module_id"
+        ]
+      }
+    },
+    {
+      "name": "ol_maturity_wall",
+      "description": "The corporate DEBT MATURITY WALL: scheduled bond/loan maturities aggregated by year -- total_by_year, by_rating, top_issuers_by_year, peak_year, concentration. Amounts are USD MILLIONS (see `units`). `by_rating` splits IG vs HY by an Oxford Ledge LEVERAGE HEURISTIC, NOT agency ratings. Market-wide when `tickers` is omitted, or scoped to up to 50 tickers. Coverage is companies with PARSED maturity schedules only; an issuer with debt and no parsed schedule is NAMED under `unscheduled`, never estimated. LATENCY: a scoped call can fetch each issuer's annual report LIVE from SEC EDGAR -- seconds per issuer, minutes for a cold list. Source: SEC filing debt schedules + balance sheets (Oxford Ledge parse); FREE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tickers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional issuer symbols (max 50); omit for market-wide."
+          },
+          "by_sector": {
+            "type": "boolean",
+            "description": "Include the by-sector split (default false)."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "ol_operating_kpis",
+      "description": "Industry OPERATING KPIs for ONE issuer -- the operational numbers the income statement hides (same-store sales, RevPAR, load factor, medical-loss ratio, net interest margin, TEU, rig count ...) extracted from SEC filings across 26 configured industries, each switched on by a deployment flag, so live coverage is a subset. Returns the issuer's panel {ticker, industry, metrics, available, partial, total_metrics, period, as_of, provenance, caveat, ...}. Anonymous callers get at most 3 rows (partial, total_metrics says how many); keyed callers get the full panel. Values are AS-REPORTED and confidence-gated. available=false cannot tell an uncovered industry from a covered issuer with no rows or an outage: do not retry with variations. Per-issuer by design. Source: SEC 10-K/10-Q/8-K exhibits (Oxford Ledge parse); FREE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Issuer symbol, e.g. DAL, MAR, HCA, JPM, DAC (single issuer, mandatory). There is deliberately no cross-issuer KPI screen: panels are per-issuer by design."
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "ol_ownership_changes",
+      "description": "Use for 'are institutions buying or selling X?': each fund's position in one ticker classified new / increased / decreased / exited over the last ~4 quarters. For one strict-quarter verdict use ol_institutional_confluence. Returns {summary, ticker, quarters_analyzed, counts, new_positions, increased, decreased, exited, split_suspect, ...}. `counts` is always the COMPLETE tally; `limit` bounds EACH row list (default 10, hard cap 250), ranked by `sort_by` (default shares_change: largest buyer first). Pairs whose delta looks like an unconfirmed corporate action are withheld into `split_suspect` with their as-filed counts. Share classes are never summed or netted. Share figures are close approximations. Source: SEC EDGAR 13F-HR (public domain; OL derived).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Stock ticker (e.g. AAPL)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max rows per bucket (default 10, hard cap 250); counts are complete regardless.",
+            "minimum": 1,
+            "maximum": 250
+          },
+          "sort_by": {
+            "type": "string",
+            "enum": [
+              "shares_change",
+              "pct_change",
+              "value"
+            ],
+            "description": "Bucket ranking: shares_change (default, largest buyer / seller first), pct_change, or value (biggest positions)."
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "ol_paper_portfolio",
+      "description": "YOUR paper (practice) portfolio on Oxford Ledge -- the same snapshot the web sandbox at /practice/ renders: {portfolio, positions, totals, position_theses, summary, has_portfolio}. include_history: true adds recent_trades (history_limit 1..50, default 20). A user with NO portfolio gets {has_portfolio: false, how_to_start} -- an honest empty, not an error. Positions are marked to the platform's DELAYED quote at read time. Requires an authenticated Oxford Ledge caller (API key or linked OAuth token) and serves the caller's own portfolio only; the local stdio server gets AUTH_REQUIRED. Never cached. Practice money: _meta.disclaimer says so on every response. Source: Oxford Ledge paper sandbox; FREE. Needs a free API key set by the client's operator.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include_history": {
+            "type": "boolean",
+            "default": false,
+            "description": "Add recent_trades (the last history_limit fills)."
+          },
+          "history_limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 20,
+            "description": "How many recent fills to include when include_history is true (1..50)."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "ol_paper_trade",
+      "description": "WRITE (opt-in): place a market order in YOUR paper (practice) portfolio -- the same engine, quote, fills and rejections as the web sandbox; no real money, no real account. One of TWO mutating tools here (the other is reading_list_annotate). DEFAULTS TO A DRY RUN: with _dry_run omitted or true nothing is placed and you get {dry_run: true, tool, args, idempotency_key, preview, message}. Re-call with _dry_run: false AND that same _idempotency_key to execute; a rejection is a normal (non-error) response you must read and relay, and a repeat of the same key returns {replay: true, ...} without placing twice. shares is whole shares, 1..1,000,000; side is buy or sell; thesis (optional, max 250 chars) is the USER's own reason. A linked OAuth token also works; a browser session cookie is refused. Capped at 20 executed fills per user per UTC day. Practice money: _meta.disclaimer says so on every response. Needs a free API key set by the client's operator.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ticker",
+          "side",
+          "shares"
+        ],
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "description": "Symbol to trade in YOUR paper portfolio (e.g. DAC)."
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "buy",
+              "sell"
+            ],
+            "description": "buy or sell (market order at the platform's delayed quote)."
+          },
+          "shares": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000,
+            "description": "Whole shares, 1..1,000,000 per order (the engine's per-order cap)."
+          },
+          "thesis": {
+            "type": "string",
+            "maxLength": 250,
+            "description": "Optional: why (max 250 chars). Stored on the fill and shown back to the user beside the position; write it as the USER's reason."
+          },
+          "_dry_run": {
+            "type": "boolean",
+            "default": true,
+            "description": "Default true: preview the fill (quote, cost, cash after) without placing it. Re-call with false and the returned _idempotency_key to execute."
+          },
+          "_idempotency_key": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Optional replay-safety key; auto-derived if omitted. A repeat of the same key returns the first result and places nothing."
+          }
+        }
+      }
+    },
+    {
+      "name": "ol_patents",
+      "description": "Recent USPTO patent filings for a ticker (innovation-intensity diligence). Returns {summary, ticker, count, filings}, NEWEST FIRST; `limit` default 50, hard cap 200, so this is a recent slice, never a full portfolio, and `count` is the number RETURNED. TRAP: a non-empty patent_number marks a continuation of an already-granted PARENT, NOT a grant of this application -- read the status field. Filings reflect Oxford Ledge's last on-demand USPTO ingest for the ticker, not a schedule; an unreachable store is REFUSED (DATA_UNAVAILABLE), never served as count 0. Source: USPTO (public domain); FREE. ATTRIBUTION: every filing field is USPTO ODP verbatim EXCEPT `ticker`, which is an Oxford Ledge applicant-name resolution, not a USPTO field.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Stock ticker (e.g. GOOGL)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max filings (default 50, hard cap 200).",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "ol_peer_fundamentals",
+      "description": "Side-by-side latest-fiscal-year fundamentals for a peer set (the FIRST 6 unique tickers; the rest are named in `dropped`). Returns {summary, count, peers, dropped, as_of}; a peer is {ticker, available, fiscal_year, revenue, net_income, eps_diluted, free_cash_flow, gross_margin_pct, ebit_margin_pct, debt_to_assets_pct, current_ratio, stockholders_equity}. Dollar figures are whole USD; *_pct are percentage numbers. ONE YEAR ONLY -- no history (use get_fundamentals). Fiscal years are each filer's own, so peers are NOT calendar-aligned. A ticker without XBRL coverage returns {ticker, available: false} (no metric keys), never dropped. No price leg, so no P/E or EV multiples. Source: SEC EDGAR company-facts XBRL; one cold EDGAR fetch per ticker.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tickers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "2-6 ticker symbols to compare (hard-capped at 6)."
+          }
+        },
+        "required": [
+          "tickers"
+        ]
+      }
+    },
+    {
+      "name": "ol_short_interest_trend",
+      "description": "FINRA short-interest trend for one ticker: the biweekly settlement-date short-percent series, OLDEST-FIRST. Returns {summary, ticker, count, as_of, trend}; each point is EXACTLY {date (settlement date), shortPct (a PERCENTAGE number)} -- no share counts and no days-to-cover. `points` default 6, max 26 (about one year). A fortnightly SNAPSHOT with a reporting lag, not a live short-float figure; `as_of` is the settlement date, not today. Honest-empty for a ticker FINRA does not publish; an unreachable store is REFUSED (DATA_UNAVAILABLE). Source: FINRA (public); FREE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Stock ticker (e.g. GME)."
+          },
+          "points": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 26,
+            "description": "Readings to return (default 6, max 26)."
+          }
+        },
+        "required": [
+          "ticker"
+        ]
+      }
+    },
+    {
+      "name": "ol_treasury_debt",
+      "description": "US Treasury debt composition from the Monthly Statement of the Public Debt. Omit BOTH args for the newest month's full class breakdown; pass security_type AND security_class together for that one class's monthly history (only one of them is refused). Returns {summary, rows}. AMOUNTS ARE IN MILLIONS OF USD -- a 28,000,000 value means $28 trillion. The breakdown holds component AND Total rows, so summing a column double-counts. `limit` (series only) default 120 months, hard cap 360. An unreachable store is REFUSED (DATA_UNAVAILABLE). Sibling of get_yield_curve. Source: Treasury.gov MSPD (public domain); FREE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "security_type": {
+            "type": "string",
+            "description": "e.g. 'Total Public Debt Outstanding'. Sent only together with security_class, for a series."
+          },
+          "security_class": {
+            "type": "string",
+            "description": "Class within the type; '_' for Total rows. Sent only together with security_type."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Monthly points for a series (default 120, hard cap 360).",
+            "minimum": 1,
+            "maximum": 360
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "reading_list_annotate",
+      "description": "WRITE (opt-in): save or update YOUR private note on an Oxford Ledge reading-list entry. One of TWO mutating tools here (the other is ol_paper_trade). DEFAULTS TO A DRY RUN: with _dry_run omitted or true you get a proposal {dry_run: true, tool, args, idempotency_key, message}, not a save. Re-call with _dry_run: false AND that same _idempotency_key to execute; a repeat of the same key returns {replay: true, ...} without writing twice. Requires Researcher tier AND an authenticated Oxford Ledge caller -- the local stdio server has no account context and raises AUTH_REQUIRED. `slug` must already exist on /reading-list; `body` is capped at 500 chars. Notes stay PRIVATE; this tool can never publish one. Needs a free API key set by the client's operator.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "slug": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Reading-list entry slug (as on /reading-list)."
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "The note text (max 500 chars). Notes are PRIVATE; publishing requires the dashboard flow (age attestation)."
+          },
+          "_dry_run": {
+            "type": "boolean",
+            "default": true,
+            "description": "Default true: propose without persisting. Re-call with false to execute."
+          },
+          "_idempotency_key": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Optional replay-safety key; auto-derived if omitted."
+          }
+        },
+        "required": [
+          "slug",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "search_bdc_borrower",
+      "description": "Use first with a borrower's NAME: which BDCs lend to one private-credit borrower, matched fuzzily -- Oxford Ledge's parse of SEC EDGAR BDC schedules of investments (ol-derived), not filer-published data. Returns borrowerName, borrowerNorm (the key ol_bdc_borrower_dispersion and ol_borrower_profile take), description, descriptionSource, industry, aggregates over CURRENT holders (totalHolders, totalParAmount, totalFairValue, avgMarkedPrice) and `holders`, one row per TRANCHE. ABOVE-PAR TRAP: a mark above 100 is not a credit premium until fairValue is checked against cost. `description` is a compiled company profile from public sources, NOT filing text. A miss is {found: false} -- a search miss, not a finding of no BDC exposure. `query` needs 3+ characters; `limit` / `offset` page `holders` only. Source: SEC EDGAR BDC schedules of investments (~45-60 day lag).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Borrower/company name to search (e.g. Finastra, Medline); at least 3 characters."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max `holders` rows to return (default 5000 = every row; hard cap 5000, refused above). Pages the tranche rows only.",
+            "minimum": 1,
+            "maximum": 5000
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Rows to skip before the page (default 0; max 5000). Past the end returns an empty page with `page.total` intact.",
+            "minimum": 0,
+            "maximum": 5000
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "search_company",
+      "description": "Resolve a company name, ticker or CIK to its SEC identity. Returns {results, count}, up to 20 matches (hard cap); each result carries SEC-EDGAR-derivable identity fields only: ticker, companyName, cik, sicCode, exchange, fiscalYearEnd, tickerStatus (check it before treating a match as a live listing). A null field is OMITTED from the row, so never assume `cik` is present. Matching is a literal substring on ticker / companyName (plus the other class-share punctuation, and a digit-only CIK); former names NOT yet (tool_notes); typos NOT. Once resolved, call get_fundamentals or get_business_summary. Source: Oxford Ledge company profiles, limited to SEC-submission identity fields.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query (company name, ticker, or industry)"
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "search_news_archive",
+      "description": "TF-IDF full-text search over the archived news headlines + the pulse-fact corpus (a lexical index, not embeddings). Returns {query, count, results, index}; each result is {type ('news' | 'fact'), text, score (0-1 cosine), metadata}. `limit` default 20, hard cap 50. The first call after a restart pays the index build (seconds); later calls are fast. For per-ticker archive reads use get_news; for semantic retrieval over SEC filings use ol_filing_search. Needs a free API key set by the client's operator.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query (e.g. 'oil prices', 'Fed rate cut')"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max results to return (default 20)",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "com.oxfordledge/oxford-ledge",
+    "version": "3.8.5",
+    "remoteUrl": "https://www.oxfordledge.com/mcp",
+    "publishedAt": "2026-12-18T15:37:42.361061Z",
+    "fetchedAt": "2026-12-19T07:40:03.394Z",
+    "toolsSha256": "bf1ac1309fe40428b36c1e31d8133f71388ef1fdb9a231c2bd3ae097489528c2"
+  }
+}
