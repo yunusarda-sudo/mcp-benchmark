@@ -118,3 +118,25 @@ test('sample_fluffy preset re-audits clean of the repairable schema diagnostics 
   const remaining = audit.tools.flatMap((t) => t.diagnostics).filter((d) => targeted.has(d.code));
   assert.deepEqual(remaining, []);
 });
+
+test('tool.name-length boundary (63/64/65 chars, surrounding whitespace) matches in both engines', () => {
+  const lengthFindings = (engine, name) =>
+    plain(engine.analyzeToolDefinition({ name, description: 'Does a thing for the caller.', inputSchema: { type: 'object' } }).diagnostics)
+      .filter((d) => d.code === 'tool.name-length');
+  const cases = [
+    { label: '63 chars', name: 'a'.repeat(63), flagged: false },
+    { label: '64 chars (limit)', name: 'a'.repeat(64), flagged: false },
+    { label: '65 chars', name: 'a'.repeat(65), flagged: true, length: 65 },
+    { label: '64 chars padded with whitespace', name: `  ${'a'.repeat(64)}\t `, flagged: false },
+    { label: '65 chars padded with whitespace', name: ` ${'a'.repeat(65)} `, flagged: true, length: 65 },
+  ];
+  for (const { label, name, flagged, length } of cases) {
+    const cli = lengthFindings({ analyzeToolDefinition }, name);
+    assert.deepEqual(lengthFindings(web, name), cli, `${label}: web and CLI agree`);
+    assert.equal(cli.length, flagged ? 1 : 0, label);
+    if (flagged) {
+      assert.equal(cli[0].severity, 'warning', label);
+      assert.match(cli[0].message, new RegExp(`\\(${length} chars\\)$`), `${label}: length is measured after trimming`);
+    }
+  }
+});
