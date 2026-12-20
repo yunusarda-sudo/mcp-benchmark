@@ -1,0 +1,917 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.iFan6oy/flash-props-api",
+  "category": "Developer Tools & DevOps",
+  "description": "Flash Props API: player-prop analysis, projections, evidence, and line movement over REST/MCP.",
+  "repository": "https://github.com/iFan6oy/flash-props-mcp",
+  "tools": [
+    {
+      "name": "list_sports",
+      "description": "List every sport supported by Flash Props API with its live status and how deep the Flash model goes. Read-only. No side effects. Rate-limited per your tier. Returns { sports: Array<{ id, name, category, enabled, status, activeGames, activeProps, projectedProps, projectionCapability, effectiveProjection, contextCapability, marketFamilies, supportedMarkets, sources, lastFetchedAt, cacheAgeSeconds, shapeCanaryTripped, legalLine, notes, dataStatus, dataReason, projectableMarkets, projectionBasis, coverage, snapshotId, event, season }> }. id is what you pass as the sport parameter to other tools. status: \"live\" = props posted now, \"idle\" = none posted now but lines were archived recently, \"offseason\" = no lines archived for an extended period (observed, never a calendar). snapshotId identifies the exact board the counts describe. projectionCapability is the structural model ceiling; effectiveProjection tempers that by what is actually posted right now. contextCapability \"deep\" means a registered Flash pack can serve player context; \"none\" means it cannot. Call this tool instead of hard-coding which sports are modeled. enabled=false means the sport is outside your tier. When to use: to discover valid sport ids, or to check which sport actually has projections/context before asking for them. When not to use: if you already know the sport id and just want its props.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "get_market_metadata",
+      "description": "Return the machine-readable stat vocabulary for a sport: for each live market, its label, family, scope (map1/maps13/full_game), unit, display order, and whether a Flash projection is supported (with a reason when not). Read-only. No side effects. Rate-limited per your tier. Returns { sport, count, markets: Array<{ statKey, label, family, scopeKind, scope, scopeLabel, unit, displayOrder, uiGroup, projection: { supported, reason }, contextSupported, lineOnly, alternateLine }> }. This is what turns a raw stat key like \"kills_on_game_1\" into a labeled, scoped market so you can group props without guessing. Projection support is provider-driven per market, so partially modeled sports stay honest. When to use: after scan_props / get_game_props, to explain or group the raw stat keys you got back. When not to use: if you only need one sport's existence/access, list_sports already carries marketFamilies.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "sport": {
+            "description": "Sport id (cod, nba, mlb, ...). Omit for the current in-season sport.",
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "list_games",
+      "description": "Return today's games that have player props available for a sport. Read-only. No side effects. Requires an API key; rate-limited per your tier. Returns: { sport, count, games: Array<{ id, sport, homeTeam, awayTeam, startTime, live, source }> }. id is the eventId to pass to get_game_props (prefixed ud- for Underdog); live is true when the game is in progress; source is \"underdog\". Live games sort first; scheduled games follow. Typical workflow: call list_games to discover eventIds, then pass an eventId to get_game_props. If sport is omitted the server selects the active in-season league automatically. Returns count=0 with an empty games array (not an error) when no props are posted yet for the day. When to use: to browse all games on the slate or to find an eventId before calling get_game_props. When not to use: if you already have the eventId, skip this and call get_game_props directly. Use find_game instead when you know the team names but want a single-game eventId without browsing the full slate.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "sport": {
+            "description": "Sport id: nba, basketball, mlb, nfl, nhl, ncaab, ncaaf, soccer, tennis, cs2, valorant, dota2, esports, or cod. Omit to default to the current in-season sport.",
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "get_game_props",
+      "description": "Fetch all player props for one game identified by eventId. Read-only. No side effects. Requires an API key; rate-limited per your tier. Returns: { eventId, sport, homeTeam, awayTeam, startTime, props: Array<{ player, stat, line, overOdds, underOdds, bookCount, gameState?, flashProjection? }>, sources: string[], fetchedAt, delayed, snapshotId, snapshotConsistency }. flashProjection is present when that sport + market has a registered Flash model and a player baseline is available; it is { value, sampleN, method, marketKey, basis, seasonId, basisNote } and is never fabricated. basis prior_season means a prior-season baseline, never current form. overOdds and underOdds are American-format integers (e.g. -110, +115); null when odds are not available. The stats parameter filters to specific markets (e.g. \"points,rebounds\" for basketball, \"strikeouts,hits_allowed\" for MLB). Typical workflow: (1) call list_games to get eventIds, (2) call get_game_props with the eventId. Alternatively, call find_game with team names to resolve the eventId when you know the matchup. Event ids are prefixed ud- (Underdog Fantasy source). Returns an error when the event id is not found, the game has ended with no active props, or lines have not been posted yet. When to use: when you have an eventId and want all props for that specific game. When not to use: use scan_props instead when you want a cross-game market view. Use find_player_props when you know the player name but not which game they are in.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "description": "Event id from list_games or find_game. Prefixed ud-, e.g. \"ud-119284\"."
+          },
+          "sport": {
+            "description": "Sport id. Must match the sport the event belongs to. Omit to use the current in-season sport.",
+            "type": "string"
+          },
+          "stats": {
+            "description": "Comma-separated list of stat keys to return, e.g. \"points,rebounds,assists\" for basketball or \"strikeouts,hits_allowed\" for MLB. Omit to return all available markets.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "eventId"
+        ]
+      }
+    },
+    {
+      "name": "scan_props",
+      "description": "Flatten every active player prop across all of today's games for a sport into a single list. Read-only. No side effects. Requires an API key; rate-limited and row-capped per your tier (Free 15 rows, Builder 100, Pro 3,000, Enterprise 5,000). Returns: { sport, stat, count, rows: Array<{ player, stat, line, overOdds, underOdds, bookCount, gameState?, flashProjection?, eventId, sport, homeTeam, awayTeam, startTime, source, fetchedAt }>, snapshotId, snapshotConsistency }. Each row is a player prop merged with its event context; use homeTeam/awayTeam for matchup context. overOdds/underOdds are American-format integers; null when odds unavailable. Use scan_props when you need a broad cross-game market view. Returns count=0 with an empty rows array (not an error) when no props are posted for the day yet. When not to use: use get_game_props when you already have an eventId; use find_player_props for one player.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "sport": {
+            "description": "Sport id. Omit to use the current in-season sport.",
+            "type": "string"
+          },
+          "stat": {
+            "description": "Filter to exactly one stat market. Omit to return all stat types.",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Maximum number of rows to return. Capped at your tier limit (Free 15 rows, Builder 100, Pro 3,000, Enterprise 5,000). Omit to return up to your tier maximum.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5000
+          }
+        }
+      }
+    },
+    {
+      "name": "find_game",
+      "description": "Translate a matchup (home team + away team) into the eventId needed by get_game_props. Read-only. No side effects. Requires an API key; rate-limited per your tier. Use this when you know the teams playing but don't have the eventId. On success returns: { eventId }. Pass that id straight to get_game_props. On failure returns an error explaining that the game was not found on today's board. If multiple games match the team names (rare), returns the first match sorted by start time. Matching is case-insensitive substring containment against the full team name. When not to use: use list_games to browse a slate, or get_game_props directly if you already have the eventId.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "home": {
+            "type": "string",
+            "description": "Home team name or city, matched as a case-insensitive substring of the full team name."
+          },
+          "away": {
+            "type": "string",
+            "description": "Away team name or city, matched the same way."
+          },
+          "sport": {
+            "description": "Sport id. Omit to default to the current in-season sport.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "home",
+          "away"
+        ]
+      }
+    },
+    {
+      "name": "find_player_props",
+      "description": "Every active prop for one player across today's board for a sport; same rows as scan_props, filtered by name (exact normalized match preferred, case-insensitive contains match as a fallback; see matchType in the response) instead of stat. Read-only. No side effects. Requires an API key. When to use: you know the player but not which game or event they are in, and you want their posted lines. When not to use: get_prop_evidence explains ONE prop with its line, gap and form; get_player_context gives season baselines and recent form but no posted lines; scan_props is the whole board.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Player name or gamertag, e.g. \"Judge\" or \"Shotzzy\""
+          },
+          "sport": {
+            "description": "Sport id. Defaults to the in-season sport.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    {
+      "name": "get_player_context",
+      "description": "Season context from the sport's registered Flash pack: per-market baselines, recent form, and sport-native splits. Free and Builder receive the same basic context shape as REST; Pro adds the dense recent map/game log when available. If the sport has no registered pack or the player is unmatched, returns an honest empty context, never fabricated data. Use list_sports first when you need to discover which sports currently advertise deep context. When to use: \"what is this player averaging\", \"how has this player been playing lately\". When not to use: it returns NO posted lines; use find_player_props for the board and get_prop_evidence for one prop against its line.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Player name or gamertag. Exact match is preferred; no invented identity mapping."
+          },
+          "sport": {
+            "description": "Sport id. Use list_sports to discover contextCapability. Defaults to cod for backward compatibility.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    {
+      "name": "get_prop_evidence",
+      "description": "Assemble the whole story of a single prop in one call. Read-only. No side effects. Requires an API key and is tier-shaped exactly like REST: Free gets the book/Flash/gap teaser, Builder adds recent form + Confidence summary + movement delta + teaser splits, and Pro gets the full evidence stack including movement series and deep splits. Paywall metadata says exactly which fields are withheld. No picks, no advice. Available when the sport has a registered Flash provider; otherwise returns found:false with a reason, never fake data. When to use: explain one prop end-to-end. When not to use: scan_props for broad discovery or get_player_context for a player overview.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "player": {
+            "type": "string",
+            "description": "Player name or gamertag (exact normalized match preferred, contains-match fallback)."
+          },
+          "stat": {
+            "type": "string",
+            "description": "Stat key. Call get_market_metadata for the vocabulary."
+          },
+          "sport": {
+            "description": "Sport id. Use list_sports/get_market_metadata to discover whether the sport + market is modeled. Defaults to cod.",
+            "type": "string"
+          },
+          "event": {
+            "description": "Optional event id to disambiguate multi-game slates.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "player",
+          "stat"
+        ]
+      }
+    },
+    {
+      "name": "get_prop_history",
+      "description": "Chronological line/odds history for a player prop, with opened/current/movement. Free is locked with a structured tier_required response naming Builder as the first unlock. Builder receives the most recent history window; Pro receives full history. History accrues from when archiving started, so early results may be short. When to use: \"has this line moved since it opened\", \"what did this prop open at\", the timeline of ONE player prop. When not to use: scan_movers ranks movement across the whole board; get_prop_evidence already includes the movement delta beside the line.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "player": {
+            "type": "string",
+            "description": "Player name (case-insensitive contains match)."
+          },
+          "sport": {
+            "description": "Sport id, e.g. mlb.",
+            "type": "string"
+          },
+          "stat": {
+            "description": "Stat key, e.g. total_bases.",
+            "type": "string"
+          },
+          "event": {
+            "description": "Restrict to one event id.",
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5000
+          }
+        },
+        "required": [
+          "player"
+        ]
+      }
+    },
+    {
+      "name": "scan_movers",
+      "description": "Props whose line moved most within a lookback window (default 24h, max 7d), sorted by absolute movement. Free is locked with Builder as the first unlock. Builder gets a limited board; Pro gets the full movement board. When to use: \"biggest movers\", \"which lines moved the most today\", steam across a sport. When not to use: the history of one prop is get_prop_history; the current board without movement is scan_props.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "sport": {
+            "description": "Sport id, e.g. nfl.",
+            "type": "string"
+          },
+          "stat": {
+            "description": "Stat key, e.g. passing_yards.",
+            "type": "string"
+          },
+          "since": {
+            "description": "Lookback window: e.g. 6h, 24h, 3d (1h min, 7d max). Defaults to 24h.",
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        }
+      }
+    },
+    {
+      "name": "get_leaders",
+      "description": "Ranked boards for a sport with a registered Flash pack. Read-only. No side effects. Tier-shaped exactly like REST: Free sees the top 3 teaser, Builder the top 10, and Pro the full board. metric=gap ranks Flash-vs-book gaps; metric=form ranks recent mean vs Flash Line; metric=sample ranks baseline size. Paywall metadata includes totalAvailable and the next unlock when rows are capped. No picks. Use list_sports to discover which sports have deep context. When to use: \"where does Flash disagree most with the books\", \"biggest projection gaps\", \"who has the strongest sample\". When not to use: one player is get_player_context; the posted board is scan_props; one prop end to end is get_prop_evidence.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "metric": {
+            "description": "gap (default), form, or sample.",
+            "type": "string",
+            "enum": [
+              "gap",
+              "form",
+              "sample"
+            ]
+          },
+          "sport": {
+            "description": "Sport id with a registered Flash pack. Defaults to cod.",
+            "type": "string"
+          },
+          "stat": {
+            "description": "Restrict the gap board to one market.",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Max rows before tier shaping (default 20).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "get_player_record",
+      "description": "Descriptive history of completed games. Not a prediction. Read-only. No side effects. Answers one typed question: how often did this player reach this number, over which games. Returns the count and sample size, the observed share with a 95% Wilson band, the longest and current streak of consecutive games played, a threshold ladder, the distribution, season arcs, recent form, the games themselves (20 by default) and a quotable sentence, with the source and license (NFL: nflverse, CC BY 4.0; attribute it). It never reads a posted line. NFL is open; NBA is not published yet. When to use: \"how many 100-yard games does Derrick Henry have\", \"how often has Kelce had 8+ catches in his last 20 games\", \"Mahomes 300-yard games against LV\". Change one argument to ask the next question. When not to use: posted lines are scan_props / find_player_props; a Flash projection is get_player_context.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "sport": {
+            "type": "string",
+            "enum": [
+              "nfl",
+              "nba"
+            ],
+            "description": "nfl (open) or nba (not published yet)."
+          },
+          "player": {
+            "type": "string",
+            "description": "Canonical player slug, e.g. \"derrick-henry\" (lowercase, hyphens)."
+          },
+          "metric": {
+            "type": "string",
+            "description": "Metric id, e.g. rushing_yards, receptions, passing_tds, scrimmage_yards, yards_per_carry, completion_pct."
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "gte",
+              "gt",
+              "lte",
+              "lt"
+            ],
+            "description": "gte = at least, gt = more than, lte = at most, lt = fewer than."
+          },
+          "threshold": {
+            "type": "number",
+            "description": "The number, e.g. 100."
+          },
+          "window": {
+            "description": "career (default), a season like \"2025\", or \"last-20\".",
+            "type": "string"
+          },
+          "venue": {
+            "type": "string",
+            "enum": [
+              "home",
+              "away"
+            ]
+          },
+          "opponent": {
+            "description": "NFL team code, e.g. \"GB\". Historical codes fold (OAK is LV).",
+            "type": "string"
+          },
+          "games_limit": {
+            "description": "Games to list, newest first (default 20, max 60).",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60
+          }
+        },
+        "required": [
+          "sport",
+          "player",
+          "metric",
+          "op",
+          "threshold"
+        ]
+      }
+    },
+    {
+      "name": "get_capabilities",
+      "description": "Call this FIRST in a session. One compact call: for each sport, which Atlas families (meta, entities, record, resolve, intel, markets, stream) are available on MCP, and for every family that is not, the stable reason (flag_off, rights_unverified, no_public_model, ...). Also the number of Record metrics and the three most useful next tools. No key needed; a key does not change the answer. sport: an id or alias; omit for every sport. Every family shows a state, so there is no empty answer: \"blocked\" says why.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "sport": {
+            "description": "A sport id or alias (nfl, nba, cs2, ...). Omit for every sport in one compact table.",
+            "type": "string",
+            "maxLength": 40
+          }
+        }
+      }
+    },
+    {
+      "name": "resolve_entity",
+      "description": "Use when you have a player, team or matchup NAME and need the stable fp id every other tool accepts. q: the name, code, nickname, slug or fp id. Hints (team, position, date) separate namesakes. outcome \"resolved\" has one candidate; \"ambiguous\" lists ranked candidates and NEVER picks for you: pass a hint or one candidate id. \"not_found\" means the registry holds no such name (it is not \"this player does not exist\"). Needs a key; candidates are capped by plan (Free 5, Builder and up 10).",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80,
+            "description": "A player name, team (code, name, nickname, historical code such as OAK), matchup (\"BAL at HOU\"), slug or fp id."
+          },
+          "sport": {
+            "description": "Restrict to one sport (nfl). Omit to search every published sport.",
+            "type": "string",
+            "maxLength": 20
+          },
+          "kind": {
+            "description": "Restrict to one kind of entity.",
+            "type": "string",
+            "enum": [
+              "player",
+              "team",
+              "game"
+            ]
+          },
+          "team": {
+            "description": "Team hint that separates namesakes (BAL, Ravens).",
+            "type": "string",
+            "maxLength": 40
+          },
+          "position": {
+            "description": "Position hint that separates namesakes (QB, LB).",
+            "type": "string",
+            "maxLength": 10
+          },
+          "date": {
+            "description": "YYYY-MM-DD hint: players active then, games on that day.",
+            "type": "string",
+            "maxLength": 10
+          },
+          "limit": {
+            "description": "Most candidates to return (capped by plan: Free 5, Builder and up 10).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 25
+          }
+        },
+        "required": [
+          "q"
+        ]
+      }
+    },
+    {
+      "name": "ask_record",
+      "description": "Use for \"how many 100-yard games does Derrick Henry have\", \"how often has Kelce had 8+ catches in his last 20\". Descriptive history of completed regular-season games, never a forecast and never a posted line. player: a name, slug or fp id (a name two players share returns entity_ambiguous with candidate ids). metric/op/threshold: the question; window: career, a season like 2025, or last-20; venue, opponent filter. Returns the count, sample, observed share with a 95% Wilson band, streaks, a threshold ladder and the games. A window with no game stating the metric answers with sample 0 and no rate, never a zero. NBA answers rights_blocked while unpublished.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "sport": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 20,
+            "description": "nfl (open) or nba (not published yet)."
+          },
+          "player": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "A player name (\"Derrick Henry\"), a Record slug (\"derrick-henry\") or an fp id (\"fp:player:nfl:derrick-henry\")."
+          },
+          "metric": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Metric id, e.g. rushing_yards, receptions, passing_tds, scrimmage_yards."
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "gte",
+              "gt",
+              "lte",
+              "lt"
+            ],
+            "description": "gte = at least, gt = more than, lte = at most, lt = fewer than."
+          },
+          "threshold": {
+            "type": "number",
+            "description": "The number, e.g. 100."
+          },
+          "window": {
+            "description": "career (default), a season like \"2025\", or \"last-20\".",
+            "type": "string",
+            "maxLength": 20
+          },
+          "venue": {
+            "type": "string",
+            "enum": [
+              "home",
+              "away"
+            ]
+          },
+          "opponent": {
+            "description": "NFL team code, e.g. \"GB\". Historical codes fold (OAK is LV).",
+            "type": "string",
+            "maxLength": 4
+          },
+          "games_limit": {
+            "description": "Games to list, newest first (default 10, max 60).",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60
+          }
+        },
+        "required": [
+          "sport",
+          "player",
+          "metric",
+          "op",
+          "threshold"
+        ]
+      }
+    },
+    {
+      "name": "get_game_log",
+      "description": "Use when you need the per-game numbers themselves (\"Henry's last 5 games, rushing yards and carries\"). player: name, slug or fp id. columns: stat keys to include; omit for every cleared column; a column outside the cleared list is refused with the allowed list. season narrows to one season; limit/cursor page newest first. A game the player missed has no row; a stat the source did not state is absent, never zero. An empty page says why in data.empty.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "sport": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 20,
+            "description": "nfl (open) or nba (not published yet)."
+          },
+          "player": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "A player name (\"Derrick Henry\"), a Record slug (\"derrick-henry\") or an fp id (\"fp:player:nfl:derrick-henry\")."
+          },
+          "columns": {
+            "description": "Stat columns to include, e.g. [\"rushing_yards\",\"carries\"]. Omit for every cleared column the games carry. Unknown columns are refused with the allowed list.",
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          "season": {
+            "description": "Only this season, e.g. \"2025\".",
+            "type": "string",
+            "pattern": "^\\d{4}$"
+          },
+          "limit": {
+            "description": "Games per page, newest first (default 10, max 50).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "cursor": {
+            "description": "page.nextCursor from the previous call.",
+            "type": "string",
+            "maxLength": 20
+          }
+        },
+        "required": [
+          "sport",
+          "player"
+        ]
+      }
+    },
+    {
+      "name": "compare_players",
+      "description": "Use for \"who has more 100-yard games, Henry or Barkley\". Asks the same Record question (metric, op, threshold, window) of every player and returns hits, games, observed share, interval and streaks side by side, in the order asked (not ranked). A player who cannot be answered (unknown or ambiguous name) gets players[i].error with the fix while the others answer.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "sport": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 20,
+            "description": "nfl (open) or nba (not published yet)."
+          },
+          "players": {
+            "minItems": 2,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "description": "A player name (\"Derrick Henry\"), a Record slug (\"derrick-henry\") or an fp id (\"fp:player:nfl:derrick-henry\")."
+            },
+            "description": "2 to 4 players: names, slugs or fp ids."
+          },
+          "metric": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Metric id asked of every player, e.g. receiving_yards."
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "gte",
+              "gt",
+              "lte",
+              "lt"
+            ],
+            "description": "gte = at least, gt = more than, lte = at most, lt = fewer than."
+          },
+          "threshold": {
+            "type": "number",
+            "description": "The same number for every player."
+          },
+          "window": {
+            "description": "career (default), a season like \"2025\", or \"last-20\".",
+            "type": "string",
+            "maxLength": 20
+          },
+          "venue": {
+            "type": "string",
+            "enum": [
+              "home",
+              "away"
+            ]
+          },
+          "opponent": {
+            "type": "string",
+            "maxLength": 4
+          }
+        },
+        "required": [
+          "sport",
+          "players",
+          "metric",
+          "op",
+          "threshold"
+        ]
+      }
+    },
+    {
+      "name": "resolve_outcome",
+      "description": "Use when someone asks whether a pick or bet HIT: you supply the player, metric, side and line; Flash supplies the recorded value, the result (over, under, push, void) and a resolutionId receipt. game: \"latest\" (default), \"next\", a date or an fp game id. status \"pending\" means the game is not final or the source has not published it yet: ask again later and the same receipt is re-checked. A name two players share returns entity_ambiguous with candidate ids. Missing is never zero. NFL regular season; NBA is rights_blocked.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "player": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "A player name (\"Derrick Henry\"), a Record slug (\"derrick-henry\") or an fp id (\"fp:player:nfl:derrick-henry\")."
+          },
+          "sport": {
+            "description": "nfl. Optional when player is an fp id.",
+            "type": "string",
+            "maxLength": 20
+          },
+          "metric": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Metric id, e.g. rushing_yards."
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "over",
+              "under"
+            ],
+            "description": "The side the caller took."
+          },
+          "line": {
+            "type": "number",
+            "description": "The caller's line, e.g. 84.5. Flash never reads a posted line."
+          },
+          "game": {
+            "description": "\"latest\" (default, the most recent game), \"next\", a date YYYY-MM-DD, or an fp:game id.",
+            "type": "string",
+            "maxLength": 64
+          },
+          "dnp": {
+            "description": "A player who did not play: void (default) or count as under.",
+            "type": "string",
+            "enum": [
+              "void",
+              "under"
+            ]
+          },
+          "push": {
+            "description": "Actual equal to the line: push (default) or void.",
+            "type": "string",
+            "enum": [
+              "push",
+              "void"
+            ]
+          }
+        },
+        "required": [
+          "player",
+          "metric",
+          "side",
+          "line"
+        ]
+      }
+    },
+    {
+      "name": "resolve_slip",
+      "description": "Use for a parlay or pick'em slip. Each leg is settled exactly like resolve_outcome, then combined: a missed leg loses the slip at once; void and pushed legs are dropped (void_leg \"drop\", default) or void the slip (\"void_slip\"). A leg that cannot be read leaves the slip \"unresolvable\" (never treated as void) unless another leg already lost it. Legs capped by plan; each leg counts against the Resolve budget.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "legs": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40,
+                  "description": "Your id for the leg, unique in the slip."
+                },
+                "player": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80,
+                  "description": "A player name (\"Derrick Henry\"), a Record slug (\"derrick-henry\") or an fp id (\"fp:player:nfl:derrick-henry\")."
+                },
+                "sport": {
+                  "type": "string",
+                  "maxLength": 20
+                },
+                "metric": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "over",
+                    "under"
+                  ]
+                },
+                "line": {
+                  "type": "number"
+                },
+                "game": {
+                  "type": "string",
+                  "maxLength": 64
+                }
+              },
+              "required": [
+                "id",
+                "player",
+                "metric",
+                "side",
+                "line"
+              ]
+            },
+            "description": "The legs. Capped by plan: Free 6, Builder 12, Pro 20. Each leg counts once against the daily Resolve budget."
+          },
+          "void_leg": {
+            "description": "A void or pushed leg: drop it (default) or void the whole slip.",
+            "type": "string",
+            "enum": [
+              "drop",
+              "void_slip"
+            ]
+          }
+        },
+        "required": [
+          "legs"
+        ]
+      }
+    },
+    {
+      "name": "get_projection",
+      "description": "Use for \"what does Flash project for Josh Allen passing yards\". Returns the Flash projection object (value, sampleN, method, basis, seasonId, basisNote) exactly as the public board already carries it, for sports whose model is published (nfl, ncaaf); other sports answer rights_blocked. Lines, odds and event ids are NOT included (meta.withheld says why); use find_player_props for the board. An empty answer (data.empty) means the player has no market on today's board, so no projection is attached. Always read basis before quoting.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "player": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Player name as it appears on today's board."
+          },
+          "sport": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 20,
+            "description": "A sport whose Flash model is published: nfl or ncaaf."
+          },
+          "stat": {
+            "description": "One market key, e.g. passing_yards. Omit for every projected market.",
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "player",
+          "sport"
+        ]
+      }
+    },
+    {
+      "name": "get_scorecard",
+      "description": "Use for \"how accurate is Flash's NFL model\" or before trusting a projection. Mean absolute error, bias, 80% interval coverage and settled sample per sport, metric, model version and window, each compared with a naive trailing season mean. Settled against actual results, never a market line. beatsBaseline false is shown, not hidden. An empty answer says why in data.empty (no promoted model, withheld by the reconstruction guard, no match).",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "sport": {
+            "description": "nfl or ncaaf. Omit for every published sport.",
+            "type": "string",
+            "maxLength": 20
+          },
+          "window": {
+            "description": "season:YYYY or the recent window id. Omit for every window.",
+            "type": "string",
+            "maxLength": 20
+          },
+          "metric": {
+            "description": "One metric id, e.g. passing_yards.",
+            "type": "string",
+            "maxLength": 64
+          },
+          "model_version": {
+            "description": "One promoted or retired model version.",
+            "type": "string",
+            "maxLength": 96
+          },
+          "limit": {
+            "description": "Rows per page (default 25).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "cursor": {
+            "description": "page.nextCursor from the previous call.",
+            "type": "string",
+            "maxLength": 20
+          }
+        }
+      }
+    },
+    {
+      "name": "batch_context",
+      "description": "Use when you need context from several tools at once (resolve a name, ask two Record questions, read the scorecard). requests: up to 10 items { id, tool, arguments }, highest priority first; any Atlas tool except batch_context. Each item runs through its own tool with the same scope, budget and rights, and fails on its own. max_tokens trims later items first: a trimmed item keeps its one-sentence answer and is listed in meta.withheld with reason token_budget.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "requests": {
+            "minItems": 1,
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40,
+                  "description": "Your id for the item, echoed back."
+                },
+                "tool": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40,
+                  "description": "Any Atlas tool except batch_context, e.g. ask_record."
+                },
+                "arguments": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {},
+                  "description": "That tool's arguments."
+                }
+              },
+              "required": [
+                "id",
+                "tool",
+                "arguments"
+              ]
+            },
+            "description": "1 to 10 items, highest priority first."
+          },
+          "max_tokens": {
+            "description": "Rough token budget for the item results in data.results (default 4000). Later items are trimmed first; each trimmed item keeps its sentence and is listed in meta.withheld with reason token_budget.",
+            "type": "integer",
+            "minimum": 200,
+            "maximum": 20000
+          }
+        },
+        "required": [
+          "requests"
+        ]
+      }
+    },
+    {
+      "name": "get_plan_status",
+      "description": "Returns the caller's Flash Props plan, today's metered usage and limits, and the published plan ladder with prices. Read-only. No side effects. Works without a key: an anonymous caller gets the keyless limits and the ladder. Returns { plan, limits, usageToday, resetsAt, ladder } (anonymous: { plan, limits, resetsAt, getAKey, ladder }). usageToday.metered counts REST requests and MCP tool calls on this key since 00:00 UTC; MCP protocol messages (initialize, tools/list, ping) are not counted. ladder is the same document GET /api/v1/pricing returns. When to use: the user asks what plan they are on, how many calls are left today, when the limit resets, or what the plans cost. When not to use: to read sports data; this tool returns none.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "get_coverage_status",
+      "description": "Returns, per sport, one availability status with confidence and evidence: available, no_events_scheduled, lines_not_posted, off_season, source_degraded, ingest_failed, mapping_failed, stale, rights_restricted, unknown. Each entry carries last_available_at (the last posted line our archive saw), days_dark, within_our_control (true = our ingest, false = upstream, null = undetermined), props per day last 7 days vs trailing 90, source freshness, and typical_resume: how long past dark periods for that sport lasted, from our own archive, or null when fewer than two exist. Never a promised return date. Read-only. No side effects. Same data as GET /api/v1/coverage. When to use: a sport returned no rows, or the user asks whether a sport is covered right now, why it is empty, or when its lines usually come back. When not to use: to read lines or props; this tool returns none.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "sport": {
+            "description": "Sport id (valorant, cs2, nba, ...). Omit for every sport.",
+            "type": "string"
+          }
+        }
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.iFan6oy/flash-props-api",
+    "version": "1.5.0",
+    "remoteUrl": "https://api.flashodds.live/mcp",
+    "publishedAt": "2026-12-19T19:33:47.369094Z",
+    "fetchedAt": "2026-12-20T07:49:44.334Z",
+    "toolsSha256": "acc19b9fab42fa54c52b6df9fdd404e32b37daba54dad9334bf1f1b20c349b10"
+  }
+}

@@ -1,0 +1,597 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.isaacaskew/venunite-events",
+  "title": "VenuNite Events",
+  "category": "Developer Tools & DevOps",
+  "description": "Free US local event search. No signup or API key; 90-day lookahead. Paid commercial and bulk access.",
+  "repository": "https://github.com/isaacaskew/venunite-events",
+  "tools": [
+    {
+      "name": "search_events",
+      "description": "Search US local events near a place and within a date window: concerts, comedy, theater, trivia, festivals, community and family events, including events at small venues. Combines semantic search over venue vibes, geographic radius filtering, date/cost/category filters, and audience tags. Returns ranked event facts, stable event_id values, canonical VenuNite event_url links when a stored slug exists, original source_url links for provenance, and applied filters. The legacy url field remains the original source. VenuNite event pages include ticket links when available.\n\nThe tool cannot buy tickets, create or modify events, edit calendars, or message organizers. Calls record private quota and request telemetry. An uncached place_name is sent to the public Nominatim geocoder.\n\nLink health never removes an event. When every outside link an event stored is broken, or it stored none, source_url and url are null and ticket_link_status is unavailable or missing; event_url still opens its VenuNite page.\n\nTag vocabulary is fixed (49 canonical tags across 6 facets: ambiance, social, time, age, venue_type, activity). See the `vibe_tags` field description.\n\nSafety-critical tags (queer-friendly, family-friendly, all-ages, 18-plus, 21-plus) are hard filters: results that don't satisfy them are excluded entirely, never just down-ranked. family-friendly, all-ages, 18-plus and 21-plus are judged on each event's own audience and age policy, with the venue's tag counting only when the event's classification doesn't contradict it; queer-friendly is a venue tag.",
+      "inputSchema": {
+        "properties": {
+          "query_text": {
+            "type": "string",
+            "description": "Free-text vibe description extracted from the user's query. Keep it short — e.g. 'chill jazz' or 'loud rock club'. Omit when the user's request is purely geographic / tag-based (e.g. 'any comedy shows tonight near me').",
+            "maxLength": 500
+          },
+          "place_name": {
+            "type": "string",
+            "description": "Human-readable location if the user mentioned one: 'Westminster, CO' or 'Five Points Denver'. Prefer this over guessed lat/lng when you have a name; existing precise coordinates take precedence. Always include the state abbrev when the city name is ambiguous. An unresolved place returns location_unresolved; correct the place or use known coordinates rather than dropping the location."
+          },
+          "center_lat": {
+            "type": "number",
+            "description": "Latitude (only if you already have precise coordinates — otherwise pass place_name).",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "center_lng": {
+            "type": "number",
+            "description": "Longitude (paired with center_lat).",
+            "minimum": -180,
+            "maximum": 180
+          },
+          "radius_miles": {
+            "type": "number",
+            "description": "Search radius in miles. OMIT this field to let the server pick a density-aware default: 5mi in dense metros (Chicago, NYC), 15mi suburban, 25mi rural. Only pass an explicit value when the user's phrasing implies a specific scope:\n  - 'walking distance' / 'on my block' → 2-3\n  - 'near me' in a dense downtown or neighborhood → 5-7\n  - 'near me' in a suburb → 10-15\n  - 'metro area' / 'anywhere in <city>' → 25-30\n  - rural 'near me' or 'within driving distance' → 25-50\n\nFor a user who says 'things to do tonight' in Lincolnwood, Chicago, or any other dense-urban location: omit this field. Passing 15 there pulls events from 8-10 miles away in other neighborhoods, which is worse than the density-aware default.\n\nRange 0.5 to 500. An out-of-range value FAILS the entire call and returns zero events — it is not clamped — so omit the field rather than guessing. Use 'local_only: true' instead of a small radius when you're unsure of local density.",
+            "minimum": 0.5,
+            "maximum": 500
+          },
+          "local_only": {
+            "type": "boolean",
+            "description": "Set true when the user's query implies 'in my immediate area' — 'what's on my block', 'nearby tonight', 'close by'. The server clamps the effective radius to a neighborhood-scale max based on local density (≤10mi urban, ≤30mi suburban, ≤50mi rural), even if radius_miles is larger. Prefer this over guessing a small radius — the server knows the density of the area and you don't.",
+            "default": false
+          },
+          "max_cost": {
+            "type": "number",
+            "description": "Upper bound on event cost in USD. 'cheap' ≈ 15, 'affordable' ≈ 30, 'under $X' → X. Events with no listed price stay in the results (most events list none), so present their price as unverified rather than excluding them. max_cost=0 returns only proven-free events. Leave unset if the user didn't constrain price.",
+            "minimum": 0
+          },
+          "min_cost": {
+            "type": "number",
+            "description": "Lower bound on event cost. Rarely useful — only set when the user explicitly excluded free events.",
+            "minimum": 0
+          },
+          "include_unknown_prices": {
+            "type": "boolean",
+            "description": "Include events whose admission price cannot be determined. Default true preserves broad discovery; positive price bounds may then include unknown prices, which must be labeled unverified. false keeps only events with a listed price; most events list none, so it can empty an answer, and 'under $X' alone is not a reason to set it. When it leaves three or fewer results, applied_filters.available_if_relaxed reports how many the same search returns with unknown prices included. This never relaxes the proven-free requirement of max_cost=0.",
+            "default": true
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "music",
+                "karaoke",
+                "sports",
+                "comedy",
+                "theater",
+                "trivia-games",
+                "food-drink",
+                "arts-culture",
+                "community",
+                "festivals"
+              ]
+            },
+            "description": "Event category(s). Map the user's intent: 'live music' → music, 'standup' → comedy, 'trivia night' → trivia-games, 'art opening' → arts-culture. 'anything to do' → omit (no category filter).",
+            "maxItems": 10
+          },
+          "vibe_tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "chill",
+                "casual",
+                "lively",
+                "rowdy",
+                "intimate",
+                "loud",
+                "upscale",
+                "scene-y",
+                "romantic",
+                "date-spot",
+                "group-friendly",
+                "solo-friendly",
+                "family-friendly",
+                "queer-friendly",
+                "late-night",
+                "happy-hour",
+                "brunch-spot",
+                "daytime",
+                "all-ages",
+                "18-plus",
+                "21-plus",
+                "dive-bar",
+                "cocktail-bar",
+                "wine-bar",
+                "brewery",
+                "winery",
+                "distillery",
+                "coffeehouse",
+                "listening-room",
+                "dance-club",
+                "lounge",
+                "sports-bar",
+                "theater",
+                "concert-hall",
+                "amphitheater",
+                "arena",
+                "arts-center",
+                "art-gallery",
+                "rooftop",
+                "outdoor",
+                "restaurant-venue",
+                "church-venue",
+                "warehouse",
+                "historic",
+                "open-mic",
+                "karaoke",
+                "trivia",
+                "comedy-focused",
+                "drag-shows"
+              ]
+            },
+            "description": "Canonical vibe vocabulary. Include tags the user explicitly or strongly implied. IMPORTANT: the tags `queer-friendly`, `family-friendly`, `all-ages`, `18-plus`, `21-plus` are HARD filters — only include them when the user's query explicitly asked for that property. Including `family-friendly` for a user who just said 'something fun tonight' will exclude most events.",
+            "maxItems": 12
+          },
+          "date_start": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Inclusive ISO-8601 start of the search window, including the local UTC offset. Default: now. The words now, today, tonight, tomorrow and this weekend are also accepted and resolved in the caller's timezone. For 'tonight' pass now. For 'this weekend' pass the upcoming Saturday midnight. The timezone field controls day grouping, not parsing: date-times without an offset are interpreted as UTC. Use date_match=starts_within when the user wants events starting on a particular date or evening."
+          },
+          "date_end": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Exclusive ISO-8601 end of the search window, including the local UTC offset. Default: 14 days from date_start. The words now, today, tonight, tomorrow and this weekend are also accepted and resolved in the caller's timezone. 'Tonight' → date_start + 6 hours. 'Next weekend' → date_start + 2 days. An event starting exactly at date_end is outside this window."
+          },
+          "date_match": {
+            "type": "string",
+            "description": "overlap includes events already running during the window, such as multi-day festivals or prior-night shows; events ending exactly at date_start are excluded. starts_within requires the event to start at or after date_start and before date_end. Prefer starts_within for requests about events starting tomorrow, on a specified date, this evening, or this weekend. Keep overlap when the user asks what is currently happening or wants ongoing activities.",
+            "enum": [
+              "overlap",
+              "starts_within"
+            ],
+            "default": "overlap"
+          },
+          "sort": {
+            "type": "string",
+            "description": "Ordering axis. Results are presented by calendar day in timezone; sort orders within each day. With query_text, the server selects the strongest event-text and venue-vibe matches under every sort, and sort only orders them. Without query_text, the result limit is shared across the days of the window: events starting inside it come before events already under way, and each day contributes its next event on the sort axis.",
+            "enum": [
+              "date",
+              "distance",
+              "demand",
+              "relevance"
+            ]
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA timezone (e.g. 'America/New_York') used for the calendar-day grouping of results. Default UTC — pass the user's local zone so 'today/tomorrow' day buckets match their clock.",
+            "default": "UTC"
+          },
+          "state_hint": {
+            "type": "string",
+            "description": "Two-letter state abbreviation to disambiguate place_name (e.g. place_name 'Frederick' + state_hint 'MD'). Unnecessary when place_name already contains the state."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Number of events to return. Default 20. Prefer small (5-10) when the user asked for a single recommendation. When applied_filters.limit_reached is true, more events usually match: raise limit (maximum 100; a plan may cap it lower, and applied_filters.limit reports the number used) or narrow the date window. Complete or bulk listings are served by the VenuNite Data API (GET /v1/events with its cursor; https://venunite.com/developers/data-api), not by repeated searches.",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "max_events_per_venue": {
+            "type": "integer",
+            "description": "Per-venue diversity cap. Default 1 — each venue contributes at most one event, giving a diverse 'what's on' feed. Raise to 3-5 for 'what's on at <specific venue>' queries where the user expects multiple shows from the same room.",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 1
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_ticket_handoff",
+      "description": "Create an attributed VenuNite ticket handoff for a specific event_id. Requires a live API key issued at https://venunite.com/developers/keys. Returns a preview-safe handoff_url; leaving for seller checkout requires the user to explicitly select Continue. This tool records a handoff but does not purchase, reserve, hold inventory, guarantee availability or final prices, or confirm a booking. Calls count against normal MCP tool-call limits; no search-result rows are charged. The handoff service also limits creation to 10 per minute per account.",
+      "inputSchema": {
+        "properties": {
+          "event_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "The stable VenuNite event_id returned by search_events."
+          }
+        },
+        "required": [
+          "event_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_calendar_draft",
+      "description": "Prepare an editable, free calendar draft and a VenuNite preview link from interests, a fixed area, weekdays, time windows and exclusions. The tool performs no event search, geocoding, calendar save or subscription. The returned browser page provides the exact next-30-days preview and user-confirmed saving and calendar-app selection. Draft links contain preferences and the chosen location. Hosted calls record private request quota and telemetry; calendar apps control refresh timing.",
+      "inputSchema": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
+            "minLength": 1,
+            "description": "Calendar title shown in the preview and the user's calendar app, for example Boulder jazz and trivia. Up to 80 characters."
+          },
+          "place": {
+            "type": "string",
+            "maxLength": 120,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
+            "description": "A city and state or ZIP, for example Boulder, CO or 80302. The user confirms the center in the browser. Omit if unknown."
+          },
+          "location": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "label",
+              "lat",
+              "lng"
+            ],
+            "properties": {
+              "label": {
+                "type": "string",
+                "maxLength": 120,
+                "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
+                "minLength": 1
+              },
+              "lat": {
+                "type": "number",
+                "minimum": -90,
+                "maximum": 90
+              },
+              "lng": {
+                "type": "number",
+                "minimum": -180,
+                "maximum": 180
+              }
+            },
+            "description": "An exact center explicitly chosen by the user. Never invent coordinates; omit if unknown."
+          },
+          "radius_miles": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10,
+            "description": "Fixed subscription radius, 1–50 miles. Default is 10; tell the user the radius."
+          },
+          "audience": {
+            "type": "string",
+            "enum": [
+              "preference",
+              "hide",
+              "only"
+            ],
+            "default": "preference",
+            "description": "Account hide-family preferences always apply when the user saves."
+          },
+          "interests": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "keyword": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
+                  "description": "Keyword or phrase. Empty with an empty category means all event types."
+                },
+                "category": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "Music",
+                    "Comedy",
+                    "Theater",
+                    "Dance",
+                    "Film",
+                    "Art",
+                    "Food & Drink",
+                    "Sports",
+                    "Festival",
+                    "Community",
+                    "Wellness",
+                    "Nightlife",
+                    "Family",
+                    "Literary",
+                    "Trivia & Games",
+                    "Open Mic",
+                    "Workshop",
+                    "Conference",
+                    "Expo",
+                    "Fundraiser",
+                    "Holiday",
+                    "Karaoke"
+                  ]
+                },
+                "days": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 6
+                  },
+                  "minItems": 1,
+                  "maxItems": 7,
+                  "uniqueItems": true,
+                  "description": "Venue-local weekdays: Sunday=0 through Saturday=6. Omit for all days."
+                },
+                "from": {
+                  "type": "string",
+                  "pattern": "^(?:|(?:[01][0-9]|2[0-3]):[0-5][0-9])$",
+                  "description": "Venue-local start window HH:mm. Supply both from and to, or neither."
+                },
+                "to": {
+                  "type": "string",
+                  "pattern": "^(?:|(?:[01][0-9]|2[0-3]):[0-5][0-9])$",
+                  "description": "Exclusive end of start window HH:mm, later than from. Overnight windows need separate interests."
+                },
+                "freeOnly": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "exclude": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
+                    "minLength": 1
+                  },
+                  "maxItems": 5,
+                  "default": []
+                }
+              }
+            },
+            "minItems": 1,
+            "maxItems": 5,
+            "description": "An event matches any one interest; conditions within an interest are combined. Keywords match event titles; jazz and trivia also match programming details."
+          }
+        },
+        "required": [
+          "name",
+          "interests"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_interest_calendar",
+      "description": "Return working Google, Apple and Outlook subscription links and an exact live preview without VenuNite sign-in. Choose up to five interests and fixed 1–50-mile areas; generic MCP supports a different area per interest. This creates no stored account/calendar and does not subscribe a calendar app. Links contain their selected interests and areas; anyone with a link can read them. Changed settings produce a new link. Hosted calls consume request quota and record private telemetry.",
+      "inputSchema": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
+            "minLength": 1,
+            "description": "Calendar title shown in the preview and the user's calendar app, for example Boulder jazz and trivia. Up to 80 characters."
+          },
+          "place": {
+            "type": "string",
+            "maxLength": 120,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
+            "description": "A city and state or ZIP, for example Boulder, CO or 80302. The user confirms the center in the browser. Omit if unknown."
+          },
+          "location": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "label",
+              "lat",
+              "lng"
+            ],
+            "properties": {
+              "label": {
+                "type": "string",
+                "maxLength": 120,
+                "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
+                "minLength": 1
+              },
+              "lat": {
+                "type": "number",
+                "minimum": -90,
+                "maximum": 90
+              },
+              "lng": {
+                "type": "number",
+                "minimum": -180,
+                "maximum": 180
+              }
+            },
+            "description": "An exact center explicitly chosen by the user. Never invent coordinates; omit if unknown."
+          },
+          "radius_miles": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10,
+            "description": "Fixed subscription radius, 1–50 miles. Default is 10; tell the user the radius."
+          },
+          "audience": {
+            "type": "string",
+            "enum": [
+              "preference",
+              "hide",
+              "only"
+            ],
+            "default": "hide",
+            "description": "Default hide excludes family events. Use preference to include them, or only for family-only events. Anonymous feeds have no account preference."
+          },
+          "interests": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "keyword": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
+                  "description": "Keyword or phrase. Empty with an empty category means all event types."
+                },
+                "category": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "Music",
+                    "Comedy",
+                    "Theater",
+                    "Dance",
+                    "Film",
+                    "Art",
+                    "Food & Drink",
+                    "Sports",
+                    "Festival",
+                    "Community",
+                    "Wellness",
+                    "Nightlife",
+                    "Family",
+                    "Literary",
+                    "Trivia & Games",
+                    "Open Mic",
+                    "Workshop",
+                    "Conference",
+                    "Expo",
+                    "Fundraiser",
+                    "Holiday",
+                    "Karaoke"
+                  ]
+                },
+                "days": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 6
+                  },
+                  "minItems": 1,
+                  "maxItems": 7,
+                  "uniqueItems": true,
+                  "description": "Venue-local weekdays: Sunday=0 through Saturday=6. Omit for all days."
+                },
+                "from": {
+                  "type": "string",
+                  "pattern": "^(?:|(?:[01][0-9]|2[0-3]):[0-5][0-9])$",
+                  "description": "Venue-local start window HH:mm. Supply both from and to, or neither."
+                },
+                "to": {
+                  "type": "string",
+                  "pattern": "^(?:|(?:[01][0-9]|2[0-3]):[0-5][0-9])$",
+                  "description": "Exclusive end of start window HH:mm, later than from. Overnight windows need separate interests."
+                },
+                "freeOnly": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "exclude": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
+                    "minLength": 1
+                  },
+                  "maxItems": 5,
+                  "default": []
+                },
+                "area": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "place": {
+                      "type": "string",
+                      "maxLength": 120,
+                      "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
+                      "description": "Explicit city and state or ZIP for this interest. Never invent coordinates."
+                    },
+                    "location": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "label",
+                        "lat",
+                        "lng"
+                      ],
+                      "properties": {
+                        "label": {
+                          "type": "string",
+                          "maxLength": 120,
+                          "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
+                          "minLength": 1
+                        },
+                        "lat": {
+                          "type": "number",
+                          "minimum": -90,
+                          "maximum": 90
+                        },
+                        "lng": {
+                          "type": "number",
+                          "minimum": -180,
+                          "maximum": 180
+                        }
+                      },
+                      "description": "An exact center explicitly chosen by the user. Never invent coordinates; omit if unknown."
+                    },
+                    "radius_miles": {
+                      "type": "number",
+                      "minimum": 1,
+                      "maximum": 50,
+                      "default": 10,
+                      "description": "This interest's fixed radius; defaults to the calendar's radius."
+                    }
+                  },
+                  "anyOf": [
+                    {
+                      "required": [
+                        "place"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "location"
+                      ]
+                    }
+                  ],
+                  "description": "Override the default area for this interest only, such as Boulder jazz plus Denver comedy."
+                }
+              }
+            },
+            "minItems": 1,
+            "maxItems": 5,
+            "description": "An event matches any one interest; conditions within an interest are combined. Keywords match event titles; jazz and trivia also match programming details."
+          }
+        },
+        "required": [
+          "name",
+          "interests"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.isaacaskew/venunite-events",
+    "version": "0.4.0",
+    "remoteUrl": "https://mcp.venunite.com/v1/mcp/",
+    "publishedAt": "2026-11-04T19:02:57.916316Z",
+    "fetchedAt": "2026-12-20T07:49:44.334Z",
+    "toolsSha256": "c9fcd71319446de9a3b3d2391f5bbb85c7463b7ecf7d3d57041fc344e27225e3"
+  }
+}

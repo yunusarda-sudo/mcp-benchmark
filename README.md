@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-15099_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-15671_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -197,16 +197,16 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-12-19 | [**OIYO World Tax, Payroll &amp; Tenancy**](https://github.com/yuli3/api-oiyo) · `io.github.yuli3/oiyo-world` | `A` | 94 | 217 | [json](registry/servers/io-github-yuli3-oiyo-world.json) |
-| 2026-12-19 | [**OIYO Korea Welfare &amp; Benefits**](https://github.com/yuli3/api-oiyo) · `io.github.yuli3/oiyo-welfare` | `A` | 94 | 24 | [json](registry/servers/io-github-yuli3-oiyo-welfare.json) |
-| 2026-12-19 | [**OIYO Korea Calculators**](https://github.com/yuli3/api-oiyo) · `io.github.yuli3/oiyo-calculations` | `A` | 93 | 362 | [json](registry/servers/io-github-yuli3-oiyo-calculations.json) |
-| 2026-12-19 | **Our Form** · `com.gethisform.build/our-form` | `A+` | 96 | 3 | [json](registry/servers/com-gethisform-build-our-form.json) |
-| 2026-12-19 | [**OpenVFX**](https://github.com/open-era/OpenVFX) · `io.github.open-era/openvfx` | `A+` | 96 | 2 | [json](registry/servers/io-github-open-era-openvfx.json) |
-| 2026-12-19 | **Frontier: research impact &amp; USCIS citation benchmarks** · `co.frontierresearch/frontier` | `A` | 90 | 16 | [json](registry/servers/co-frontierresearch-frontier.json) |
-| 2026-12-19 | [**TravelKit Skills MCP**](https://github.com/travelkitdev/mcp) · `dev.travelkit/skills-mcp` | `A` | 93 | 3 | [json](registry/servers/dev-travelkit-skills-mcp.json) |
-| 2026-12-19 | [**TravelKit Itinerary MCP**](https://github.com/travelkitdev/mcp) · `dev.travelkit/itinerary-mcp` | `B` | 82 | 2 | [json](registry/servers/dev-travelkit-itinerary-mcp.json) |
-| 2026-12-19 | [**TravelKit Passenger Rights MCP**](https://github.com/travelkitdev/mcp) · `dev.travelkit/passenger-rights-mcp` | `A+` | 96 | 3 | [json](registry/servers/dev-travelkit-passenger-rights-mcp.json) |
-| 2026-12-19 | [**AssetClaw Markets, Bridge &amp; Trading**](https://github.com/assetclaw-labs/markets-api) · `io.github.sachstoshinakamoto/markets` | `A` | 90 | 15 | [json](registry/servers/io-github-sachstoshinakamoto-markets.json) |
+| 2026-12-20 | [**UnitCostLab — Amazon FBA, UPS &amp; FedEx Packaging Fee-Cliff Optimizer**](https://github.com/unitcostlab/unitcostlab-meta-api) · `com.unitcostlab.api/packaging-fee-cliff` | `B` | 85 | 1 | [json](registry/servers/com-unitcostlab-api-packaging-fee-cliff.json) |
+| 2026-12-20 | [**Cadinal Terminal**](https://github.com/jin-dalrae/cadinal-terminal-mcp) · `win.cadinal/cadinal-terminal` | `A` | 89 | 28 | [json](registry/servers/win-cadinal-cadinal-terminal.json) |
+| 2026-12-20 | [**TokenSafe**](https://github.com/tokensafe-dev/tokensafe) · `dev.tokensafe/tokensafe` | `A` | 92 | 12 | [json](registry/servers/dev-tokensafe-tokensafe.json) |
+| 2026-12-20 | **QBS SOL Recovery** · `is.quantumbears/sol-recovery` | `A+` | 96 | 3 | [json](registry/servers/is-quantumbears-sol-recovery.json) |
+| 2026-12-20 | **Viscom.ai** · `ai.viscom/directory` | `B` | 84 | 7 | [json](registry/servers/ai-viscom-directory.json) |
+| 2026-12-20 | **Tendcroft maintenance plan tools** · `com.tendcroft/maintenance-plans` | `A` | 92 | 4 | [json](registry/servers/com-tendcroft-maintenance-plans.json) |
+| 2026-12-20 | **ACpay Online Payments \(Sandbox\)** · `tw.com.acpay/payment-sandbox` | `A` | 89 | 14 | [json](registry/servers/tw-com-acpay-payment-sandbox.json) |
+| 2026-12-20 | **SIBIDZ** · `io.sibidz/sibidz` | `B` | 83 | 15 | [json](registry/servers/io-sibidz-sibidz.json) |
+| 2026-12-20 | **TiallaGameDev — Three.js &amp; Indie Game SFX, Textures &amp; Leaderboards** · `org.tialla/gamedev-kit` | `A+` | 96 | 6 | [json](registry/servers/org-tialla-gamedev-kit.json) |
+| 2026-12-20 | **&lt;/task&gt;** · `io.github.endtaskdev-cyber/endtask` | `A` | 93 | 34 | [json](registry/servers/io-github-endtaskdev-cyber-endtask.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top Synced Servers
@@ -227,13 +227,13 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 | 11 | **Crazy Golf Deals** · `au.com.crazygolfdeals/deals` | `A+` | 100 | 3 | 304 | [json](registry/servers/au-com-crazygolfdeals-deals.json) |
 | 12 | **Golfer** · `au.com.golfer/golf` | `A+` | 100 | 4 | 323 | [json](registry/servers/au-com-golfer-golf.json) |
 | 13 | **Thinkery** · `ch.thinkery/thinkery` | `A+` | 100 | 6 | 165 | [json](registry/servers/ch-thinkery-thinkery.json) |
-| 14 | **GoLive Software** · `co.golivesoftware/golivesoftware` | `A+` | 100 | 5 | 131 | [json](registry/servers/co-golivesoftware-golivesoftware.json) |
-| 15 | **DropFlow** · `co.stylecloud.dropflow/mcp` | `A+` | 100 | 5 | 124 | [json](registry/servers/co-stylecloud-dropflow-mcp.json) |
+| 14 | [**Boutiqo European Boutique Hotels**](https://github.com/founden-bot/boutiqo-europe-boutique-hotels-mcp) · `co.boutiqo/europe-boutique-hotels` | `A+` | 100 | 5 | 254 | [json](registry/servers/co-boutiqo-europe-boutique-hotels.json) |
+| 15 | **GoLive Software** · `co.golivesoftware/golivesoftware` | `A+` | 100 | 5 | 131 | [json](registry/servers/co-golivesoftware-golivesoftware.json) |
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**15099 servers · 187279 tools · last sync 2026-12-19.**
-Last run: 98322 registry entries scanned, 62634 auth-free remote candidates, 976 returned tools, 496 required authentication, 28 failed (probe cap reached).
+**15671 servers · 194070 tools · last sync 2026-12-20.**
+Last run: 99388 registry entries scanned, 63391 auth-free remote candidates, 984 returned tools, 475 required authentication, 41 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 
