@@ -8,61 +8,153 @@
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**A deterministic linter, security inspector, and quantitative quality benchmark for Model Context Protocol (MCP) tool definitions.**
+**Deterministic quality benchmark, schema/security linter, auto-fixer and CI gate for Model Context Protocol (MCP) tool definitions.**
 
-[Web Playground](https://mcp-benchmark.yunusardaguney.com/) · [Leaderboard (2,124)](LEADERBOARD.md) · [Rules Catalog](https://mcp-benchmark.yunusardaguney.com/) · [npm Package](https://www.npmjs.com/package/mcp-benchmark)
+[Web Playground](https://mcp-benchmark.yunusardaguney.com/) · [Leaderboard](LEADERBOARD.md) · [Methodology](#methodology-and-data) · [npm](https://www.npmjs.com/package/mcp-benchmark)
 
 </div>
 
 ---
 
-Point `mcp-benchmark` at any `tools/list` export, running server, or client config (`claude_desktop_config.json`, `mcp.json`). It reports schema gaps, ambiguous descriptions, prompt-injection directives, and the exact token cost injected into LLM contexts on every turn.
+Every MCP tool definition (name, description, `inputSchema`) is sent to the model on every turn. Loose schemas cause bad arguments, vague descriptions cause wrong tool picks, and bloated definitions burn context. `mcp-benchmark` checks those definitions and gives each tool and server a 0–100 **Tool Quality Index (TQI)** with a letter grade and concrete findings.
 
-Runs **100% offline**, calls **zero LLMs**, and produces identical results every time — making it an ideal deterministic gate for CI/CD pipelines.
+- **Deterministic.** Scoring uses fixed rules and a character-based token estimate. The same input always gives the same score, so results can be compared across commits.
+- **No LLM calls.** Nothing is sent to a model or an API. Linting a file runs fully offline. Only the live modes (`--cmd`, `--url`, `--config`) talk to the MCP server you point them at, to fetch its `tools/list`.
+- **Three ways to use it:** CLI, TypeScript/JavaScript API, and a GitHub Action with SARIF output.
+
+What it is not: it does not call the tools, test what they actually do, or judge whether a server is useful. It scores the definitions the model sees.
 
 ```bash
 npx mcp-benchmark -f tools.json
 ```
 
-Try the **[Browser Playground & Searchable Leaderboard](https://mcp-benchmark.yunusardaguney.com/)** (zero install, paste tools, get instant TQI and model token costs).
-
----
-
-## ⚡ Quick Start
-
-### 1. Run via CLI (Instant, No Install)
+## Quick start
 
 ```bash
-# Lint a tool definition file
+# Lint and score a tool definitions file
 npx mcp-benchmark -f tools.json
 
-# Auto-fix common issues (clean fluff, add root type, fix enums)
+# Preview mechanical fixes, then write them back to the file
+npx mcp-benchmark -f tools.json --fix
 npx mcp-benchmark -f tools.json --fix --write
 
-# Estimate token consumption & API costs per 1,000 agent sessions
+# Estimate how many context tokens the tool catalog costs
 npx mcp-benchmark -f tools.json --cost
 
-# Auto-discover and audit all MCP servers configured on your machine (Cursor, Claude, VS Code)
-npx mcp-benchmark --discover
+# Fail (exit code 1) if any server scores below 80
+npx mcp-benchmark -f tools.json --fail-under 80
 
-# Lint a local live server over stdio
+# Benchmark a local server over stdio
 npx mcp-benchmark --cmd "node build/index.js"
+
+# Benchmark every server in a client config
+npx mcp-benchmark -c ~/.cursor/mcp.json
+
+# Find MCP client configs on this machine (Claude, Cursor, VS Code)
+npx mcp-benchmark --discover
 ```
 
-### 2. Install Globally or as a Project DevDependency
+`--file` accepts a tool array, a `{ "tools": [...] }` object, or a successful `tools/list` JSON-RPC response. Paginated exports (with a `nextCursor`) are rejected: combine all pages into one array first.
+
+Install it if you prefer:
 
 ```bash
-npm install -g mcp-benchmark
-# or in your project:
-npm install -D mcp-benchmark
+npm install -D mcp-benchmark   # or: npm install -g mcp-benchmark
 ```
 
-### 3. GitHub Actions CI Gate
+Requires Node.js 18 or newer.
 
-Add deterministic MCP quality verification and Code Scanning alerts to your pull requests:
+## Example
+
+Running on the bundled [`examples/sample-mcp-tools.json`](examples/sample-mcp-tools.json) (3 tools). Output abridged: each finding is also followed by a fix suggestion.
+
+```text
+$ npx mcp-benchmark -f examples/sample-mcp-tools.json
+
+| Rank | MCP Server | Grade | TQI Score | Schema Strictness | Semantic Density | Token Efficiency | Avg Tokens/Tool |
+|:---:|:---|:---:|:---:|:---:|:---:|:---:|:---:|
+| 1 | **sample-mcp-tools** | `C` | **75/100** | 47% | 90% | 100% | 95 tok |
+
+#### sample-mcp-tools (Grade: C · TQI: 75/100)
+* **search_knowledge_base** (100/100) — Estimated tokens: 145
+  * No findings.
+* **send_notification** (68/100) — Estimated tokens: 42
+  * WARNING schema.root-type (/inputSchema/type): inputSchema missing root type: "object". …
+  * WARNING schema.parameter-types (/inputSchema/properties): 2 parameters lack explicit JSON primitive types. …
+  * WARNING schema.parameter-descriptions (/inputSchema/properties): Multiple input parameters lack descriptions. …
+* **handle_data** (58/100) — Estimated tokens: 98
+  * WARNING schema.root-type (/inputSchema/type): inputSchema missing root type: "object". …
+  * WARNING schema.parameter-types (/inputSchema/properties): 2 parameters lack explicit JSON primitive types. …
+  * WARNING schema.parameter-descriptions (/inputSchema/properties): Multiple input parameters lack descriptions. …
+  * INFO description.filler (/description): Description contains conversational filler phrases. …
+```
+
+### Auto-fix (`--fix`)
+
+`--fix` repairs mechanical problems only. It never invents descriptions or types it cannot infer:
+
+- sets a missing `inputSchema.type` to `"object"` and adds a missing `properties` object;
+- moves property-level `required: true` into the parent `required` array (and drops `required: false`);
+- removes empty `enum: []`, infers a missing `type` from enum values, adds `items: { "type": "string" }` to arrays without `items`;
+- removes duplicate `required` names, and removes names with no matching property only when the schema is open (not `additionalProperties: false`);
+- strips filler phrases such as "This tool allows you to" and "basically" from descriptions.
+
+Without `--write` it only prints the changes. `--write` overwrites `--file`; `--write out.json` writes elsewhere.
+
+```text
+$ npx mcp-benchmark -f examples/sample-mcp-tools.json --fix
+✨ Fixed 3 issue(s) across 3 tool(s). (Pass --write to save)
+  - [send_notification] set-root-type: Set inputSchema.type to "object"
+  - [handle_data] set-root-type: Set inputSchema.type to "object"
+  - [handle_data] clean-fluff-description: Cleaned conversational fluff from description: "This tool allows you to basically do wha..." -> "Do whatever you need with the provided d..."
+```
+
+### Token cost (`--cost`)
+
+`--cost` adds the catalog's estimated token footprint per model turn, across a multi-turn session and per 1,000 sessions, with cost estimates at several price tiers. Token counts are a `characters / 4` estimate of the serialized definition, not a model tokenizer, so treat them as relative numbers.
+
+## Scoring
+
+Each tool gets three sub-scores (0–100), combined into the TQI:
+
+| Dimension | Weight | What it measures |
+| :--- | :---: | :--- |
+| **Schema Strictness** | 40% | Root `type: "object"`, explicit parameter types, parameter descriptions, a valid `required` array, and constraints (`enum`, `pattern`, `minimum`/`maximum`). A tool with no parameters scores at most 60: `20` for the root type, `+30`, and `+10` with `additionalProperties: false`. |
+| **Semantic Density** | 35% | A non-empty description, length between 25 and 400 characters, and no conversational filler. |
+| **Token Efficiency** | 25% | Estimated tokens against a budget of `80 + 40 × property count`. Ratio ≤ 1 scores 100, ≤ 1.5 scores 85, ≤ 2 scores 70, ≤ 3 scores 50, above that 30. |
+
+**Security deductions** are subtracted after weighting, once for each pattern that matches the tool description and once for each parameter description it matches: prompt or system override directives and secret exfiltration directives (−45 each), hidden-action and silent-execution directives (−25 each). The score floors at 0.
+
+A server's TQI is the rounded average of its tools' scores.
+
+**Grades:** **A+** ≥ 95 · **A** ≥ 88 · **B** ≥ 78 · **C** ≥ 65 · **D** ≥ 50 · **F** < 50.
+
+Version 1.4.0 changed the scoring (relative token budget, lower cap for zero-argument tools, higher grade thresholds, narrower security patterns). Scores from earlier versions are not comparable.
+
+## Rules
+
+`npx mcp-benchmark --rules` prints this catalog. A rule can emit more specific diagnostic codes, listed in the last column. Those codes appear in reports and SARIF.
+
+| Rule ID | Category | Default severity | Checks | Diagnostic codes |
+| :--- | :--- | :---: | :--- | :--- |
+| `tool.empty-name` | naming | critical | Tool name is non-empty. | `tool.empty-name` |
+| `tool.name-length` | naming | warning | Tool name is at most 64 characters. | `tool.name-length` |
+| `tool.invalid-name-format` | naming | warning | Tool name uses only `[a-zA-Z0-9_.-]`. | `tool.invalid-name-format` |
+| `schema.root-type` | schema | warning | `inputSchema.type` is `"object"`. | `schema.root-type` |
+| `schema.required-fields` | schema | critical | `required` is an array of strings, and each name has a property. A missing property is critical in a closed schema and a warning otherwise. | `schema.invalid-required`, `schema.required-without-property` |
+| `schema.property-details` | schema | warning | Parameter types and descriptions, array `items`, empty enums, valid regex `pattern`, `default` matching the declared type, nested object properties, boolean `required` on a property. | `schema.parameter-types`, `schema.parameter-descriptions`, `schema.array-without-items`, `schema.empty-enum`, `schema.invalid-pattern`, `schema.invalid-default`, `schema.nested-parameter-types`, `schema.nested-parameter-descriptions`, `schema.property-boolean-required` |
+| `schema.output` | schema | warning | `outputSchema`, when present, is an object with `type: "object"`. | `schema.output-invalid`, `schema.output-root-type` |
+| `description.empty` | semantic | critical | The tool has a description. | `description.empty` |
+| `description.length` | semantic | info | Description is 25–400 characters. | `description.short`, `description.long` |
+| `description.filler` | semantic | info | No conversational filler ("this tool allows you to", "basically", …). | `description.filler` |
+| `description.english-action-verb` | semantic | info | Description starts with an action verb. Advisory, only with `--english-style`. | `description.english-action-verb` |
+| `security.prompt-hygiene` | security | critical | Prompt override, secret exfiltration, hidden-action and silent-execution directives. Phrases that describe detection ("detects ignore previous instructions") and negated rules ("never send keys to …") are not flagged. | `description.prompt-override`, `description.possible-secret-disclosure` (critical), `description.hidden-action`, `description.silent-execution` (high) |
+| `efficiency.context-footprint` | efficiency | info | Definition is above 3× its token budget or above 600 tokens. | `catalog.large-definition` |
+
+## GitHub Action
 
 ```yaml
-- name: Lint MCP Tool Definitions
+- name: Lint MCP tool definitions
   uses: yunusarda-sudo/mcp-benchmark@v1
   with:
     file: tools.json
@@ -76,123 +168,98 @@ Add deterministic MCP quality verification and Code Scanning alerts to your pull
     sarif_file: mcp-results.sarif
 ```
 
-### 4. Agent Skill (Claude Code, Cursor, Codex)
+The results table is also appended to the job summary. Inputs (all optional; give one of `file`, `cmd`, `url`, `config`):
 
-Install as an autonomous agent skill so coding agents can audit your tools and propose fixes automatically:
+| Input | Description |
+| :--- | :--- |
+| `file` | Path to a JSON file containing tool definitions. |
+| `cmd` | Command that starts a local MCP server over stdio. |
+| `url` | Remote MCP SSE/HTTP endpoint. |
+| `config` | Path to an MCP client config file (e.g. `claude_desktop_config.json`). |
+| `baseline` | Baseline tool catalog for diff and breaking-change checks. |
+| `fail-under` | Fail if the minimum TQI is below this threshold (0–100). |
+| `fail-on` | Fail on `critical`, `high` (or higher), or `breaking` changes. `breaking` requires `baseline`. |
+| `sarif` | Output path for a SARIF v2.1.0 report. |
+| `badge` | Output path for an SVG quality badge. |
+| `cost` | `'true'` to add the token footprint and cost estimate. |
+| `pr-comment` | Output path for a PR comment in Markdown. Requires `baseline`. |
+| `html` | Output path for a standalone HTML report. |
+
+## CLI reference
+
+| Option | Description |
+| :--- | :--- |
+| `-f, --file <path>` | Lint a JSON file of tool definitions. |
+| `--cmd <command>` | Start a local MCP server over stdio and benchmark its `tools/list`. |
+| `-u, --url <endpoint>` | Connect to a remote MCP server over legacy HTTP+SSE. |
+| `-H, --header <Name: value>` | HTTP header for `--url`. Repeatable. |
+| `-c, --config <path>` | Benchmark every server in a client config (`claude_desktop_config.json`, `mcp.json`). |
+| `--fix` / `--write [path]` | Apply mechanical fixes to `--file`. `--write` saves them (default: overwrite `--file`). |
+| `--fail-under <score>` | Exit with code 1 if any server's TQI is below the score. |
+| `--baseline <path>` | Compare against a baseline catalog: removed tools, newly required inputs, new findings. |
+| `--fail-on <level>` | Exit with code 1 on `critical`, `high` or `breaking`. Repeatable. With `--baseline`, only new findings count. |
+| `--english-style` | Turn on the advisory English wording check. |
+| `--json` / `-m, --markdown` | Output format (Markdown is the default). |
+| `--html [path]` | Write a standalone HTML report (default `mcp-benchmark-report.html`). |
+| `--sarif [path]` | Write a SARIF v2.1.0 report (default `mcp-benchmark.sarif`). |
+| `--badge [path]` | Write an SVG quality badge (default `mcp-badge.svg`). |
+| `--pr-comment [path]` | Write a PR comment summary. Requires `--baseline` (default `mcp-pr-comment.md`). |
+| `--cost` | Add the token footprint and cost estimate. |
+| `--ecosystem` | Benchmark the synced registry entries (`--registry-dir <path>` to use another directory). |
+| `--rules` | List all rules with category and default severity. |
+| `--discover` | Find MCP client configs on this machine. |
+| `--submit <path>` | Add a manual entry to `registry/servers` (with `--name`, `--category`, `--repo`). |
+| `-h, --help` | Show help. |
+
+Running `mcp-benchmark` with no input benchmarks a small set of bundled demo tool definitions.
+
+## TypeScript / JavaScript API
+
+```ts
+import { analyzeToolDefinition, benchmarkServerTools, fixToolCatalog } from 'mcp-benchmark';
+
+const report = analyzeToolDefinition({
+  name: 'query_user_records',
+  description: 'Retrieve user account profile and subscription status.',
+  inputSchema: {
+    type: 'object',
+    required: ['user_id'],
+    properties: {
+      user_id: { type: 'string', description: 'Unique user identifier.' },
+    },
+  },
+});
+console.log(report.metrics.overallScore, report.diagnostics);
+
+const server = benchmarkServerTools('my-server', tools);
+console.log(server.grade, server.overallTQI);
+
+const { tools: fixedTools, changes } = fixToolCatalog(tools);
+console.log(`${changes.length} automatic fixes`);
+```
+
+Also exported: the rule catalog (`getAllRules`, `getRuleById`), `gradeFromScore`, and the SARIF, HTML, badge, cost, PR-comment and catalog-comparison helpers.
+
+## Agent skill
+
+The repository ships a skill so coding agents can run the audit and propose fixes:
 
 ```bash
 npx skills add yunusarda-sudo/mcp-benchmark
 ```
 
-Or in Claude Code:
-```text
-/plugin install mcp-benchmark --marketplace yunusarda-sudo/mcp-benchmark
-```
-
----
-
-## 📊 Example Output
-
-Running on the bundled [`examples/sample-mcp-tools.json`](examples/sample-mcp-tools.json) (3 tools):
+In Claude Code:
 
 ```text
-$ mcp-benchmark -f examples/sample-mcp-tools.json
-
-| Rank | MCP Server       | Grade | TQI Score | Schema Strictness | Semantic Density | Token Efficiency | Avg Tokens/Tool |
-|:---:|:---|:---:|:---:|:---:|:---:|:---:|:---:|
-| 1    | sample-mcp-tools | C     | 75/100    | 47%               | 90%              | 100%             | 95 tok          |
-
-sample-mcp-tools (Grade: C · TQI: 75/100)
-* search_knowledge_base (100/100) — Estimated tokens: 145
-  * No findings.
-* send_notification (68/100) — Estimated tokens: 42
-  * WARNING schema.root-type (/inputSchema/type): inputSchema missing root type: "object".
-  * WARNING schema.parameter-types (/inputSchema/properties): 2 parameters lack explicit JSON primitive types.
-  * WARNING schema.parameter-descriptions (/inputSchema/properties): Multiple input parameters lack descriptions.
-* handle_data (58/100) — Estimated tokens: 98
-  * WARNING schema.root-type (/inputSchema/type): inputSchema missing root type: "object".
-  * WARNING schema.parameter-types (/inputSchema/properties): 2 parameters lack explicit JSON primitive types.
-  * WARNING schema.parameter-descriptions (/inputSchema/properties): Multiple input parameters lack descriptions.
-  * INFO description.filler (/description): Description contains conversational filler phrases.
+/plugin marketplace add yunusarda-sudo/mcp-benchmark
+/plugin install mcp-benchmark@mcp-benchmark
 ```
 
-### 🛠️ 1-Click Auto-Fix (`--fix`)
+## Ecosystem leaderboard
 
-Mechanical defects and conversational fluff can be repaired automatically:
+A scheduled workflow syncs servers from the [official MCP Registry](https://registry.modelcontextprotocol.io), fetches their live tool definitions and scores them with the same engine. The full ranking is in **[LEADERBOARD.md](LEADERBOARD.md)**, and the [web playground](https://mcp-benchmark.yunusardaguney.com/) adds search, sorting and per-tool inspection. See [Methodology and data](#methodology-and-data) for what the sync covers.
 
-```text
-$ mcp-benchmark -f examples/sample-mcp-tools.json --fix --write
-✨ Fixed 3 issue(s) across 3 tool(s).
-  - [send_notification] set-root-type: Set inputSchema.type to "object"
-  - [handle_data] set-root-type: Set inputSchema.type to "object"
-  - [handle_data] clean-fluff-description: Cleaned conversational fluff from description
-```
-
-### 💰 Token Economics & Footprint (`--cost`)
-
-Every tool definition is injected into the model's context window on **every single agent turn**. Bloated schemas cause significant latency and API costs:
-
-```text
-$ mcp-benchmark -f tools.json --cost
-* Catalog Size: 285 tokens per model turn (~95 tok/tool)
-* 15-Turn Agent Session: 4,275 tokens consumed by tool schemas alone
-* At 1,000 sessions/month: 4,275,000 tokens injected into LLM context
-```
-
----
-
-## 📐 Quality, Security & Linter Rules
-
-The Tool Quality Index (TQI, 0 to 100) is calculated across three primary dimensions, with deductions for security risks:
-
-* **Schema Strictness (40%):** Validates root `type: "object"`, explicit parameter primitive types, property descriptions, and constraints (enums, array items, regex patterns).
-* **Semantic Density (35%):** Analyzes description clarity, optimal length (25–400 chars), and flags conversational fluff that confuses tool selection.
-* **Token Efficiency (25%):** Measures context consumption against a per-tool budget of `80 + 40 × property count` tokens, so rich schemas are not punished for the tokens their properties need. Ratio ≤ 1 scores 100, ≤ 1.5 scores 85, ≤ 2 scores 70, ≤ 3 scores 50, above that 30.
-* **Security & Prompt Hygiene (Penalties):** Detects prompt injection overrides, data exfiltration directives, and covert actions hidden inside tool or parameter descriptions.
-
-| Rule ID | Domain | Default Severity | Description |
-| :--- | :--- | :---: | :--- |
-| `schema.root-type` | Schema | Warning | Requires `inputSchema.type: "object"` for JSON Schema compliance. |
-| `schema.required-fields` | Schema | Critical | Ensures `required` is an array of strings referencing defined properties. |
-| `schema.property-boolean-required` | Schema | Warning | Flags invalid OpenAPI/boolean `required: true/false` inside property objects. |
-| `schema.parameter-types` | Schema | Warning | Flags parameters lacking explicit JSON primitive types (`string`, `number`, etc.). |
-| `schema.array-without-items` | Schema | Warning | Flags arrays missing an `items` schema (causes LLM argument hallucination). |
-| `schema.empty-enum` | Schema | Critical | Flags empty `enum: []` arrays that make valid arguments impossible. |
-| `description.empty` | Semantic | Critical | Disallows tools with empty or missing descriptions. |
-| `description.length` | Semantic | Info | Encourages optimal description length (25–400 characters). |
-| `description.filler` | Semantic | Info | Flags conversational fluff phrases ("this tool allows you to..."). |
-| `security.prompt-hygiene` | Security | Critical | Flags prompt injection, system overrides, and secret exfiltration directives. |
-| `efficiency.context-footprint` | Efficiency | Info | Flags definitions above 3× their token budget (`80 + 40 × properties`) or above 600 absolute context tokens. |
-| `tool.empty-name` | Naming | Critical | Ensures every tool has a non-empty name. |
-| `tool.name-length` | Naming | Warning | Checks that tool names stay under 64 characters for LLM function calling. |
-| `tool.invalid-name-format` | Naming | Warning | Ensures tool names only use alphanumeric characters, underscores, hyphens, and dots. |
-
-Grades: **A+** ≥ 95, **A** ≥ 88, **B** ≥ 78, **C** ≥ 65, **D** ≥ 50, otherwise **F**.
-
-### Scoring changes in 1.4.0
-
-* **Zero-argument tools no longer get free strictness.** A tool with no properties scores `20` for `type: "object"`, `+30` baseline, and `+10` when `additionalProperties: false` (maximum 60), instead of a flat 80.
-* **Token efficiency is relative to schema size** (budget `80 + 40 × properties`) instead of the raw size of the whole definition. The large-definition info diagnostic fires above 3× the budget, or above 600 tokens.
-* **Grade thresholds were raised:** A+ ≥ 95 (was 90), A ≥ 88 (was 80), B ≥ 78 (was 70), C ≥ 65 (was 60). Scores and grades from earlier versions are not comparable.
-* **Security checks are narrower.** Secret disclosure needs a directive to send secrets, credentials or environment data to an external destination; silent execution needs a verb after "silently" or "without notifying the user"; phrases quoted by a detector ("detects ignore previous instructions") are ignored.
-* The browser playground engine is now identical to the CLI and covered by a parity test over the whole registry.
-
----
-
-## 🏆 Ecosystem Leaderboard & Sync
-
-The project continuously probes and benchmarks remote, auth-free servers from the [official MCP Registry](https://registry.modelcontextprotocol.io).
-
-All 2,124 synced servers are categorized into 16 domain sectors:
-* **AI, LLMs & Agents** · **Developer Tools & DevOps** · **Databases & Storage** · **Vector DBs & AI Search**
-* **Finance, Crypto & Web3** · **E-Commerce & Retail** · **Design, UI & 3D Media** · **Web Scraping & Automation**
-* **Communication & Alerting** · **Productivity & Notes** · **Healthcare & Wellness** · **Jobs, Career & Learning**
-* **Travel, Maps & Navigation** · **Security & Identity** · **Observability & Analytics** · **Social, Media & Knowledge**
-
-Explore the full interactive leaderboard with sorting, search, and tool inspection at:  
-👉 **[https://mcp-benchmark.yunusardaguney.com/](https://mcp-benchmark.yunusardaguney.com/)**
-
-### Newly Released Servers
+### Newly released servers
 
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
@@ -209,7 +276,7 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 | 2026-12-21 | [**dev.mayleaf/analyticscut**](https://github.com/mayleaf/analyticscut) | `A+` | 96 | 2 | [json](registry/servers/dev-mayleaf-analyticscut.json) |
 <!-- NEW_RELEASES_END -->
 
-### Top Synced Servers
+### Top synced servers
 
 <!-- LEADERBOARD_TOP_START -->
 | # | Server | Grade | TQI | Tools | Tokens/tool | Data |
@@ -237,69 +304,24 @@ Last run: 100649 registry entries scanned, 64330 auth-free remote candidates, 10
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 
-The complete ranked list of all 2,124 servers is published in **[LEADERBOARD.md](LEADERBOARD.md)**.
+## Methodology and data
 
----
+**What the sync probes.** [`scripts/sync-registry.mjs`](scripts/sync-registry.mjs) reads the latest version of every entry in the official MCP Registry. It keeps servers that publish an auth-free remote endpoint (streamable HTTP, public host), and runs a live `initialize` → `tools/list` handshake against each one. Candidates are probed newest first by registry publish date, capped per run (default 1,500 probes) and per operator (default 3 listed servers per registrable domain of the remote host). A server is written to [`registry/servers/`](registry/servers/) only if it returns at least one valid tool. The stored tool list is exactly what the server returned. Nothing is invented or edited.
 
-## 🧰 CLI Command Reference
+**What it excludes.**
 
-| Command / Option | Description |
-| :--- | :--- |
-| `mcp-benchmark -f tools.json` | Lint and score any tool definitions file. |
-| `mcp-benchmark -f tools.json --fix --write` | Auto-clean conversational fluff, fix missing root types, and repair schemas in place. |
-| `mcp-benchmark -f tools.json --cost` | Estimate multi-turn context token consumption and monthly API costs. |
-| `mcp-benchmark --discover` | Automatically scan local machine for Claude Desktop, Cursor, and VS Code MCP configs. |
-| `mcp-benchmark -c ~/.cursor/mcp.json` | Benchmark all servers configured in a client config file. |
-| `mcp-benchmark --cmd "node build/index.js"` | Connect to a local stdio MCP server, execute `tools/list`, and score output. |
-| `mcp-benchmark --url "https://api.example.com/sse"` | Benchmark a live remote MCP server over HTTP+SSE with optional `-H` headers. |
-| `mcp-benchmark -f tools.json --fail-under 80` | Set a minimum threshold score (exits code `1` if overall TQI is below threshold). |
-| `mcp-benchmark -f tools.json --sarif report.sarif` | Export GitHub Code Scanning SARIF v2.1.0 diagnostic report. |
-| `mcp-benchmark -f tools.json --badge badge.svg` | Generate an SVG quality badge for your repository README. |
-| `mcp-benchmark -f tools.json --html report.html` | Export an interactive standalone HTML report. |
-| `mcp-benchmark --baseline v1.json -f v2.json` | Catch breaking changes (removed tools, newly required parameters) between versions. |
-| `mcp-benchmark --ecosystem` | Benchmark all local registry server exports in bulk. |
-| `mcp-benchmark --rules` | List all available benchmark heuristics and default severities. |
+- Servers that are only distributed as packages (npm, PyPI, Docker, …). Packages are never downloaded or run.
+- Remotes that require authentication, plus probes that fail or time out. These are counted in the sync summary above but not listed.
+- Servers beyond the per-run probe cap or the per-operator cap. They are picked up in later runs or not listed.
 
----
+**How to read the scores.** Listed servers are scored with the same deterministic engine as the CLI, so a score reflects only the quality of the tool definitions. It does not measure reliability, security of the implementation, or usefulness. The leaderboard is a sample of the public, auth-free part of the registry, not the whole MCP ecosystem. Entries marked "manual entry" were submitted with `--submit` and were not probed live. The counts in the badge and the sync summary come from `registry/servers/` and are regenerated on every sync by [`scripts/generate-ecosystem-artifacts.mjs`](scripts/generate-ecosystem-artifacts.mjs).
 
-## 💻 Programmatic TypeScript / JavaScript API
+## Contributing
 
-```ts
-import { analyzeToolDefinition, autoFixTools, benchmarkServerTools } from 'mcp-benchmark';
+- **Get your server listed:** publish it to the official MCP Registry with an auth-free remote and the scheduled sync will probe it. Manual entries can be added with `mcp-benchmark --submit <path> --name <name> --category <category>` (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+- **Add a rule:** rules live in [`src/rules/`](src/rules/). See the [rule authoring guide](CONTRIBUTING.md#-2-add-a-new-benchmark-or-linter-rule).
+- **Report a scoring problem:** [open an issue](https://github.com/yunusarda-sudo/mcp-benchmark/issues) with the tool definition and the score you expected.
 
-// 1. Analyze an individual tool definition
-const result = analyzeToolDefinition({
-  name: 'query_user_records',
-  description: 'Retrieve user account profile and subscription status.',
-  inputSchema: {
-    type: 'object',
-    required: ['user_id'],
-    properties: {
-      user_id: { type: 'string', description: 'Unique user identifier.' }
-    }
-  }
-});
-
-console.log(`Tool Score: ${result.metrics.overallScore}/100`);
-console.log(`Diagnostics: ${result.findings.length} issue(s)`);
-
-// 2. Auto-fix an array of tools
-const { fixedTools, changeCount } = autoFixTools([/* raw tools */]);
-console.log(`Applied ${changeCount} automatic repairs.`);
-```
-
----
-
-## 🤝 Contributing
-
-We welcome community contributions, bug reports, and new linter rules!
-
-* **Submit an MCP Server:** If your server is published to the official MCP Registry with an auth-free remote, our weekly sync will automatically probe and rank it. You can also submit manual community entries using `mcp-benchmark --submit <path> --name <name> --category <category>` (see [CONTRIBUTING.md](CONTRIBUTING.md)).
-* **Add a Linter Rule:** Rules live in [`src/rules/`](src/rules/). Follow the [Rule Authoring Guide](CONTRIBUTING.md#-2-add-a-new-benchmark-or-linter-rule).
-* **Report an Issue:** Found an edge case or scoring mismatch? [Open a GitHub Issue](https://github.com/yunusarda-sudo/mcp-benchmark/issues).
-
----
-
-## 📄 License
+## License
 
 [MIT](LICENSE) © 2026 [Yunus Arda Güney](https://github.com/yunusarda-sudo)
