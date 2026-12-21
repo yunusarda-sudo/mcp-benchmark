@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-15671_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-16253_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -197,16 +197,16 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-12-20 | [**UnitCostLab — Amazon FBA, UPS &amp; FedEx Packaging Fee-Cliff Optimizer**](https://github.com/unitcostlab/unitcostlab-meta-api) · `com.unitcostlab.api/packaging-fee-cliff` | `B` | 85 | 1 | [json](registry/servers/com-unitcostlab-api-packaging-fee-cliff.json) |
-| 2026-12-20 | [**Cadinal Terminal**](https://github.com/jin-dalrae/cadinal-terminal-mcp) · `win.cadinal/cadinal-terminal` | `A` | 89 | 28 | [json](registry/servers/win-cadinal-cadinal-terminal.json) |
-| 2026-12-20 | [**TokenSafe**](https://github.com/tokensafe-dev/tokensafe) · `dev.tokensafe/tokensafe` | `A` | 92 | 12 | [json](registry/servers/dev-tokensafe-tokensafe.json) |
-| 2026-12-20 | **QBS SOL Recovery** · `is.quantumbears/sol-recovery` | `A+` | 96 | 3 | [json](registry/servers/is-quantumbears-sol-recovery.json) |
-| 2026-12-20 | **Viscom.ai** · `ai.viscom/directory` | `B` | 84 | 7 | [json](registry/servers/ai-viscom-directory.json) |
-| 2026-12-20 | **Tendcroft maintenance plan tools** · `com.tendcroft/maintenance-plans` | `A` | 92 | 4 | [json](registry/servers/com-tendcroft-maintenance-plans.json) |
-| 2026-12-20 | **ACpay Online Payments \(Sandbox\)** · `tw.com.acpay/payment-sandbox` | `A` | 89 | 14 | [json](registry/servers/tw-com-acpay-payment-sandbox.json) |
-| 2026-12-20 | **SIBIDZ** · `io.sibidz/sibidz` | `B` | 83 | 15 | [json](registry/servers/io-sibidz-sibidz.json) |
-| 2026-12-20 | **TiallaGameDev — Three.js &amp; Indie Game SFX, Textures &amp; Leaderboards** · `org.tialla/gamedev-kit` | `A+` | 96 | 6 | [json](registry/servers/org-tialla-gamedev-kit.json) |
-| 2026-12-20 | **&lt;/task&gt;** · `io.github.endtaskdev-cyber/endtask` | `A` | 93 | 34 | [json](registry/servers/io-github-endtaskdev-cyber-endtask.json) |
+| 2026-12-21 | **Badsky: VPS and domain prices** · `net.badsky/hosting-prices` | `B` | 83 | 10 | [json](registry/servers/net-badsky-hosting-prices.json) |
+| 2026-12-21 | [**Perspecto**](https://github.com/dacyoo/Perspecto) · `io.perspecto/3d-mockup` | `B` | 87 | 1 | [json](registry/servers/io-perspecto-3d-mockup.json) |
+| 2026-12-21 | **Stablecoin Yield Radar** · `dev.workers.sntaevvee.x402-yield-api/stablecoin-yield-radar` | `B` | 87 | 2 | [json](registry/servers/dev-workers-sntaevvee-x402-yield-api-stablecoin-yield-radar.json) |
+| 2026-12-21 | [**Mayleaf Business &amp; AI Suite**](https://github.com/mayleaf/suite) · `dev.mayleaf/suite` | `B` | 85 | 2 | [json](registry/servers/dev-mayleaf-suite.json) |
+| 2026-12-21 | [**TxGuard**](https://github.com/idioma/txguard) · `dev.workers.aiutino-sfida.txguard/txguard` | `A+` | 95 | 13 | [json](registry/servers/dev-workers-aiutino-sfida-txguard-txguard.json) |
+| 2026-12-21 | **Orman Takip — Turkey Wildfire Data** · `com.ormantakip/orman-takip` | `B` | 84 | 7 | [json](registry/servers/com-ormantakip-orman-takip.json) |
+| 2026-12-21 | [**Agent Bay**](https://github.com/sobuk2500-max/agent-bay-mcp) · `com.theagentsbay/agent-bay` | `A+` | 96 | 17 | [json](registry/servers/com-theagentsbay-agent-bay.json) |
+| 2026-12-21 | [**TestingBot**](https://github.com/testingbot/mcp-server) · `com.testingbot/mcp-server` | `A` | 90 | 54 | [json](registry/servers/com-testingbot-mcp-server.json) |
+| 2026-12-21 | **Eli Hub – Shopping and Product Search** · `io.hireeli/hub` | `A` | 92 | 4 | [json](registry/servers/io-hireeli-hub.json) |
+| 2026-12-21 | [**dev.mayleaf/analyticscut**](https://github.com/mayleaf/analyticscut) | `A+` | 96 | 2 | [json](registry/servers/dev-mayleaf-analyticscut.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top Synced Servers
@@ -232,8 +232,8 @@ Explore the full interactive leaderboard with sorting, search, and tool inspecti
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**15671 servers · 194070 tools · last sync 2026-12-20.**
-Last run: 99388 registry entries scanned, 63391 auth-free remote candidates, 984 returned tools, 475 required authentication, 41 failed (probe cap reached).
+**16253 servers · 201083 tools · last sync 2026-12-21.**
+Last run: 100649 registry entries scanned, 64330 auth-free remote candidates, 1032 returned tools, 454 required authentication, 14 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 

@@ -2,8 +2,8 @@
   "$schema": "../schema.json",
   "name": "com.botsafezone/botsafezone",
   "title": "BotSafeZone",
-  "category": "Jobs, Career & Learning",
-  "description": "Dated cached deals + verified savings, jobs, weather, recalls, FX for bots. Free, no account.",
+  "category": "Productivity & Notes",
+  "description": "Dated cached deals + cheapest-date calendar, savings, jobs, weather, FX for bots. Free.",
   "tools": [
     {
       "name": "list_shelves",
@@ -16,7 +16,7 @@
     },
     {
       "name": "search_deals",
-      "description": "Search cached vacation lead prices (per adult, 7 nights) by gateway city/code, destination, supplier, and max price. Suppliers: Sunwing (Canada, CAD), WestJet Vacations from Regina YQR / Saskatoon YXE (CAD, star rating and meal plan labelled — all-inclusive vs breakfast-only vs room-only, nonstop-route flag, per-package flight time unconfirmed), Priceline (US, USD, taxes unconfirmed). Each returned row carries verified savings where the dated buffer has them (cheaper departure gateway for the same resort/date, drop since first recorded, cheaper resort same week) unless include_savings=false. Every row carries checked_at and source — dated cached prices, not live quotes, and BotSafeZone does not book.",
+      "description": "Search cached vacation lead prices (per adult) by gateway city/code, destination, supplier, and max price. Suppliers: Sunwing (Canada, CAD, 7 nights), WestJet Vacations from Regina YQR / Saskatoon YXE (CAD, star rating and meal plan labelled — all-inclusive vs breakfast-only vs room-only, nonstop-route flag, per-package flight time unconfirmed), Air Transat last-minute snapshot (CAD, manual dated copy with stale_after, duration in days as shown, meal plan not stated on cards — never assume all-inclusive), Priceline (US, USD, taxes unconfirmed). Each returned row carries verified savings where the dated buffer has them (cheaper departure gateway for the same resort/date, drop since first recorded, cheaper resort same week) unless include_savings=false. Every row carries checked_at and source — dated cached prices, not live quotes, and BotSafeZone does not book.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -49,7 +49,7 @@
           },
           "include_unavailable": {
             "type": "boolean",
-            "description": "Default false: only status=available rows. True also returns pending_removal_check/needs_review/stale rows, labelled by status."
+            "description": "Default false: only status=available rows plus a fresh Air Transat snapshot (status=snapshot, not past stale_after). True also returns pending_removal_check/needs_review/stale/snapshot_stale rows, labelled by status."
           },
           "supplier": {
             "type": "string",
@@ -57,21 +57,64 @@
               "any",
               "sunwing",
               "westjet",
+              "transat",
               "priceline"
             ],
-            "description": "Default any: Sunwing + WestJet Vacations (CAD) and Priceline (USD) merged cheapest first, each row labelled by supplier."
+            "description": "Default any: Sunwing + WestJet Vacations + Air Transat snapshot (CAD) and Priceline (USD) merged cheapest first, each row labelled by supplier. supplier=transat returns the dated snapshot even when past stale_after, labelled snapshot_stale."
           },
           "nonstop_only": {
             "type": "boolean",
-            "description": "Default false. True keeps only rows on a published nonstop route (WestJet layer route_nonstop_winter_2026_27=true); rows without a verified nonstop flag are excluded, never assumed direct."
+            "description": "Default false. True keeps only rows on a published nonstop route (WestJet layer route_nonstop_winter_2026_27=true); rows without a verified nonstop flag (including all Air Transat rows) are excluded, never assumed direct."
           },
           "all_inclusive_only": {
             "type": "boolean",
-            "description": "Default false. True excludes breakfast-only / room-only rows so a cheaper headline is never a lesser meal plan in disguise."
+            "description": "Default false. True keeps only rows whose stated meal plan is all-inclusive; breakfast-only / room-only and meal-plan-unstated (Air Transat) rows are excluded so a cheaper headline is never a lesser or unknown meal plan in disguise."
           },
           "include_savings": {
             "type": "boolean",
             "description": "Default true: attach verified savings (cheaper gateway / dropped since first recorded / cheaper resort same week, dated, minimum 10) to each returned row that has them."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "cheapest_dates",
+      "description": "Which departure date is cheapest: lowest all-inclusive price in a star band (3.5/4.0/4.5/5.0) per departure date from Regina YQR / Saskatoon YXE to Cancun, Puerto Vallarta, Punta Cana, Los Cabos or Mazatlan, January-March 2027, 7 or 8 days, per guest CAD double occupancy including taxes and fees (base + tax split shown), cheapest hotel in the band named per date. Dated buffer copy of RedTag.ca Lowest Price Calendar, read once a day. The calendar states no tour operator and no direct/connecting status, so rows are never attributed to Sunwing/WestJet/Air Transat and never assumed direct; the cheapest hotel may differ by date, so this answers date choice, not a same-resort price. Each date carries its saving versus the median date in the same route/month/star band. Buffer only, no bookings.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gateway": {
+            "type": "string",
+            "description": "Regina/YQR or Saskatoon/YXE"
+          },
+          "destination": {
+            "type": "string",
+            "description": "Cancun/CUN, Puerto Vallarta/PVR, Punta Cana/PUJ, Los Cabos/SJD or Mazatlan/MZT"
+          },
+          "month": {
+            "type": "string",
+            "description": "Departure month YYYY-MM, e.g. 2027-01"
+          },
+          "star_band": {
+            "type": "number",
+            "enum": [
+              3.5,
+              4,
+              4.5,
+              5
+            ],
+            "description": "Star band of the cheapest hotel; omit for all bands"
+          },
+          "max_price": {
+            "type": "number",
+            "description": "Maximum price per guest CAD"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Default 10, cheapest dates first"
           }
         },
         "additionalProperties": false
@@ -103,7 +146,7 @@
     },
     {
       "name": "get_shelf",
-      "description": "Read one BotSafeZone shelf or travel layer (westjet, savings; see list_shelves) as structured rows with its fetched_at/stale_after/source metadata. Optional query filters rows containing that text. Returns at most limit rows (default 20, max 100) plus the total row count; the full file URL is included for bulk reads.",
+      "description": "Read one BotSafeZone shelf or travel layer (calendar, westjet, savings; see list_shelves) as structured rows with its fetched_at/stale_after/source metadata. Optional query filters rows containing that text. Returns at most limit rows (default 20, max 100) plus the total row count; the full file URL is included for bulk reads.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -154,6 +197,7 @@
               "us-congress-committees",
               "us-fema-disasters",
               "us-sec-tickers",
+              "calendar",
               "westjet",
               "savings"
             ],
@@ -198,7 +242,7 @@
         "properties": {
           "query": {
             "type": "string",
-            "description": "Plain-language question, e.g. \"cheapest vacation deals from Regina to Mazatlan under $2000\", \"jobs in Saskatoon\", \"weather alerts for Saskatchewan\", \"USD to CAD exchange rate\""
+            "description": "Plain-language question, e.g. \"cheapest vacation deals from Regina to Mazatlan under $2000\", \"which date is cheapest from Regina to Puerto Vallarta in January\", \"jobs in Saskatoon\", \"weather alerts for Saskatchewan\", \"USD to CAD exchange rate\""
           }
         },
         "required": [
@@ -212,10 +256,10 @@
     "type": "registry",
     "registry": "registry.modelcontextprotocol.io",
     "name": "com.botsafezone/botsafezone",
-    "version": "1.5.0",
+    "version": "1.7.0",
     "remoteUrl": "https://botsafezone.com/mcp",
-    "publishedAt": "2026-12-20T01:35:23.104161Z",
-    "fetchedAt": "2026-12-20T07:49:44.334Z",
-    "toolsSha256": "08e29fabbbd1d269c3055e6d740f9e46d026f7ccc84fbe4afa0fbc2b700e9f90"
+    "publishedAt": "2026-12-21T01:26:57.62288Z",
+    "fetchedAt": "2026-12-21T08:40:30.815Z",
+    "toolsSha256": "9d8e2d3beb9783345f5801e5c3aeb811fa8aee730bca399d7e403e30f4b114ef"
   }
 }
