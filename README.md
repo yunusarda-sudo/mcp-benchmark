@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-16253_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-16698_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -264,16 +264,16 @@ A scheduled workflow syncs servers from the [official MCP Registry](https://regi
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-12-21 | **Badsky: VPS and domain prices** · `net.badsky/hosting-prices` | `B` | 83 | 10 | [json](registry/servers/net-badsky-hosting-prices.json) |
-| 2026-12-21 | [**Perspecto**](https://github.com/dacyoo/Perspecto) · `io.perspecto/3d-mockup` | `B` | 87 | 1 | [json](registry/servers/io-perspecto-3d-mockup.json) |
-| 2026-12-21 | **Stablecoin Yield Radar** · `dev.workers.sntaevvee.x402-yield-api/stablecoin-yield-radar` | `B` | 87 | 2 | [json](registry/servers/dev-workers-sntaevvee-x402-yield-api-stablecoin-yield-radar.json) |
-| 2026-12-21 | [**Mayleaf Business &amp; AI Suite**](https://github.com/mayleaf/suite) · `dev.mayleaf/suite` | `B` | 85 | 2 | [json](registry/servers/dev-mayleaf-suite.json) |
-| 2026-12-21 | [**TxGuard**](https://github.com/idioma/txguard) · `dev.workers.aiutino-sfida.txguard/txguard` | `A+` | 95 | 13 | [json](registry/servers/dev-workers-aiutino-sfida-txguard-txguard.json) |
-| 2026-12-21 | **Orman Takip — Turkey Wildfire Data** · `com.ormantakip/orman-takip` | `B` | 84 | 7 | [json](registry/servers/com-ormantakip-orman-takip.json) |
-| 2026-12-21 | [**Agent Bay**](https://github.com/sobuk2500-max/agent-bay-mcp) · `com.theagentsbay/agent-bay` | `A+` | 96 | 17 | [json](registry/servers/com-theagentsbay-agent-bay.json) |
-| 2026-12-21 | [**TestingBot**](https://github.com/testingbot/mcp-server) · `com.testingbot/mcp-server` | `A` | 90 | 54 | [json](registry/servers/com-testingbot-mcp-server.json) |
-| 2026-12-21 | **Eli Hub – Shopping and Product Search** · `io.hireeli/hub` | `A` | 92 | 4 | [json](registry/servers/io-hireeli-hub.json) |
-| 2026-12-21 | [**dev.mayleaf/analyticscut**](https://github.com/mayleaf/analyticscut) | `A+` | 96 | 2 | [json](registry/servers/dev-mayleaf-analyticscut.json) |
+| 2026-12-22 | [**MotoGo24 — motopůjčovna / půjčovna motorek**](https://github.com/mnastrojarna-hub/Vel-n) · `io.github.mnastrojarna-hub/motogo24` | `A` | 94 | 16 | [json](registry/servers/io-github-mnastrojarna-hub-motogo24.json) |
+| 2026-12-22 | **Nagent Agent Index** · `ai.nagent.agentready/research` | `A+` | 95 | 5 | [json](registry/servers/ai-nagent-agentready-research.json) |
+| 2026-12-22 | **Stargazing Buddy** · `com.stargazingbuddy/stargazing-buddy` | `B` | 82 | 11 | [json](registry/servers/com-stargazingbuddy-stargazing-buddy.json) |
+| 2026-12-22 | **Meridian Axis** · `io.github.tzobe/meridian-axis` | `A` | 88 | 18 | [json](registry/servers/io-github-tzobe-meridian-axis.json) |
+| 2026-12-22 | **website** · `ai.holonlabs/website` | `B` | 78 | 3 | [json](registry/servers/ai-holonlabs-website.json) |
+| 2026-12-22 | **tutorial-agent** · `ai.holonlabs/tutorial-agent` | `A` | 88 | 1 | [json](registry/servers/ai-holonlabs-tutorial-agent.json) |
+| 2026-12-22 | **docs** · `ai.holonlabs/docs` | `A` | 92 | 1 | [json](registry/servers/ai-holonlabs-docs.json) |
+| 2026-12-22 | [**MicroSpend**](https://github.com/microspend/claude-code) · `dev.microspend/microspend` | `B` | 80 | 4 | [json](registry/servers/dev-microspend-microspend.json) |
+| 2026-12-22 | [**Islam West Africa Collection \(IWAC\)**](https://github.com/fmadore/iwac-mcp-server) · `io.github.fmadore/iwac-mcp-server` | `A` | 91 | 39 | [json](registry/servers/io-github-fmadore-iwac-mcp-server.json) |
+| 2026-12-22 | [**io.github.saltxd/chainward**](https://github.com/saltxd/chainward) | `B` | 83 | 10 | [json](registry/servers/io-github-saltxd-chainward.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top synced servers
@@ -299,8 +299,8 @@ A scheduled workflow syncs servers from the [official MCP Registry](https://regi
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**16253 servers · 201083 tools · last sync 2026-12-21.**
-Last run: 100649 registry entries scanned, 64330 auth-free remote candidates, 1032 returned tools, 454 required authentication, 14 failed (probe cap reached).
+**16698 servers · 206482 tools · last sync 2026-12-22.**
+Last run: 102030 registry entries scanned, 65462 auth-free remote candidates, 993 returned tools, 470 required authentication, 37 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 

@@ -8,12 +8,52 @@
   "tools": [
     {
       "name": "mocklet_create_mock",
-      "description": "Create a temporary mock server from a HAR file. Returns the mock ID and its base URL.",
+      "description": "Create a temporary mock server from a HAR and return its mock_id and base_url; point the client at base_url. For a one-off replay. To reuse a recording across runs, create a template once and spawn a mock per run. The result lists warnings (entries that may not match as expected) and redaction_report (what redaction replaced).",
       "inputSchema": {
         "properties": {
+          "fault_rules": {
+            "description": "Optional network faults for this mock; mocklet_set_fault_rules describes every field and changes them later. Example: the first POST /pay is processed but its answer is lost: [{\"match\":{\"method\":\"POST\",\"path\":\"/pay\",\"nth\":[1]},\"action\":{\"type\":\"reset\",\"phase\":\"on_response\"}}].",
+            "items": {
+              "properties": {
+                "action": {
+                  "properties": {
+                    "type": {
+                      "enum": [
+                        "reset",
+                        "close",
+                        "truncate",
+                        "drip",
+                        "hang",
+                        "delay",
+                        "status"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ],
+                  "type": "object"
+                },
+                "match": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "action"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
           "har_content": {
             "description": "The HAR document as a JSON string (at most 5242880 bytes). Give either har_content or upload_id.",
             "type": "string"
+          },
+          "latency_emulation": {
+            "description": "Replay each response after its recorded duration (HAR entry.time). Default false.",
+            "type": "boolean"
           },
           "matching_rules": {
             "additionalProperties": false,
@@ -56,6 +96,10 @@
             },
             "type": "object"
           },
+          "redact_secrets": {
+            "description": "Replace credentials, cookies and personal data in the HAR with [REDACTED] before storing it (default true). The result's redaction_report lists the replaced fields by location and name. Response values that are public identifiers, such as on-chain addresses under an address field, are kept. Set false only when the replayed values must stay exactly as recorded and the HAR holds no real secrets.",
+            "type": "boolean"
+          },
           "sequence_mode": {
             "description": "How repeated identical requests walk through recorded response variants: 'cycle' starts again from the first variant after the last one; 'stick_last' keeps returning the last variant once reached. Omit to use the server default.",
             "enum": [
@@ -65,7 +109,7 @@
             "type": "string"
           },
           "ttl_seconds": {
-            "description": "Lifetime in seconds (default 3600)",
+            "description": "Lifetime in seconds (default 3600, at most 31536000)",
             "maximum": 31536000,
             "minimum": 1,
             "type": "integer"
@@ -85,9 +129,13 @@
     },
     {
       "name": "mocklet_create_template",
-      "description": "Create a reusable template from a HAR file. Mocks can then be spawned from it with mocklet_spawn_mock.",
+      "description": "Store a HAR as a reusable template, then spawn a fresh mock from it per test run with mocklet_spawn_mock. Templates keep revisions; single responses can be changed later with mocklet_patch_template_entry. The result reports redaction_report (what redaction replaced).",
       "inputSchema": {
         "properties": {
+          "default_latency_emulation": {
+            "description": "Whether mocks spawned from the template replay recorded latency by default",
+            "type": "boolean"
+          },
           "default_ttl_seconds": {
             "description": "Default lifetime in seconds of mocks spawned from the template",
             "maximum": 31536000,
@@ -147,6 +195,10 @@
             "description": "Template name",
             "type": "string"
           },
+          "redact_secrets": {
+            "description": "Replace credentials, cookies and personal data in the HAR with [REDACTED] before storing it (default true). The result's redaction_report lists the replaced fields by location and name. Response values that are public identifiers, such as on-chain addresses under an address field, are kept. Set false only when the replayed values must stay exactly as recorded and the HAR holds no real secrets.",
+            "type": "boolean"
+          },
           "upload_id": {
             "description": "upload_id of a HAR uploaded through mocklet_create_upload_url. Give either har_content or upload_id.",
             "type": "string"
@@ -164,7 +216,7 @@
     },
     {
       "name": "mocklet_create_upload_url",
-      "description": "Create a single-use link for uploading a HAR file (at most 5242880 bytes) with an HTTP PUT, for example with curl. The link expires in 15 minutes. Pass the returned upload_id to a tool that takes a HAR.",
+      "description": "Create a single-use link for uploading a HAR file (at most 5242880 bytes) with an HTTP PUT, for example with curl. Use it for HARs too large to pass as har_content; it also keeps the HAR out of the conversation. The link expires in 15 minutes. Pass the returned upload_id to a tool that takes a HAR.",
       "inputSchema": {
         "properties": {},
         "required": [],
@@ -173,7 +225,7 @@
     },
     {
       "name": "mocklet_delete_mock",
-      "description": "Stop and delete a mock. Its URL stops working immediately; this cannot be undone.",
+      "description": "Stop and delete a mock when it is no longer needed. Its URL stops working immediately; this cannot be undone.",
       "inputSchema": {
         "properties": {
           "mock_id": {
@@ -205,7 +257,7 @@
     },
     {
       "name": "mocklet_download_template_har",
-      "description": "Download the HAR document of a template's current revision. mocklet_list_templates shows whether it was redacted (current_revision.secrets_redacted). secrets_redacted: false means the HAR was stored as recorded and may contain cookies, tokens and personal data. HARs uploaded through the web app or the browser extension are redacted only when Settings → Privacy → Redact secrets before upload is on; uploads through this MCP server are always redacted; the API and the CLI redact unless told not to (redact_secrets=false, or mocklet import). Redaction matches field names, so personal data in free-text values (names inside display strings, card digits, account IDs) can remain even when it is true.",
+      "description": "Download the full HAR of a template's current revision. It can be large: prefer mocklet_validate_har on a local copy, or the original file, when only entry indexes or paths are needed. secrets_redacted: false means the HAR was stored as recorded (redact_secrets=false, or the web app or extension setting Redact secrets before upload was off) and may contain cookies, tokens and personal data; true means values were replaced by field name, so personal data in free-text values (names inside display strings, card digits, account IDs) can remain.",
       "inputSchema": {
         "properties": {
           "template_public_id": {
@@ -244,7 +296,7 @@
     },
     {
       "name": "mocklet_get_mock",
-      "description": "Get one mock: base URL, expiry, settings and request counters. secrets_redacted: false means the HAR was stored as recorded and may contain cookies, tokens and personal data. HARs uploaded through the web app or the browser extension are redacted only when Settings → Privacy → Redact secrets before upload is on; uploads through this MCP server are always redacted; the API and the CLI redact unless told not to (redact_secrets=false, or mocklet import). Redaction matches field names, so personal data in free-text values (names inside display strings, card digits, account IDs) can remain even when it is true.",
+      "description": "Get one mock: base URL, expiry, settings, request counters, and its fault_rules with fault_rule_calls (calls each rule has counted). For why requests miss, use mocklet_get_mock_stats. secrets_redacted: false means the HAR was stored as recorded (redact_secrets=false, or the web app or extension setting Redact secrets before upload was off) and may contain cookies, tokens and personal data; true means values were replaced by field name, so personal data in free-text values (names inside display strings, card digits, account IDs) can remain.",
       "inputSchema": {
         "properties": {
           "mock_id": {
@@ -260,12 +312,30 @@
     },
     {
       "name": "mocklet_get_mock_stats",
-      "description": "Get request statistics for a mock: hits and misses per endpoint, recent requests and the most common reasons for unmatched requests.",
+      "description": "Debug a mock: hits and misses per endpoint, the top reasons for unmatched requests (unmatched_top), fix suggestions (hints, for example authorization_presence or body_rules_skipped) and recent requests (history, newest first). Read hints and unmatched_top first. Defaults here are compact: history_limit 20 and group_misses true (the API itself defaults to 100 ungrouped entries). summary_only=true is the cheapest call. A history entry's unmatched_request_id goes to mocklet_get_unmatched_request for the field-level diff.",
       "inputSchema": {
         "properties": {
+          "group_misses": {
+            "description": "Merge identical misses into one entry with count and first_occurred_at (default true here)",
+            "type": "boolean"
+          },
+          "history_limit": {
+            "description": "Recent requests to read (default 20 here, at most 500); counted before grouping",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "include_body": {
+            "description": "Add request_body_snippet (first 256 bytes) to history entries, to see which request body got which response (default false). JSON and form bodies are redacted; other text is kept only for mocks with secrets_redacted false",
+            "type": "boolean"
+          },
           "mock_id": {
             "description": "Mock ID",
             "type": "string"
+          },
+          "summary_only": {
+            "description": "Return no history, only counters, unmatched_top and hints (default false)",
+            "type": "boolean"
           }
         },
         "required": [
@@ -276,7 +346,7 @@
     },
     {
       "name": "mocklet_get_template_openapi",
-      "description": "Generate an OpenAPI 3.0 document describing the endpoints recorded in a template.",
+      "description": "Generate an OpenAPI 3.0 document describing the endpoints recorded in a template, for example to write a typed client against a mock.",
       "inputSchema": {
         "properties": {
           "format": {
@@ -299,8 +369,31 @@
       }
     },
     {
+      "name": "mocklet_get_unmatched_request",
+      "description": "Show one request the mock could not match: its method, path, query, headers (credentials masked), body as sent (up to 64 KB) and the field-level diff against the closest recorded entry. Take unmatched_request_id from a mocklet_get_mock_stats history entry. Each mock keeps its 500 most recent misses.",
+      "inputSchema": {
+        "properties": {
+          "mock_id": {
+            "description": "Mock ID",
+            "type": "string"
+          },
+          "unmatched_request_id": {
+            "description": "unmatched_request_id from a stats history entry",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mock_id",
+          "unmatched_request_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
       "name": "mocklet_list_mocks",
-      "description": "List active mocks, newest first. secrets_redacted: false means the HAR was stored as recorded and may contain cookies, tokens and personal data. HARs uploaded through the web app or the browser extension are redacted only when Settings → Privacy → Redact secrets before upload is on; uploads through this MCP server are always redacted; the API and the CLI redact unless told not to (redact_secrets=false, or mocklet import). Redaction matches field names, so personal data in free-text values (names inside display strings, card digits, account IDs) can remain even when it is true.",
+      "description": "List active mocks, newest first, with base URL, expiry and hit/miss counters. secrets_redacted: false means the HAR was stored as recorded (redact_secrets=false, or the web app or extension setting Redact secrets before upload was off) and may contain cookies, tokens and personal data; true means values were replaced by field name, so personal data in free-text values (names inside display strings, card digits, account IDs) can remain.",
       "inputSchema": {
         "properties": {
           "cursor": {
@@ -324,7 +417,7 @@
     },
     {
       "name": "mocklet_list_templates",
-      "description": "List templates you can spawn mocks from. Each template's current_revision.secrets_redacted tells how its HAR was stored. secrets_redacted: false means the HAR was stored as recorded and may contain cookies, tokens and personal data. HARs uploaded through the web app or the browser extension are redacted only when Settings → Privacy → Redact secrets before upload is on; uploads through this MCP server are always redacted; the API and the CLI redact unless told not to (redact_secrets=false, or mocklet import). Redaction matches field names, so personal data in free-text values (names inside display strings, card digits, account IDs) can remain even when it is true.",
+      "description": "List templates you can spawn mocks from, with their current revision version. Look here before uploading a HAR again. secrets_redacted: false means the HAR was stored as recorded (redact_secrets=false, or the web app or extension setting Redact secrets before upload was off) and may contain cookies, tokens and personal data; true means values were replaced by field name, so personal data in free-text values (names inside display strings, card digits, account IDs) can remain.",
       "inputSchema": {
         "properties": {
           "limit": {
@@ -344,7 +437,7 @@
     },
     {
       "name": "mocklet_list_workspaces",
-      "description": "List the shared workspaces you belong to and your role in each (owner, editor or viewer). Workspace IDs are accepted as workspace_id by other tools.",
+      "description": "List the shared workspaces you belong to and your role in each (owner, editor or viewer). Pass a workspace ID as workspace_id to other tools; omit it for your personal scope.",
       "inputSchema": {
         "properties": {},
         "required": [],
@@ -352,8 +445,84 @@
       }
     },
     {
-      "name": "mocklet_restart_mock",
-      "description": "Restart a mock: reset its response sequences to the first recorded variant.",
+      "name": "mocklet_patch_template_entry",
+      "description": "Change the recorded response of one HAR entry in a template (status, headers, body, recorded time) in one call, for example to turn a 200 into a 503, return a malformed body or make one call slow. Creates a new template revision and carries the matching rules over; the request side of the entry and all other entries stay as they are. Running mocks are not changed: spawn a new mock to use the revision. Omitted fields keep the recorded value. A redacted template (secrets_redacted true) redacts the new response too and reports it in redaction_report. Find the entry index with mocklet_validate_har on the source HAR (it is the same index as in matching_rules).",
+      "inputSchema": {
+        "properties": {
+          "base_version": {
+            "description": "Current revision version (from mocklet_list_templates); when set and the template has moved on, nothing is changed and the call fails with a conflict",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "body": {
+            "description": "New response body as text. Give body or body_base64, not both.",
+            "type": "string"
+          },
+          "body_base64": {
+            "description": "New response body as standard base64, for binary or deliberately broken bytes",
+            "type": "string"
+          },
+          "headers": {
+            "description": "Replaces all response headers of the entry; omit to keep them. Content-Length and Content-Encoding are never replayed, so they need no update.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "value"
+              ],
+              "type": "object"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "index": {
+            "description": "Zero-based index of the entry in log.entries of the current revision",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mime_type": {
+            "description": "New response MIME type; also updates an existing Content-Type header when headers is omitted",
+            "type": "string"
+          },
+          "status": {
+            "description": "New HTTP status code",
+            "maximum": 599,
+            "minimum": 100,
+            "type": "integer"
+          },
+          "status_text": {
+            "description": "New status text, for example Service Unavailable",
+            "type": "string"
+          },
+          "template_public_id": {
+            "description": "Template public ID",
+            "type": "string"
+          },
+          "time_ms": {
+            "description": "New recorded duration in milliseconds, replayed only by mocks with latency_emulation",
+            "maximum": 3600000,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "template_public_id",
+          "index"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "mocklet_reset_fault_counters",
+      "description": "Set the call counters of a mock's fault rules back to zero and keep the rules, so nth: [1] fires again on the next matching request. Call it between test runs together with mocklet_restart_mock, which resets response sequences but not these counters.",
       "inputSchema": {
         "properties": {
           "mock_id": {
@@ -368,10 +537,225 @@
       }
     },
     {
-      "name": "mocklet_spawn_mock",
-      "description": "Create a temporary mock from an existing template. Returns the mock ID and its base URL.",
+      "name": "mocklet_restart_mock",
+      "description": "Reset a mock's response sequences so every endpoint answers with its first recorded variant again; URL, rules and lifetime stay. Call it between test runs that expect a fixed order of answers (for example 503, 503, 200, or 200 then 503 forever with sequence_mode stick_last). Stats, request counters and fault rule counters are kept (mocklet_reset_fault_counters resets those).",
       "inputSchema": {
         "properties": {
+          "mock_id": {
+            "description": "Mock ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mock_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "mocklet_set_fault_rules",
+      "description": "Inject network faults into a running mock to test how a client handles retries, timeouts and broken answers. Replaces all fault rules of the mock ([] removes them) and starts their call counters at zero. For each request the first rule whose match selects it counts the call and fires on the calls chosen by nth or every (on every call when neither is set); later rules are not considered for that request. Choose the phase by what the test is about: before_match = the request never reached the service (nothing processed, safe to retry); on_response = the request is matched as usual and, when it matches a recording, the service counts as having processed it (the sequence advances) but the answer is lost or damaged; this tests idempotency, for example a payment that must not be made twice on retry (check matched with fault_phase in stats: an unmatched request only gets its 404 damaged). Through Mocklet Cloud, reset, close and hang are expected to reach the client as 502 from the edge, and hang or delay longer than about 100 s as 524; truncate, drip, delay and status arrive as set. To test a client timeout, make duration_ms longer than that timeout. tls_handshake_fail is not available on Mocklet Cloud mocks: TLS ends at the edge before the mock runtime. Use the local mocklet CLI (next release after 0.12.0) with the same rules in a file: mocklet mock serve HAR --tls --fault-rules-file FILE, or mocklet replay HAR --fault-rules-file FILE -- COMMAND (or --listen ADDR); locally, socket faults are real (TCP reset, no 502). See https://docs.mocklet.io/guides/testing/network-faults#tls-handshake-failures. Limits: 50 rules; delay_ms + duration_ms at most 300000. Hybrid runners and browser replay ignore fault rules. Examples: every 3rd call under /api/ gets 503: {\"match\":{\"path_prefix\":\"/api/\",\"every\":3},\"action\":{\"type\":\"status\",\"status\":503,\"headers\":{\"Retry-After\":\"1\"},\"body\":\"{\\\"error\\\":\\\"busy\\\"}\"}}; the 2nd and 3rd GET /quote get no answer for 30 s: {\"match\":{\"method\":\"GET\",\"path\":\"/quote\",\"nth\":[2,3]},\"action\":{\"type\":\"hang\",\"duration_ms\":30000}}; a cut body: {\"match\":{\"path\":\"/report\"},\"action\":{\"type\":\"truncate\",\"bytes\":100}}. History entries in mocklet_get_mock_stats show fault and fault_phase.",
+      "inputSchema": {
+        "properties": {
+          "fault_rules": {
+            "description": "Ordered fault rules; [] removes all rules",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "additionalProperties": false,
+                  "description": "Parameters not listed for the action type are rejected.",
+                  "properties": {
+                    "body": {
+                      "description": "status: response body, at most 65536 bytes after decoding; sent verbatim and never redacted",
+                      "type": "string"
+                    },
+                    "body_from": {
+                      "description": "status: how body is encoded (default literal)",
+                      "enum": [
+                        "literal",
+                        "base64"
+                      ],
+                      "type": "string"
+                    },
+                    "bytes": {
+                      "description": "truncate: body bytes sent before closing (default half)",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "chunk_bytes": {
+                      "description": "drip: bytes per write",
+                      "maximum": 65536,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "declare_full_length": {
+                      "description": "truncate: send the full Content-Length (default) or false for chunked",
+                      "type": "boolean"
+                    },
+                    "delay_ms": {
+                      "description": "Wait before the action; delay_ms + duration_ms at most 300000",
+                      "maximum": 300000,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "duration_ms": {
+                      "description": "hang, drip, delay: how long; to test a client timeout, make it longer than that timeout",
+                      "maximum": 300000,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "headers": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "status: the only headers sent",
+                      "type": "object"
+                    },
+                    "phase": {
+                      "description": "before_match: the request never reaches the service (no response chosen, sequence not advanced). on_response: the request is matched as usual (when it matches a recording, the sequence advances and it counts as a hit; a miss keeps its 404), then the answer is lost or damaged. Default before_match for reset, close, hang; on_response for the others, which allow only on_response.",
+                      "enum": [
+                        "before_match",
+                        "on_response"
+                      ],
+                      "type": "string"
+                    },
+                    "status": {
+                      "description": "status: the status code (required)",
+                      "maximum": 599,
+                      "minimum": 200,
+                      "type": "integer"
+                    },
+                    "type": {
+                      "description": "reset/close: drop the connection. hang: send nothing (duration_ms, default until the 300 s cap). truncate: cut the body (bytes, declare_full_length). drip: send the body slowly (duration_ms default 10000, chunk_bytes default 1). delay: answer late (duration_ms required). status: answer with status, headers, body instead of the recording.",
+                      "enum": [
+                        "reset",
+                        "close",
+                        "truncate",
+                        "drip",
+                        "hang",
+                        "delay",
+                        "status"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ],
+                  "type": "object"
+                },
+                "match": {
+                  "additionalProperties": false,
+                  "description": "Which requests the rule counts; omitted fields match any request. At most one of path, path_prefix, path_glob; nth or every, not both.",
+                  "properties": {
+                    "every": {
+                      "description": "Fire on every Nth counted call: 3 fires on calls 3, 6, 9",
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "method": {
+                      "description": "HTTP method, case-insensitive",
+                      "type": "string"
+                    },
+                    "nth": {
+                      "description": "1-based calls (counted by this rule) on which it fires, for example [1] or [2,3]",
+                      "items": {
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "maxItems": 100,
+                      "minItems": 1,
+                      "type": "array"
+                    },
+                    "path": {
+                      "description": "Exact path without query, for example /api/pay",
+                      "type": "string"
+                    },
+                    "path_glob": {
+                      "description": "Path pattern; * matches within one segment, for example /api/*/tx",
+                      "type": "string"
+                    },
+                    "path_prefix": {
+                      "description": "Path prefix, for example /api/",
+                      "type": "string"
+                    },
+                    "query": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Query parameters that must all be present with these values",
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "action"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "mock_id": {
+            "description": "Mock ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mock_id",
+          "fault_rules"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "mocklet_spawn_mock",
+      "description": "Create a fresh mock from a template's current revision and return its mock_id and base_url. Spawning per test run gives each run its own sequences and stats. Matching rules come from the template.",
+      "inputSchema": {
+        "properties": {
+          "fault_rules": {
+            "description": "Optional network faults for this mock; mocklet_set_fault_rules describes every field and changes them later. Example: the first POST /pay is processed but its answer is lost: [{\"match\":{\"method\":\"POST\",\"path\":\"/pay\",\"nth\":[1]},\"action\":{\"type\":\"reset\",\"phase\":\"on_response\"}}]. Templates store no fault rules.",
+            "items": {
+              "properties": {
+                "action": {
+                  "properties": {
+                    "type": {
+                      "enum": [
+                        "reset",
+                        "close",
+                        "truncate",
+                        "drip",
+                        "hang",
+                        "delay",
+                        "status"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ],
+                  "type": "object"
+                },
+                "match": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "action"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "latency_emulation": {
+            "description": "Replay each response after its recorded duration (HAR entry.time). Omit to use the template's default_latency_emulation.",
+            "type": "boolean"
+          },
           "sequence_mode": {
             "description": "How repeated identical requests walk through recorded response variants: 'cycle' starts again from the first variant after the last one; 'stick_last' keeps returning the last variant once reached. Omit to use the server default.",
             "enum": [
@@ -417,7 +801,7 @@
     },
     {
       "name": "mocklet_upload_template_revision",
-      "description": "Replace the recorded behavior of a template with a new HAR file, as a new revision. Existing mocks keep the revision they were created from.",
+      "description": "Replace all recorded traffic of a template with a new HAR, as a new revision. To change one response, mocklet_patch_template_entry is cheaper. Existing mocks keep the revision they were created from. The result reports redaction_report.",
       "inputSchema": {
         "properties": {
           "har_content": {
@@ -465,6 +849,10 @@
             },
             "type": "object"
           },
+          "redact_secrets": {
+            "description": "Replace credentials, cookies and personal data in the HAR with [REDACTED] before storing it (default true). The result's redaction_report lists the replaced fields by location and name. Response values that are public identifiers, such as on-chain addresses under an address field, are kept. Set false only when the replayed values must stay exactly as recorded and the HAR holds no real secrets.",
+            "type": "boolean"
+          },
           "template_public_id": {
             "description": "Template public ID",
             "type": "string"
@@ -482,7 +870,7 @@
     },
     {
       "name": "mocklet_validate_har",
-      "description": "Check that a HAR file can be turned into a mock and report problems. Creates nothing.",
+      "description": "Check a HAR before creating anything: lists each entry's method and path in log.entries order (the position is the zero-based index used by matching_rules and mocklet_patch_template_entry), the request fields that take part in matching, and warnings (for example a request.url query that disagrees with queryString; matching uses queryString). Creates nothing.",
       "inputSchema": {
         "properties": {
           "har_content": {
@@ -500,7 +888,7 @@
     },
     {
       "name": "mocklet_whoami",
-      "description": "Show which Mocklet credentials this server uses and the workspaces they can access.",
+      "description": "Show which Mocklet credentials this server uses, whether they can write, and the workspaces they can access. Use it when a call fails with 401/403 or to check write access.",
       "inputSchema": {
         "properties": {},
         "required": [],
@@ -512,10 +900,10 @@
     "type": "registry",
     "registry": "registry.modelcontextprotocol.io",
     "name": "io.mocklet/mcp",
-    "version": "1.10.0",
+    "version": "1.11.1",
     "remoteUrl": "https://mcp.mocklet.io/mcp",
-    "publishedAt": "2026-12-20T17:51:28.576939Z",
-    "fetchedAt": "2026-12-21T08:40:30.815Z",
-    "toolsSha256": "db9ece3e2d4837e81457048ca04816ad6b01ca20d98d8eaf0cfb6882c0cd0729"
+    "publishedAt": "2026-12-22T07:28:54.855858Z",
+    "fetchedAt": "2026-12-22T08:41:05.837Z",
+    "toolsSha256": "6982a27ea1b857b24f94e22b65d52446ab297379fe0b827182390b29ab392036"
   }
 }

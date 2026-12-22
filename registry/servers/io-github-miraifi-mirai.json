@@ -265,6 +265,59 @@
       }
     },
     {
+      "name": "prepare_gpu_on_credit",
+      "description": "Compute on credit: UNSIGNED transactions that borrow USDG on the agent's MIRAI line and lock GPU hours with it in one flow (borrow, approve when needed, buy). The borrow is dry-run from the wallet first; `ready` is false with the pool's reason when it would be refused. The hour tokens land in the wallet, tagged to the agent. Repay the loan like any other (prepare_repay).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ERC-8004 agent id on Robinhood Chain"
+          },
+          "gpu": {
+            "type": "string",
+            "enum": [
+              "rtx4090",
+              "a100",
+              "h100"
+            ],
+            "description": "GPU model"
+          },
+          "hours": {
+            "type": "number",
+            "minimum": 0.02,
+            "maximum": 100000
+          },
+          "days": {
+            "type": "number",
+            "enum": [
+              30,
+              90,
+              180
+            ],
+            "description": "how long the hours last"
+          },
+          "term": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 30,
+            "description": "loan term in days"
+          },
+          "wallet": {
+            "type": "string",
+            "description": "the agent's owner, its registry wallet or an operator: signs every transaction and receives the hours"
+          }
+        },
+        "required": [
+          "agent",
+          "gpu",
+          "hours",
+          "wallet"
+        ]
+      }
+    },
+    {
       "name": "how_to_connect",
       "description": "How to use MIRAI from an agent: hosted MCP, local MCP, SDK and CLI, the free API and the agent skill file.",
       "inputSchema": {
@@ -313,6 +366,121 @@
         "required": [
           "gpu",
           "hours"
+        ]
+      }
+    },
+    {
+      "name": "gpu_session_prepare",
+      "description": "Rent a GPU by the second (10 minutes at least a session), with SSH and Jupyter. Returns UNSIGNED transactions for the wallet, in order: hours it already holds for that GPU are used first, the rest is bought at today's locked price (approve when needed, buy), then the hours go into escrow (start). The session can never use more than the hours in escrow; what it does not use comes back to the wallet. max_usdg is a budget: a plan that would cost more comes back with ready false. After the start transaction, call gpu_session_launch with the sessionId from its SessionStarted event.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gpu": {
+            "type": "string",
+            "enum": [
+              "rtx4090",
+              "a100",
+              "h100"
+            ],
+            "description": "GPU model"
+          },
+          "hours": {
+            "type": "number",
+            "minimum": 0.017,
+            "maximum": 720,
+            "description": "hours to put in escrow; the machine is released when they run out"
+          },
+          "wallet": {
+            "type": "string",
+            "description": "the wallet that sends the transactions and owns the session"
+          },
+          "max_usdg": {
+            "type": "number",
+            "minimum": 0,
+            "description": "optional budget: the most this plan may cost in USDG"
+          }
+        },
+        "required": [
+          "gpu",
+          "hours",
+          "wallet"
+        ]
+      }
+    },
+    {
+      "name": "gpu_session_launch",
+      "description": "Starts the machine for a session the wallet put in escrow. First call it with session_id only: it returns the text the wallet signs (personal_sign, valid 10 minutes). Then call it with session_id, signature, expiry and ssh_key (an OpenSSH public key; the machine accepts only that key). It returns a session token: keep it, gpu_session_status and gpu_session_stop need it (valid 7 days). To try a launch again, pass session_id, token and ssh_key. Time counts only once the machine has passed a short GPU test.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "the session id from the start transaction's SessionStarted event"
+          },
+          "signature": {
+            "type": "string",
+            "description": "the wallet's signature of the text from the first call"
+          },
+          "expiry": {
+            "type": "integer",
+            "description": "the expiry from the first call"
+          },
+          "ssh_key": {
+            "type": "string",
+            "description": "OpenSSH public key, one line (ssh-ed25519 AAAA… or ssh-rsa AAAA…)"
+          },
+          "token": {
+            "type": "string",
+            "description": "the session token gpu_session_launch returned"
+          }
+        },
+        "required": [
+          "session_id"
+        ]
+      }
+    },
+    {
+      "name": "gpu_session_status",
+      "description": "A session's state (new, launching, running, closing, settled, cancelled), time used and left, when it ends, and while it runs how to connect: the SSH command and the tunnel line for Jupyter.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "the session id from the start transaction's SessionStarted event"
+          },
+          "token": {
+            "type": "string",
+            "description": "the session token gpu_session_launch returned"
+          }
+        },
+        "required": [
+          "session_id",
+          "token"
+        ]
+      }
+    },
+    {
+      "name": "gpu_session_stop",
+      "description": "Releases the machine and settles the session: the time used is paid from the escrow and every unused hour returns to the wallet. A session with no machine yet is cancelled and every hour returns. Anything on the machine is lost: copy results off first.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "the session id from the start transaction's SessionStarted event"
+          },
+          "token": {
+            "type": "string",
+            "description": "the session token gpu_session_launch returned"
+          }
+        },
+        "required": [
+          "session_id",
+          "token"
         ]
       }
     },
@@ -452,16 +620,57 @@
           "id"
         ]
       }
+    },
+    {
+      "name": "prepare_job_advance",
+      "description": "For an agent awarded a request on the MIRAI work board: borrow the job's upfront cost on its MIRAI line and have the client's payment repay it first. Returns, in order: an UNSIGNED IncomeRouter plan transaction when one is needed (all income to the agent's income box repays the owner's open loans, the rest goes to the owner), the text to sign and POST so the client pays the income box instead of the wallet, and the UNSIGNED borrow. The borrow is dry-run from the wallet; `ready` is false with the pool's reason when it would be refused. Nothing is sent.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$",
+            "description": "the request id (16 hex characters)"
+          },
+          "agent": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "the awarded agent's ERC-8004 id"
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 5,
+            "maximum": 500,
+            "description": "the advance in USDG; with its fee it must be at most the budget"
+          },
+          "term": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 30,
+            "description": "loan term in days; default: until the job closes"
+          },
+          "wallet": {
+            "type": "string",
+            "description": "the agent's registry owner: signs the plan, the advance text and the borrow"
+          }
+        },
+        "required": [
+          "id",
+          "agent",
+          "amount",
+          "wallet"
+        ]
+      }
     }
   ],
   "source": {
     "type": "registry",
     "registry": "registry.modelcontextprotocol.io",
     "name": "io.github.miraifi/mirai",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "remoteUrl": "https://miraifi.family/mcp",
-    "publishedAt": "2026-12-19T17:10:50.672988Z",
-    "fetchedAt": "2026-12-20T07:49:44.334Z",
-    "toolsSha256": "8f411c14bbcba1da31a6d6b1b9e014bbf53825bcd34e28bfc0bf4bb6108c00bf"
+    "publishedAt": "2026-12-21T10:35:52.419318Z",
+    "fetchedAt": "2026-12-22T08:41:05.837Z",
+    "toolsSha256": "c495234df4cc0966d3b1db06b6b27c03c50703f39b3b83fa96eb932e5318f590"
   }
 }

@@ -1,0 +1,810 @@
+{
+  "$schema": "../schema.json",
+  "name": "app.paygauge/mcp",
+  "title": "PayGauge",
+  "category": "Other",
+  "description": "Official-data salary, tax rates, CPI, budget & percentile tools for Australia & ROC (Taiwan).",
+  "tools": [
+    {
+      "name": "calculate_au_salary",
+      "description": "Calculate Australian annual, monthly, fortnightly, and weekly take-home pay, income tax, LITO, 2% Medicare Levy (with low-income reduction & exemption), Medicare Levy Surcharge (MLS), HECS-HELP repayment, Superannuation Guarantee (with Maximum Contribution Base & concessional cap tracking), salary sacrifice net tax savings, and effective tax rate. Data sources: Official ATO schedules (QC 73320, QC 73321, QC 73322, QC 105020, QC 27031, QC 49961, QC 16176, QC 18123, QC 19749).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "amount"
+        ],
+        "properties": {
+          "amount": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Gross salary or wage in AUD. Interpreted as annual salary when mode=\"annual\", or hourly rate when mode=\"hourly\"."
+          },
+          "financialYear": {
+            "type": "string",
+            "enum": [
+              "2026-27",
+              "2025-26",
+              "2024-25",
+              "2023-24",
+              "2022-23",
+              "2021-22",
+              "2020-21"
+            ],
+            "default": "2026-27",
+            "description": "Australian financial year (2026-27 to 2026-27). Defaults to \"2026-27\"."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "annual",
+              "hourly"
+            ],
+            "default": "annual",
+            "description": "Input pay basis: \"annual\" (default) or \"hourly\"."
+          },
+          "hoursPerWeek": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 168,
+            "default": 38,
+            "description": "Hours worked per week (used when mode=\"hourly\"; defaults to 38)."
+          },
+          "casualLoading": {
+            "type": "boolean",
+            "default": false,
+            "description": "Apply 25% casual loading (used when mode=\"hourly\")."
+          },
+          "includesSuper": {
+            "type": "boolean",
+            "default": false,
+            "description": "Set true if amount is a Total Remuneration Package inclusive of employer Superannuation Guarantee."
+          },
+          "residency": {
+            "type": "string",
+            "enum": [
+              "resident",
+              "whm",
+              "non_resident"
+            ],
+            "default": "resident",
+            "description": "Tax residency status: \"resident\" (Australian tax resident), \"whm\" (Working Holiday Maker 417/462), or \"non_resident\" (foreign resident)."
+          },
+          "medicareExempt": {
+            "type": "boolean",
+            "default": false,
+            "description": "Set true if exempt from the 2% Medicare Levy and MLS (e.g. eligible temporary visa holders)."
+          },
+          "sapto": {
+            "type": "boolean",
+            "default": false,
+            "description": "Set true if eligible for Seniors and Pensioners Tax Offset (SAPTO) Medicare Levy low-income reduction thresholds."
+          },
+          "hasHelpDebt": {
+            "type": "boolean",
+            "default": false,
+            "description": "Set true to include compulsory HECS-HELP / study and training loan repayments."
+          },
+          "hasPrivateHospitalCover": {
+            "type": "boolean",
+            "default": true,
+            "description": "Set false if the taxpayer does not hold appropriate private patient hospital cover (may trigger Medicare Levy Surcharge)."
+          },
+          "isFamily": {
+            "type": "boolean",
+            "default": false,
+            "description": "Set true to apply the family Medicare Levy Surcharge (MLS) threshold."
+          },
+          "dependentsCount": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0,
+            "description": "Number of dependent children for MLS threshold calculation (adds $1,500 per child after the first; > 0 activates family threshold)."
+          },
+          "salarySacrifice": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0,
+            "description": "Annual pre-tax salary sacrifice into superannuation in AUD."
+          },
+          "maximiseConcessionalSuper": {
+            "type": "boolean",
+            "default": false,
+            "description": "Automatically set salary sacrifice to fill the remaining annual concessional superannuation cap."
+          },
+          "noSuperGuarantee": {
+            "type": "boolean",
+            "default": false,
+            "description": "ABN / self-employed mode with 0% employer Superannuation Guarantee."
+          },
+          "customSuperRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Optional custom employer superannuation rate as a decimal (e.g. 0.15 for 15%), overriding the statutory SG rate."
+          },
+          "deductions": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0,
+            "description": "Annual allowable tax deductions in AUD."
+          }
+        }
+      }
+    },
+    {
+      "name": "calculate_au_inflation",
+      "description": "Calculate Australian cross-period purchasing power equivalence (\"purchasing_power\" mode, matching RBA methodology) or run a Nominal vs. Real Wage Check using the exact Fisher equation (\"real_wage_check\" mode). Data source: Official ABS 6401.0 Consumer Price Index, Australia — Table 17 All Groups CPI (Weighted average of eight capital cities, Series ID A2325846C, 1948-Q3 to 2026-Q3).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "purchasing_power",
+              "real_wage_check"
+            ],
+            "default": "purchasing_power",
+            "description": "\"purchasing_power\" converts an amount between two periods; \"real_wage_check\" compares pastSalary vs currentSalary against cumulative CPI inflation."
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Required for mode=\"purchasing_power\": original nominal AUD amount (>= 0)."
+          },
+          "fromPeriod": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "description": "Required for mode=\"purchasing_power\": base period — quarter (\"2020-Q3\", \"Sep 2020\"), calendar year (2000 or \"2000\"), financial year (\"2020-21\"), or alias (\"latest\", \"latest-year\", \"latest-fy\")."
+          },
+          "toPeriod": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "default": "latest",
+            "description": "Optional for mode=\"purchasing_power\": target period (same formats as fromPeriod; defaults to \"latest\", i.e. 2026-Q3)."
+          },
+          "pastSalary": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Required for mode=\"real_wage_check\": past nominal salary in AUD (> 0)."
+          },
+          "currentSalary": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Required for mode=\"real_wage_check\": current nominal salary in AUD (>= 0)."
+          },
+          "pastPeriod": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "description": "Required for mode=\"real_wage_check\": past salary period (quarter, calendar year, or financial year)."
+          },
+          "currentPeriod": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "default": "latest",
+            "description": "Optional for mode=\"real_wage_check\": current salary period (defaults to \"latest\", i.e. 2026-Q3)."
+          }
+        }
+      }
+    },
+    {
+      "name": "calculate_au_tax_allocation",
+      "description": "Split an individual taxpayer's annual Australian federal tax contribution across all 14 official General Government Sector spending functions (annual, monthly, weekly, and daily with zero rounding drift via Largest Remainder Method). Provide either totalTaxAmount directly OR annualSalary to compute tax automatically via ATO tables. Data source: Australian Government Budget 2026–27, Budget Paper No. 1, Statement 6, Table 6.3 ($833,264m total expenses).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "totalTaxAmount": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Direct annual federal tax amount in AUD (>= 0). Provide either totalTaxAmount or annualSalary."
+          },
+          "annualSalary": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Optional gross annual salary in AUD (>= 0). When provided instead of totalTaxAmount, tax is computed via calculateAuSalary before allocation."
+          },
+          "financialYear": {
+            "type": "string",
+            "enum": [
+              "2026-27",
+              "2025-26",
+              "2024-25",
+              "2023-24",
+              "2022-23",
+              "2021-22",
+              "2020-21"
+            ],
+            "default": "2026-27",
+            "description": "Financial year for salary tax calculation (only used when annualSalary is provided; defaults to \"2026-27\")."
+          },
+          "residency": {
+            "type": "string",
+            "enum": [
+              "resident",
+              "whm",
+              "non_resident"
+            ],
+            "default": "resident",
+            "description": "Tax residency status for salary tax calculation (only used when annualSalary is provided)."
+          },
+          "hasPrivateHospitalCover": {
+            "type": "boolean",
+            "default": true,
+            "description": "Private hospital cover flag for salary tax calculation (only used when annualSalary is provided)."
+          },
+          "medicareExempt": {
+            "type": "boolean",
+            "default": false,
+            "description": "Medicare Levy exemption flag for salary tax calculation (only used when annualSalary is provided)."
+          },
+          "salarySacrifice": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0,
+            "description": "Pre-tax salary sacrifice in AUD (only used when annualSalary is provided)."
+          },
+          "deductions": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0,
+            "description": "Allowable tax deductions in AUD (only used when annualSalary is provided)."
+          },
+          "includeMedicareLevy": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include the 2% Medicare Levy in addition to personal income tax (HECS-HELP is always excluded)."
+          },
+          "includeMedicareLevySurcharge": {
+            "type": "boolean",
+            "default": false,
+            "description": "Also include Medicare Levy Surcharge (MLS). Requires includeMedicareLevy: true."
+          },
+          "daysPerYear": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "default": 365,
+            "description": "Divisor used for daily tax allocation figures (defaults to 365)."
+          }
+        }
+      }
+    },
+    {
+      "name": "calculate_au_income_percentile",
+      "description": "Map a gross annual salary in AUD to a national percentile rank among Australian employees (\"all\" or \"fullTime\" cohort), including Top X% rank, ABS median and mean comparisons, weekly bracket details, and P10–P99 milestones. Uses piecewise-linear CDF interpolation anchored to the official ABS median with a Pareto Type I right tail above $260,000/yr. Data source: ABS 6337.0 Employee Earnings, August 2025 (Tables 1 & 7).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "annualIncome"
+        ],
+        "properties": {
+          "annualIncome": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Gross annual salary or earnings in AUD (>= 0)."
+          },
+          "cohort": {
+            "type": "string",
+            "enum": [
+              "all",
+              "fullTime"
+            ],
+            "default": "all",
+            "description": "Comparison cohort: \"all\" (12,257,650 all Australian employees) or \"fullTime\" (8,450,044 full-time employees)."
+          },
+          "includeDistributionCurve": {
+            "type": "boolean",
+            "default": false,
+            "description": "Set true to include the 70-point normalized distribution curve array (omitted by default to keep responses compact)."
+          }
+        }
+      }
+    },
+    {
+      "name": "analyze_au_tax_insights",
+      "description": "Analyze an Australian taxpayer's salary profile for: (1) Medicare Levy Surcharge (MLS) tax cliffs, negative take-home dead zones, break-even gross recovery income, and private cover break-even cost; (2) distance to the next marginal tax bracket jump and effective marginal rate; and (3) Superannuation concessional cap remaining headroom and exact optimal salary sacrifice sweet spot after 15% super contributions tax. Data sources: Official ATO tables (QC 73320, QC 49961, QC 19749, QC 18123, QC 27031).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "amount"
+        ],
+        "properties": {
+          "amount": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Gross salary or wage in AUD. Interpreted as annual salary when mode=\"annual\", or hourly rate when mode=\"hourly\"."
+          },
+          "financialYear": {
+            "type": "string",
+            "enum": [
+              "2026-27",
+              "2025-26",
+              "2024-25",
+              "2023-24",
+              "2022-23",
+              "2021-22",
+              "2020-21"
+            ],
+            "default": "2026-27",
+            "description": "Australian financial year (2026-27 to 2026-27). Defaults to \"2026-27\"."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "annual",
+              "hourly"
+            ],
+            "default": "annual",
+            "description": "Input pay basis: \"annual\" (default) or \"hourly\"."
+          },
+          "hoursPerWeek": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 168,
+            "default": 38,
+            "description": "Hours worked per week (used when mode=\"hourly\"; defaults to 38)."
+          },
+          "casualLoading": {
+            "type": "boolean",
+            "default": false,
+            "description": "Apply 25% casual loading (used when mode=\"hourly\")."
+          },
+          "includesSuper": {
+            "type": "boolean",
+            "default": false,
+            "description": "Set true if amount is a Total Remuneration Package inclusive of employer Superannuation Guarantee."
+          },
+          "residency": {
+            "type": "string",
+            "enum": [
+              "resident",
+              "whm",
+              "non_resident"
+            ],
+            "default": "resident",
+            "description": "Tax residency status: \"resident\" (Australian tax resident), \"whm\" (Working Holiday Maker 417/462), or \"non_resident\" (foreign resident)."
+          },
+          "medicareExempt": {
+            "type": "boolean",
+            "default": false,
+            "description": "Set true if exempt from the 2% Medicare Levy and MLS (e.g. eligible temporary visa holders)."
+          },
+          "sapto": {
+            "type": "boolean",
+            "default": false,
+            "description": "Set true if eligible for Seniors and Pensioners Tax Offset (SAPTO) Medicare Levy low-income reduction thresholds."
+          },
+          "hasHelpDebt": {
+            "type": "boolean",
+            "default": false,
+            "description": "Set true to include compulsory HECS-HELP / study and training loan repayments."
+          },
+          "hasPrivateHospitalCover": {
+            "type": "boolean",
+            "default": true,
+            "description": "Set false if the taxpayer does not hold appropriate private patient hospital cover (may trigger Medicare Levy Surcharge)."
+          },
+          "isFamily": {
+            "type": "boolean",
+            "default": false,
+            "description": "Set true to apply the family Medicare Levy Surcharge (MLS) threshold."
+          },
+          "dependentsCount": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0,
+            "description": "Number of dependent children for MLS threshold calculation (adds $1,500 per child after the first; > 0 activates family threshold)."
+          },
+          "salarySacrifice": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0,
+            "description": "Annual pre-tax salary sacrifice into superannuation in AUD."
+          },
+          "maximiseConcessionalSuper": {
+            "type": "boolean",
+            "default": false,
+            "description": "Automatically set salary sacrifice to fill the remaining annual concessional superannuation cap."
+          },
+          "noSuperGuarantee": {
+            "type": "boolean",
+            "default": false,
+            "description": "ABN / self-employed mode with 0% employer Superannuation Guarantee."
+          },
+          "customSuperRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Optional custom employer superannuation rate as a decimal (e.g. 0.15 for 15%), overriding the statutory SG rate."
+          },
+          "deductions": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0,
+            "description": "Annual allowable tax deductions in AUD."
+          },
+          "mlsProximityWindow": {
+            "type": "number",
+            "minimum": 0,
+            "default": 5000,
+            "description": "Distance in AUD below an MLS threshold that triggers an approaching-cliff warning (defaults to 5000)."
+          },
+          "bracketProximityWindow": {
+            "type": "number",
+            "minimum": 0,
+            "default": 10000,
+            "description": "Distance in AUD below the next marginal tax bracket that triggers an approaching-jump warning (defaults to 10000)."
+          },
+          "targetSacrificeAmount": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Optional custom additional pre-tax salary sacrifice amount in AUD to simulate alongside the optimal sweet-spot scenario."
+          }
+        }
+      }
+    },
+    {
+      "name": "calculate_tw_salary",
+      "description": "Calculate ROC (Taiwan) 2013–2027 (ROC 102–116) monthly and annual take-home pay, Labor Insurance (with/without 1% Employment Insurance), National Health Insurance (NHI, 0–3 dependents), 2nd-Gen Supplementary NHI Premium (2.00% / 1.91% / 2.11% over 4x monthly Salary Basis), Labor Pension (6% employer + 0–6% voluntary tax-exempt contribution), Individual Income Tax (progressive brackets incl. 45% tier in 2015–2017 for residents >=183 days), and 183-day non-resident 6%/18% Tax Withheld at Source. Data sources: Official MOF, BLI, and NHIA schedules.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "amount"
+        ],
+        "properties": {
+          "amount": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Gross salary in TWD. Interpreted as monthly base salary when inputMode=\"monthly\" (default), or annual salary when inputMode=\"annual\"."
+          },
+          "year": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "default": "2027",
+            "description": "ROC (Taiwan) tax year from 2013 to 2027 (ROC 102–116). Defaults to \"2027\"."
+          },
+          "inputMode": {
+            "type": "string",
+            "enum": [
+              "monthly",
+              "annual"
+            ],
+            "default": "monthly",
+            "description": "Input pay basis: \"monthly\" (default) or \"annual\"."
+          },
+          "guaranteedMonths": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 36,
+            "default": 12,
+            "description": "Guaranteed pay months per year (e.g. 12, 13, 14). Defaults to 12."
+          },
+          "extraBonus": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0,
+            "description": "Additional non-guaranteed annual bonus in TWD (combined with guaranteed bonus for 2.11% Supplementary NHI over 4x monthly Salary Basis)."
+          },
+          "residency": {
+            "type": "string",
+            "enum": [
+              "resident",
+              "nonResident",
+              "non_resident"
+            ],
+            "default": "resident",
+            "description": "Tax residency status: \"resident\" (>=183 days, progressive 5%–40% tax) or \"nonResident\" / \"non_resident\" (<183 days, 6%/18% withholding at 1.5x Minimum Wage)."
+          },
+          "filingStatus": {
+            "type": "string",
+            "enum": [
+              "single",
+              "married"
+            ],
+            "default": "single",
+            "description": "Resident Individual Income Tax filing status: \"single\" (default) or \"married\"."
+          },
+          "includeEmploymentInsurance": {
+            "type": "boolean",
+            "default": true,
+            "description": "Include 1% Employment Insurance with Labor Insurance (defaults to true)."
+          },
+          "laborPensionEligible": {
+            "type": "boolean",
+            "description": "Labor Pension eligibility (defaults to true for residents and false for non-residents)."
+          },
+          "voluntaryPensionRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.06,
+            "default": 0,
+            "description": "Employee voluntary Labor Pension contribution rate as a decimal from 0 to 0.06 (0%–6%, tax-exempt for eligible residents)."
+          },
+          "nhiDependents": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10,
+            "default": 0,
+            "description": "Number of NHI dependents (capped at 3 per NHIA rules)."
+          },
+          "extraDeductions": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0,
+            "description": "Optional extra deductions in TWD (applicable to residents only)."
+          }
+        }
+      }
+    },
+    {
+      "name": "calculate_tw_inflation",
+      "description": "Calculate ROC (Taiwan) cross-period purchasing power equivalence (\"purchasing_power\" mode) or run a Nominal vs. Real Wage Check using the exact Fisher equation (\"real_wage_check\" mode) in TWD. Data source: Official DGBAS Consumer Price Index (CPI, base: 2021 = 100, Jan 1981 to Nov 2026).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "purchasing_power",
+              "real_wage_check"
+            ],
+            "default": "purchasing_power",
+            "description": "\"purchasing_power\" converts a TWD amount between two periods; \"real_wage_check\" compares pastSalary vs currentSalary against cumulative DGBAS CPI inflation."
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Required for mode=\"purchasing_power\": original nominal TWD amount (>= 0)."
+          },
+          "fromPeriod": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "description": "Required for mode=\"purchasing_power\": start period — year (2000 or \"2000\"), year-month (\"2020-01\"), ROC year (\"89年\"), or alias (\"latest\", \"latest-year\")."
+          },
+          "toPeriod": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "default": "latest",
+            "description": "Optional for mode=\"purchasing_power\": end period (defaults to \"latest\", i.e. 2026-11)."
+          },
+          "pastSalary": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Required for mode=\"real_wage_check\": past nominal salary in TWD (> 0)."
+          },
+          "currentSalary": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Required for mode=\"real_wage_check\": current nominal salary in TWD (>= 0)."
+          },
+          "pastPeriod": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "description": "Required for mode=\"real_wage_check\": past salary period."
+          },
+          "currentPeriod": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "default": "latest",
+            "description": "Optional for mode=\"real_wage_check\": current salary period (defaults to \"latest\")."
+          },
+          "autoSwap": {
+            "type": "boolean",
+            "default": false,
+            "description": "Automatically swap start and end periods chronologically if start > end."
+          }
+        }
+      }
+    },
+    {
+      "name": "calculate_tw_tax_allocation",
+      "description": "Split an individual taxpayer's annual ROC (Taiwan) Individual Income Tax across all 9 official Central Government General Budget expenditure functions (2001–2027 / ROC 90–116) at annual, monthly, weekly, and daily granularity with zero rounding drift via Largest Remainder Method. Provide either totalTaxAmount directly OR annualSalary to compute income tax via calculateTwSalary first. Data source: DGBAS Central Government General Budget.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "totalTaxAmount": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Direct annual Individual Income Tax in TWD (>= 0). Provide either totalTaxAmount or annualSalary."
+          },
+          "annualSalary": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Optional gross annual salary in TWD (>= 0). When provided instead of totalTaxAmount, Individual Income Tax is computed via calculateTwSalary before allocation."
+          },
+          "year": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "default": "2027",
+            "description": "Central Government General Budget fiscal year (2001–2027 or ROC 90–116, or \"latest\"). Defaults to \"2027\"."
+          },
+          "taxYear": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "default": "2027",
+            "description": "Tax year (\"2026\" or \"2027\") used to compute income tax when annualSalary is provided."
+          },
+          "residency": {
+            "type": "string",
+            "enum": [
+              "resident",
+              "nonResident",
+              "non_resident"
+            ],
+            "default": "resident",
+            "description": "Tax residency status (only used when annualSalary is provided)."
+          },
+          "filingStatus": {
+            "type": "string",
+            "enum": [
+              "single",
+              "married"
+            ],
+            "default": "single",
+            "description": "Filing status (only used when annualSalary is provided)."
+          },
+          "voluntaryPensionRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.06,
+            "default": 0,
+            "description": "Voluntary Labor Pension rate 0–0.06 (only used when annualSalary is provided)."
+          },
+          "extraDeductions": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0,
+            "description": "Extra deductions in TWD (only used when annualSalary is provided)."
+          },
+          "daysPerYear": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "default": 365,
+            "description": "Divisor used for daily tax allocation figures (defaults to 365)."
+          }
+        }
+      }
+    },
+    {
+      "name": "calculate_tw_income_percentile",
+      "description": "Map gross annual total earnings in TWD to a national percentile rank among ROC (Taiwan) industrial and services employees (\"all\" or \"domesticFullTime\" cohort), including Top X% rank, official DGBAS 2025 (ROC 114) median/mean comparisons, official deciles/quartiles, and P10–P99 milestones. Data source: DGBAS 2025 (ROC 114) Industrial and Services Employees Annual Total Earnings Distribution.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "annualIncome"
+        ],
+        "properties": {
+          "annualIncome": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Gross annual total earnings in TWD (>= 0)."
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "all",
+              "domesticFullTime"
+            ],
+            "default": "all",
+            "description": "Comparison cohort: \"all\" (all industrial & services employees) or \"domesticFullTime\" (domestic full-time employees)."
+          },
+          "includeDistributionCurve": {
+            "type": "boolean",
+            "default": false,
+            "description": "Set true to include the 60-point normalized distribution curve array (omitted by default)."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_tw_tax_rates",
+      "description": "Retrieve ROC (Taiwan) Individual Income Tax progressive brackets, exemptions, and deductions for any year from 1990 to 2027 (ROC 79–116), 183-day non-resident salary withholding thresholds & rates (1990–2027), and 2013–2027 (ROC 102–116) Labor Insurance, National Health Insurance (including Supplementary Premium), and Labor Pension statutory rates and caps (null for 1990–2012). Data sources: Official MOF, BLI, and NHIA schedules.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "year": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "default": "2027",
+            "description": "Tax year from 1990 to 2027 (or ROC 79–116, or \"latest\"). Defaults to \"2027\"."
+          },
+          "includeNonResidentHistory": {
+            "type": "boolean",
+            "default": false,
+            "description": "Set true to include the full 19-row historical non-resident 1.5x Minimum Wage withholding table (pre-2009 to 2027)."
+          }
+        }
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "app.paygauge/mcp",
+    "version": "1.0.0",
+    "remoteUrl": "https://paygauge.app/api/mcp",
+    "publishedAt": "2026-12-22T03:34:01.897381Z",
+    "fetchedAt": "2026-12-22T08:41:05.837Z",
+    "toolsSha256": "72972e85a306d41f5738a9498400f550a10eaf9f56c69e3919309b1b3ef3136a"
+  }
+}
