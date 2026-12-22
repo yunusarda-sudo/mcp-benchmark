@@ -36,7 +36,7 @@ export interface RegistryServerEntry {
   source: EntrySource;
 }
 
-/** registry/servers inside the installed package (independent of the working directory). */
+/** registry/servers next to dist/ (independent of the working directory). Present in a repository checkout, not in the npm package. */
 export const PACKAGE_REGISTRY_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'registry', 'servers');
 
 function isEntrySource(value: unknown): value is EntrySource {

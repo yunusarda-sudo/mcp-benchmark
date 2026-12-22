@@ -117,3 +117,23 @@ test('config entries use Streamable HTTP, and type "sse" goes straight to SSE', 
 test('SARIF reports carry the package version', () => {
   assert.equal(JSON.parse(generateSarifReport([])).runs[0].tool.driver.version, pkg.version);
 });
+
+test('config entries pass env to the server, without leaking the rest of the environment', async (t) => {
+  process.env.FIXTURE_PARENT_SECRET = 'do-not-forward';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-benchmark-'));
+  t.after(() => {
+    delete process.env.FIXTURE_PARENT_SECRET;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const file = path.join(dir, 'mcp.json');
+  const server = { command: process.execPath, args: [path.resolve('fixtures/env-mcp-server.mjs')] };
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ mcpServers: { withKey: { ...server, env: { FIXTURE_API_KEY: 'from-config' } }, withoutKey: server } })
+  );
+
+  const [withKey, withoutKey] = await loadToolsFromConfig(file);
+  assert.equal(withKey.error, undefined);
+  assert.deepEqual(names(withKey.tools), ['PATH', 'FIXTURE_API_KEY']);
+  assert.ok(withoutKey.error);
+});

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { benchmarkServerTools } from './analyzer.js';
-/** registry/servers inside the installed package (independent of the working directory). */
+/** registry/servers next to dist/ (independent of the working directory). Present in a repository checkout, not in the npm package. */
 export const PACKAGE_REGISTRY_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'registry', 'servers');
 function isEntrySource(value) {
     if (!value || typeof value !== 'object')

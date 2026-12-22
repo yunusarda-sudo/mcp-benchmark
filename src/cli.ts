@@ -245,7 +245,8 @@ Options:
   --sarif [path]         Write a GitHub Code Scanning SARIF v2.1.0 report (default: mcp-benchmark.sarif)
   --badge [path]         Write a SVG quality badge for READMEs (default: mcp-badge.svg)
   --ecosystem            Benchmark servers synced from the MCP Registry (live tools/list data)
-  --registry-dir <path>  Registry directory for --ecosystem (default: the bundled registry/servers)
+  --registry-dir <path>  Registry directory for --ecosystem (default: registry/servers of a
+                         repository checkout; the npm package does not include it)
   --cost                 Estimate context window token consumption and financial cost
   --pr-comment [path]    Write a formatted GitHub PR comment markdown summary (default: mcp-pr-comment.md)
   --rules, --list-rules  List all available linter and benchmark quality rules
@@ -521,6 +522,13 @@ async function run() {
     benchmark(serverName, readToolFile(options.file));
   } else if (options.ecosystem) {
     const registryDir = options['registry-dir'] ? path.resolve(options['registry-dir']) : PACKAGE_REGISTRY_DIR;
+    if (!options['registry-dir'] && !fs.existsSync(registryDir)) {
+      throw new Error(
+        'The npm package does not include the registry data that --ecosystem needs. Download it and pass its path:\n' +
+          '  git clone --depth 1 https://github.com/yunusarda-sudo/mcp-benchmark.git\n' +
+          '  mcp-benchmark --ecosystem --registry-dir mcp-benchmark/registry/servers'
+      );
+    }
     const { servers } = loadRegistry(registryDir);
     if (Object.keys(servers).length === 0) throw new Error(`No registry entries with source provenance found in ${registryDir}.`);
     for (const [serverName, tools] of Object.entries(servers)) benchmark(serverName, tools);

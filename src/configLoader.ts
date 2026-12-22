@@ -40,7 +40,7 @@ export async function loadToolsFromConfig(configPath: string): Promise<LoadedSer
     try {
       if (entry.command) {
         const { fetchToolsFromStdioServer } = await import('./liveClient.js');
-        const tools = await fetchToolsFromStdioServer(entry.command, entry.args ?? []);
+        const tools = await fetchToolsFromStdioServer(entry.command, entry.args ?? [], undefined, entry.env);
         results.push({ serverName, tools });
       } else if (entry.url) {
         const { fetchToolsFromRemoteServer, fetchToolsFromSseServer } = await import('./liveClient.js');
