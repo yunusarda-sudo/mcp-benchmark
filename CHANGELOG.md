@@ -1,0 +1,58 @@
+# Changelog
+
+Notable changes to `mcp-benchmark`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Daily registry data syncs are not listed.
+
+## [1.4.0] - Unreleased
+
+Scores from earlier versions are not comparable. Check any `--fail-under` threshold before upgrading.
+
+### Changed
+
+- **Breaking:** recalibrated TQI scoring, with a token budget relative to the number of parameters, a lower cap for tools without parameters and higher grade thresholds.
+- `--url`, and `url` entries in `--config` files, now connect over Streamable HTTP first. They fall back to legacy HTTP+SSE when the endpoint rejects it with a 4xx status other than 401, 403, 408 or 429.
+- `--fix` also removes `required` names with no matching property in open schemas and infers a missing type from enum values.
+
+### Added
+
+- `fetchToolsFromRemoteServer` and `fetchToolsFromStreamableHttpServer` in the JavaScript API. `fetchToolsFromSseServer` is still available and uses SSE only.
+- `"type": "sse"` in a client config entry connects over SSE directly.
+- `SECURITY.md` and this changelog.
+
+### Fixed
+
+- Security rules no longer flag many benign descriptions, such as negated rules and text about detecting attacks.
+- Security rules catch more exfiltration and hidden-action phrasings, including IP address destinations.
+- SARIF reports and the MCP client handshake now report the installed version instead of 1.3.0.
+- The web playground renders registry data and findings as text, which closes a cross-site scripting hole.
+- The web playground's cost estimate matches the CLI.
+
+## [1.3.1] - 2026-11-23
+
+### Changed
+
+- Gave the GitHub Action a unique name for GitHub Marketplace.
+
+### Added
+
+- Detection of prompt injection and exfiltration directives in parameter descriptions.
+- Detection and auto-fix of boolean `required` on properties.
+- Discovery of Cursor's global MCP config.
+
+## [1.3.0] - 2026-11-23
+
+First version on npm.
+
+### Added
+
+- Leaderboard built from live tool definitions in the official MCP Registry.
+- Agent skill and Claude Code plugin marketplace entry.
+
+### Removed
+
+- The synthetic ecosystem corpus.
+
+For earlier versions, see the [tags](https://github.com/yunusarda-sudo/mcp-benchmark/tags).
+
+[1.4.0]: https://github.com/yunusarda-sudo/mcp-benchmark/compare/v1.3.1...main
+[1.3.1]: https://github.com/yunusarda-sudo/mcp-benchmark/compare/v1.3.0...v1.3.1
+[1.3.0]: https://github.com/yunusarda-sudo/mcp-benchmark/compare/v1.2.0...v1.3.0

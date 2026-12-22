@@ -1,3 +1,4 @@
+import { VERSION } from './version.js';
 import { DiagnosticSeverity, ServerBenchmarkResult } from './types.js';
 import { getRuleById } from './rules/index.js';
 
@@ -94,7 +95,7 @@ export function generateSarifReport(
         tool: {
           driver: {
             name: 'mcp-benchmark',
-            version: '1.3.0',
+            version: VERSION,
             informationUri: 'https://github.com/yunusarda-sudo/mcp-benchmark',
             rules: Array.from(rulesMap.values()),
           },

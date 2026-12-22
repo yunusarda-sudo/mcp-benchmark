@@ -43,8 +43,9 @@ export async function loadToolsFromConfig(configPath: string): Promise<LoadedSer
         const tools = await fetchToolsFromStdioServer(entry.command, entry.args ?? []);
         results.push({ serverName, tools });
       } else if (entry.url) {
-        const { fetchToolsFromSseServer } = await import('./liveClient.js');
-        const tools = await fetchToolsFromSseServer(entry.url, entry.headers);
+        const { fetchToolsFromRemoteServer, fetchToolsFromSseServer } = await import('./liveClient.js');
+        const fetchTools = entry.type === 'sse' ? fetchToolsFromSseServer : fetchToolsFromRemoteServer;
+        const tools = await fetchTools(entry.url, entry.headers);
         results.push({ serverName, tools });
       } else {
         results.push({ serverName, tools: [], error: 'Server entry must specify either "command" or "url".' });
