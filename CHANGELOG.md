@@ -10,6 +10,7 @@ Scores from earlier versions are not comparable. Check any `--fail-under` thresh
 
 - **Breaking:** recalibrated TQI scoring, with a token budget relative to the number of parameters, a lower cap for tools without parameters and higher grade thresholds.
 - `--url`, and `url` entries in `--config` files, now connect over Streamable HTTP first. They fall back to legacy HTTP+SSE when the endpoint rejects it with a 4xx status other than 401, 403, 408 or 429.
+- **Breaking:** the npm package no longer includes the registry data. `--ecosystem` needs a clone of the repository, passed with `--registry-dir <clone>/registry/servers`.
 - `--fix` also removes `required` names with no matching property in open schemas and infers a missing type from enum values.
 
 ### Added
@@ -22,6 +23,8 @@ Scores from earlier versions are not comparable. Check any `--fail-under` thresh
 
 - Security rules no longer flag many benign descriptions, such as negated rules and text about detecting attacks.
 - Security rules catch more exfiltration and hidden-action phrasings, including IP address destinations.
+- Requires `@modelcontextprotocol/sdk` 1.24.0 or later. The SSE fallback does not work with older versions.
+- `--config` passes each server's `env` values to it, so servers that read an API key from there can start.
 - SARIF reports and the MCP client handshake now report the installed version instead of 1.3.0.
 - The web playground renders registry data and findings as text, which closes a cross-site scripting hole.
 - The web playground's cost estimate matches the CLI.

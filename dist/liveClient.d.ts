@@ -2,9 +2,10 @@ import { McpToolDefinition } from './types.js';
 /**
  * Spawn a local MCP server over stdio, connect to it, and retrieve its live
  * tool definitions. The transport is always closed before returning, even when
- * the server fails to start or errors during the handshake.
+ * the server fails to start or errors during the handshake. `env` is added to
+ * the small default environment (PATH, HOME, ...); nothing else is inherited.
  */
-export declare function fetchToolsFromStdioServer(command: string, args?: string[], timeoutMs?: number): Promise<McpToolDefinition[]>;
+export declare function fetchToolsFromStdioServer(command: string, args?: string[], timeoutMs?: number, env?: Record<string, string>): Promise<McpToolDefinition[]>;
 /**
  * Connect to a remote MCP server over the legacy HTTP+SSE transport only,
  * retrieve its live tool definitions, and cleanly close the connection.

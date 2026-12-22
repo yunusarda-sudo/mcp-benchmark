@@ -208,7 +208,7 @@ The results table is also appended to the job summary. Inputs (all optional; giv
 | `--badge [path]` | Write an SVG quality badge (default `mcp-badge.svg`). |
 | `--pr-comment [path]` | Write a PR comment summary. Requires `--baseline` (default `mcp-pr-comment.md`). |
 | `--cost` | Add the token footprint and cost estimate. |
-| `--ecosystem` | Benchmark the synced registry entries (`--registry-dir <path>` to use another directory). |
+| `--ecosystem` | Benchmark the synced registry entries. The npm package does not include them: clone this repository and pass `--registry-dir <clone>/registry/servers`. |
 | `--rules` | List all rules with category and default severity. |
 | `--discover` | Find MCP client configs on this machine. |
 | `--submit <path>` | Add a manual entry to `registry/servers` (with `--name`, `--category`, `--repo`). |

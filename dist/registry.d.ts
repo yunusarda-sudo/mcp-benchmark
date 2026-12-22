@@ -27,7 +27,7 @@ export interface RegistryServerEntry {
     tools: McpToolDefinition[];
     source: EntrySource;
 }
-/** registry/servers inside the installed package (independent of the working directory). */
+/** registry/servers next to dist/ (independent of the working directory). Present in a repository checkout, not in the npm package. */
 export declare const PACKAGE_REGISTRY_DIR: string;
 export declare function loadRegistry(registryDir?: string): {
     servers: Record<string, McpToolDefinition[]>;

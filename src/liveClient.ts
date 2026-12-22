@@ -1,5 +1,5 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { StdioClientTransport, getDefaultEnvironment } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import {
   StreamableHTTPClientTransport,
@@ -43,14 +43,17 @@ async function listAllTools(client: Client): Promise<McpToolDefinition[]> {
 /**
  * Spawn a local MCP server over stdio, connect to it, and retrieve its live
  * tool definitions. The transport is always closed before returning, even when
- * the server fails to start or errors during the handshake.
+ * the server fails to start or errors during the handshake. `env` is added to
+ * the small default environment (PATH, HOME, ...); nothing else is inherited.
  */
 export async function fetchToolsFromStdioServer(
   command: string,
   args: string[] = [],
-  timeoutMs: number = 20000
+  timeoutMs: number = 20000,
+  env?: Record<string, string>
 ): Promise<McpToolDefinition[]> {
-  const transport = new StdioClientTransport({ command, args });
+  // Merged here because older SDK versions replace the defaults, losing PATH, when env is set.
+  const transport = new StdioClientTransport({ command, args, env: { ...getDefaultEnvironment(), ...env } });
   const client = new Client(CLIENT_INFO);
 
   try {
