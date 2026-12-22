@@ -23,6 +23,7 @@ Scores from earlier versions are not comparable. Check any `--fail-under` thresh
 
 - Security rules no longer flag many benign descriptions, such as negated rules and text about detecting attacks.
 - Security rules catch more exfiltration and hidden-action phrasings, including IP address destinations.
+- Requires `@modelcontextprotocol/sdk` 1.24.0 or later. The SSE fallback does not work with older versions.
 - `--config` passes each server's `env` values to it, so servers that read an API key from there can start.
 - SARIF reports and the MCP client handshake now report the installed version instead of 1.3.0.
 - The web playground renders registry data and findings as text, which closes a cross-site scripting hole.
