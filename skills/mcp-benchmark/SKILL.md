@@ -19,7 +19,7 @@ npx --yes github:yunusarda-sudo/mcp-benchmark <options>
 | --- | --- |
 | A JSON file with `{"tools": [...]}` (the shape of a `tools/list` result) | `-f tools.json` |
 | A local stdio server they trust | `--cmd "node dist/index.js"` |
-| A remote HTTP+SSE endpoint | `-u https://host/sse` |
+| A remote endpoint (Streamable HTTP or legacy SSE) | `-u https://host/mcp` |
 | A client config (Claude Desktop, Cursor, VS Code) | `-c path/to/mcp.json` |
 
 If the server only exists as source code, build `tools.json` from its tool registrations (name, description, inputSchema) and lint the file. Do not start the server just to read its tools.

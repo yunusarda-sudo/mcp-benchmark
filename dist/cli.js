@@ -224,7 +224,8 @@ Deterministic quantitative quality benchmark and linter for Model Context Protoc
 Options:
   --file, -f <path>      Path to a JSON file containing tool definitions to lint
   --cmd <command>        Launch a local MCP server over stdio and benchmark its live tools
-  --url, -u <endpoint>   Connect to a remote MCP server using legacy HTTP+SSE
+  --url, -u <endpoint>   Connect to a remote MCP server over Streamable HTTP
+                         (falls back to legacy HTTP+SSE)
   --config, -c <path>    Load and benchmark all servers defined in a client config (claude_desktop_config.json, mcp.json)
   --header, -H <k:v>     Custom HTTP header for remote MCP connection (can be specified multiple times)
   --fix                  Automatically clean conversational fluff and schema inconsistencies in --file
@@ -259,8 +260,8 @@ Examples:
   mcp-benchmark -f tools.json --fix --write  Auto-clean descriptions and fix schema issues
   mcp-benchmark -c ~/.cursor/mcp.json Benchmark all servers in a configuration file
   mcp-benchmark --cmd "node fixtures/echo-mcp-server.mjs"
-  mcp-benchmark --url "http://localhost:8000/sse"
-  mcp-benchmark -u "https://api.example.com/mcp/sse" -H "Authorization: Bearer token"
+  mcp-benchmark --url "http://localhost:8000/mcp"
+  mcp-benchmark -u "https://api.example.com/mcp" -H "Authorization: Bearer token"
   mcp-benchmark -f tools.json --fail-under 80
   mcp-benchmark --baseline before.json --file after.json --pr-comment pr-comment.md
   mcp-benchmark --html report.html      Write a shareable HTML report
@@ -493,8 +494,8 @@ async function run() {
         benchmark(options.cmd, await fetchToolsFromStdioServer(command, cmdArgs));
     }
     else if (options.url !== undefined) {
-        const { fetchToolsFromSseServer } = await import('./liveClient.js');
-        benchmark(options.url, await fetchToolsFromSseServer(options.url, options.headers));
+        const { fetchToolsFromRemoteServer } = await import('./liveClient.js');
+        benchmark(options.url, await fetchToolsFromRemoteServer(options.url, options.headers));
     }
     else if (options.config !== undefined) {
         const loaded = await loadToolsFromConfig(options.config);

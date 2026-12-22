@@ -47,6 +47,9 @@ npx mcp-benchmark -f tools.json --fail-under 80
 # Benchmark a local server over stdio
 npx mcp-benchmark --cmd "node build/index.js"
 
+# Benchmark a remote server (Streamable HTTP or legacy SSE)
+npx mcp-benchmark --url https://example.com/mcp
+
 # Benchmark every server in a client config
 npx mcp-benchmark -c ~/.cursor/mcp.json
 
@@ -174,7 +177,7 @@ The results table is also appended to the job summary. Inputs (all optional; giv
 | :--- | :--- |
 | `file` | Path to a JSON file containing tool definitions. |
 | `cmd` | Command that starts a local MCP server over stdio. |
-| `url` | Remote MCP SSE/HTTP endpoint. |
+| `url` | Remote MCP endpoint (Streamable HTTP, with fallback to legacy HTTP+SSE). |
 | `config` | Path to an MCP client config file (e.g. `claude_desktop_config.json`). |
 | `baseline` | Baseline tool catalog for diff and breaking-change checks. |
 | `fail-under` | Fail if the minimum TQI is below this threshold (0–100). |
@@ -191,7 +194,7 @@ The results table is also appended to the job summary. Inputs (all optional; giv
 | :--- | :--- |
 | `-f, --file <path>` | Lint a JSON file of tool definitions. |
 | `--cmd <command>` | Start a local MCP server over stdio and benchmark its `tools/list`. |
-| `-u, --url <endpoint>` | Connect to a remote MCP server over legacy HTTP+SSE. |
+| `-u, --url <endpoint>` | Connect to a remote MCP server over Streamable HTTP. Falls back to legacy HTTP+SSE if the endpoint rejects it. |
 | `-H, --header <Name: value>` | HTTP header for `--url`. Repeatable. |
 | `-c, --config <path>` | Benchmark every server in a client config (`claude_desktop_config.json`, `mcp.json`). |
 | `--fix` / `--write [path]` | Apply mechanical fixes to `--file`. `--write` saves them (default: overwrite `--file`). |
@@ -321,6 +324,9 @@ Probed newest first by registry publish date, at most 1500 per run and at most 3
 - **Get your server listed:** publish it to the official MCP Registry with an auth-free remote and the scheduled sync will probe it. Manual entries can be added with `mcp-benchmark --submit <path> --name <name> --category <category>` (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 - **Add a rule:** rules live in [`src/rules/`](src/rules/). See the [rule authoring guide](CONTRIBUTING.md#-2-add-a-new-benchmark-or-linter-rule).
 - **Report a scoring problem:** [open an issue](https://github.com/yunusarda-sudo/mcp-benchmark/issues) with the tool definition and the score you expected.
+- **Report a vulnerability:** follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
+
+Release notes are in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

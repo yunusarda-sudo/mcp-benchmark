@@ -58,6 +58,8 @@ export interface ServerBenchmarkResult {
 }
 
 export interface McpServerConfigEntry {
+  /** Transport hint used by some clients: "stdio", "http", "streamable-http" or "sse". */
+  type?: string;
   command?: string;
   args?: string[];
   env?: Record<string, string>;

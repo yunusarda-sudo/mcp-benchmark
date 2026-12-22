@@ -1,3 +1,4 @@
+import { VERSION } from './version.js';
 import { getRuleById } from './rules/index.js';
 function severityToSarifLevel(severity) {
     switch (severity) {
@@ -66,7 +67,7 @@ export function generateSarifReport(results, sourceUri = 'mcp-tools.json') {
                 tool: {
                     driver: {
                         name: 'mcp-benchmark',
-                        version: '1.3.0',
+                        version: VERSION,
                         informationUri: 'https://github.com/yunusarda-sudo/mcp-benchmark',
                         rules: Array.from(rulesMap.values()),
                     },
