@@ -2,7 +2,7 @@
 
 Notable changes to `mcp-benchmark`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Daily registry data syncs are not listed.
 
-## [1.4.0] - Unreleased
+## [1.4.0] - 2026-12-22
 
 Scores from earlier versions are not comparable. Check any `--fail-under` threshold before upgrading.
 
@@ -56,6 +56,6 @@ First version on npm.
 
 For earlier versions, see the [tags](https://github.com/yunusarda-sudo/mcp-benchmark/tags).
 
-[1.4.0]: https://github.com/yunusarda-sudo/mcp-benchmark/compare/v1.3.1...main
+[1.4.0]: https://github.com/yunusarda-sudo/mcp-benchmark/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/yunusarda-sudo/mcp-benchmark/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/yunusarda-sudo/mcp-benchmark/compare/v1.2.0...v1.3.0
