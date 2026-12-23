@@ -391,3 +391,23 @@ test('cli supports --cost and --pr-comment flags', async () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('formatPrComment shows text from the server instead of rendering it', () => {
+  const evil = 'x` <img src=y> [go](https://evil.example) @team\n## Heading';
+  const diagnostic = { severity: 'warning', toolName: evil, path: evil, message: evil, suggestion: evil };
+  const comparison = {
+    addedTools: [evil],
+    removedTools: [evil],
+    changedTools: [{ toolName: evil, fields: [evil] }],
+    breakingChanges: [
+      { kind: 'tool-removed', toolName: evil },
+      { kind: 'required-input-added', toolName: evil, property: evil },
+    ],
+    newDiagnostics: [diagnostic],
+    resolvedDiagnostics: [diagnostic],
+  };
+  const comment = formatPrComment(comparison, { overallTQI: 90, grade: 'A', totalTokens: 10, toolsAnalyzed: 1 });
+  assert.doesNotMatch(comment, /^## Heading/m);
+  const outsideCode = comment.replace(/`[^`\n]*`/g, '');
+  assert.doesNotMatch(outsideCode, /<img|[^\\]\]\(https:\/\/evil|@team/);
+});
