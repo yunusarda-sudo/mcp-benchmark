@@ -1,5 +1,17 @@
+// Tool names, paths and messages come from the server under test, and GitHub renders the comment.
+/** Plain text: Markdown, HTML and mentions are shown, not rendered. */
 function escapeMarkdown(text) {
-    return text.replace(/[|`*_{}[\]()#+\-.!]/g, '\\$&');
+    return text
+        .replace(/\s+/g, ' ')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/@/g, '&#64;')
+        .replace(/[\\|`*_~[\]]/g, '\\$&');
+}
+/** Text for a code span, where only a backtick or a line break could end the span. */
+function code(text) {
+    return text.replace(/\s+/g, ' ').replace(/`/g, "'");
 }
 /**
  * Formats a clean, high-signal GitHub Pull Request comment markdown
@@ -27,31 +39,31 @@ export function formatPrComment(comparison, candidateBenchmark, baselineBenchmar
         md += '### 🚨 Breaking Changes Detected\n\n';
         for (const change of comparison.breakingChanges) {
             if (change.kind === 'tool-removed') {
-                md += `* ❌ **Tool Removed:** \`${change.toolName}\` was deleted from the catalog.\n`;
+                md += `* ❌ **Tool Removed:** \`${code(change.toolName)}\` was deleted from the catalog.\n`;
             }
             else if (change.kind === 'required-input-added') {
-                md += `* ⚠️ **Required Input Added:** \`${change.toolName}\` now requires \`${change.property}\`.\n`;
+                md += `* ⚠️ **Required Input Added:** \`${code(change.toolName)}\` now requires \`${code(change.property)}\`.\n`;
             }
         }
         md += '\n';
     }
     md += '### 📦 Catalog Evolution\n\n';
-    md += `* **Added Tools:** ${comparison.addedTools.length > 0 ? comparison.addedTools.map(t => `\`${t}\``).join(', ') : '_None_'}\n`;
-    md += `* **Removed Tools:** ${comparison.removedTools.length > 0 ? comparison.removedTools.map(t => `\`${t}\``).join(', ') : '_None_'}\n`;
-    md += `* **Modified Tools:** ${comparison.changedTools.length > 0 ? comparison.changedTools.map(t => `\`${t.toolName}\` (${t.fields.join(', ')})`).join(', ') : '_None_'}\n\n`;
+    md += `* **Added Tools:** ${comparison.addedTools.length > 0 ? comparison.addedTools.map(t => `\`${code(t)}\``).join(', ') : '_None_'}\n`;
+    md += `* **Removed Tools:** ${comparison.removedTools.length > 0 ? comparison.removedTools.map(t => `\`${code(t)}\``).join(', ') : '_None_'}\n`;
+    md += `* **Modified Tools:** ${comparison.changedTools.length > 0 ? comparison.changedTools.map(t => `\`${code(t.toolName)}\` (${escapeMarkdown(t.fields.join(', '))})`).join(', ') : '_None_'}\n\n`;
     if (comparison.newDiagnostics.length > 0 || comparison.resolvedDiagnostics.length > 0) {
         md += '<details>\n<summary><b>🔍 View Diagnostic Changes (Click to expand)</b></summary>\n<br>\n\n';
         if (comparison.newDiagnostics.length > 0) {
             md += '#### ⚠️ New Findings\n\n';
             for (const diag of comparison.newDiagnostics) {
-                md += `* **[${diag.severity.toUpperCase()}]** \`${diag.toolName}\` (${diag.path || '/'}): ${diag.message}. _Suggestion: ${diag.suggestion}_\n`;
+                md += `* **[${diag.severity.toUpperCase()}]** \`${code(diag.toolName)}\` (${escapeMarkdown(diag.path || '/')}): ${escapeMarkdown(diag.message)}. _Suggestion: ${escapeMarkdown(diag.suggestion)}_\n`;
             }
             md += '\n';
         }
         if (comparison.resolvedDiagnostics.length > 0) {
             md += '#### ✅ Resolved Findings\n\n';
             for (const diag of comparison.resolvedDiagnostics) {
-                md += `* ~**[${diag.severity.toUpperCase()}]** \`${diag.toolName}\` (${diag.path || '/'}): ${diag.message}~\n`;
+                md += `* ~**[${diag.severity.toUpperCase()}]** \`${code(diag.toolName)}\` (${escapeMarkdown(diag.path || '/')}): ${escapeMarkdown(diag.message)}~\n`;
             }
             md += '\n';
         }
