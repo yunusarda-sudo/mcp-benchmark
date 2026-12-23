@@ -1236,6 +1236,13 @@
                 "meta": {
                   "type": "object",
                   "description": "Opaque JSON (your ERP ids), echoed verbatim on every placed copy. Never affects the layout."
+                },
+                "mirror": {
+                  "type": "string",
+                  "enum": [
+                    "pair"
+                  ],
+                  "description": "`\"pair\"`: this row is a left/right pair. Besides `qty` copies of the outline, `qty` copies of its MIRROR IMAGE are nested too (the right-hand part of a left-hand drawing): the outline reflected across the part's own y axis, M(x, y) = (−x, y), holes included. Each mirrored copy is placed with `mirrored: true`; rebuild it as rotate(rotation)·M(polygon) + (x, y). Name, rotations, material and meta apply to both sides; both count toward the part cap."
                 }
               }
             },
@@ -1334,6 +1341,41 @@
                   "type": "boolean",
                   "description": "Marker mode: this row is a ROLL of width `w` and free length (fabric, leather, film, any roll good). Give `w` only — no `h`, `polygon` or `exclusions` — and make it the only stock row. The answer is ONE sheet `w` wide whose `h` is the shortest length found (also `metrics.length`), edge gap included at both ends. Both engines: `lbf` answers synchronously; `max` (async) starts from that marker and spends `options.timeBudgetMs` on a strip search that may shorten it, never lengthen it."
                 },
+                "mass": {
+                  "type": "object",
+                  "required": [
+                    "thickness",
+                    "density"
+                  ],
+                  "description": "What this material weighs and costs. With it every sheet cut from this row reports `mass` (and so do `stockUsage[]` and `metrics`).",
+                  "properties": {
+                    "thickness": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "description": "Material thickness, in the coordinates' length unit."
+                    },
+                    "density": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "description": "Mass per cubic length unit (7.85e-6 for steel in mm and kg; 2.7e-6 for aluminium)."
+                    },
+                    "pricePerMass": {
+                      "type": "number",
+                      "minimum": 0,
+                      "description": "What the material costs per mass unit. Adds `cost`."
+                    },
+                    "scrapPricePerMass": {
+                      "type": "number",
+                      "minimum": 0,
+                      "description": "What the scrap is credited per mass unit (sold back). Adds `scrapCredit`, and `netCost` when `pricePerMass` is given too."
+                    },
+                    "co2PerMass": {
+                      "type": "number",
+                      "minimum": 0,
+                      "description": "CO₂e per mass unit of material bought (e.g. kg CO₂e per kg). Adds `co2`."
+                    }
+                  }
+                },
                 "maxLength": {
                   "type": "number",
                   "exclusiveMinimum": 0,
@@ -1418,6 +1460,244 @@
               ]
             },
             "description": "Additive inline export of the achieved layout. `svg` returns a self-contained, styled `<svg>` string (one titled band per sheet, parts drawn as filled polygons with holes, exclusion zones hatched); `dxf` returns an R12 document (closed `POLYLINE`/`VERTEX` outlines on STOCK/PARTS/HOLES/ZONES layers, part names on LABELS). Both are unit-agnostic, exactly like the request coordinates. The geometry in `sheets[]` is returned either way."
+          },
+          "async": {
+            "type": "string",
+            "enum": [
+              "auto"
+            ],
+            "description": "Opt in to answers that may arrive later. With `\"auto\"` a job that finishes within the synchronous time limit still answers 200 with the plan, exactly as without it; a job that would outgrow the limit answers **202** with a `jobId` instead, keeps solving, and its plan is read with `GET /v1/jobs/{id}` (the same poll as engine `max`). The call is billed once, when the plan is written; a solve that fails is not billed. Without this field such a job answers 504 `solve_timeout` with the `jobId` in `details` and is not charged. The official SDKs send it and wait for the job for you."
+          }
+        }
+      }
+    },
+    {
+      "name": "optimize_blank",
+      "description": "Metered: one Engine API call (needs an API key; not available with the demo key). Lay out a flat blank on a coil for a press line: pitch, strip width, utilization per motif (1-up, 2-up, left/right pair), the coil width to buy. Blank layout on a coil, and the coil width to buy. For a press line that strikes a flat BLANK out of a coil, stroke after stroke: the orientation and motif that use the least coil. Send the blank outline (a `polygon`, or a DXF/SVG `source`, e.g. the flat blank from your forming simulation) and the clearances: `web` between two blanks (the bridge) and `edgeWeb` to the coil edge.\n\nThree motifs are tried at every allowed rotation: `1-up` (one blank per stroke), `2-up` (a second blank turned 180°, nested head to tail) and `pair` (a left/right pair: the second blank is the mirror image, turned or not). For each the answer gives the PITCH (coil advance per stroke), the strip width, the material per blank and the utilization, plus the placements of one stroke (repeat them every `pitch` along x). The clearance is exact: the pitch is computed on the true outline, and no two blanks of any two strokes come closer than `web`.\n\nWith `coil.widths` (the widths you can buy) every layout is charged the smallest listed width it fits, and every part gets a row per width; with `coil.choose` the answer also picks that many widths for ALL parts together, weighted by each part's `qty` (e.g. parts per year), so you stock the fewest widths for the least material. `mass` adds weight, cost and CO₂ per blank. Pure geometry: deterministic, no search budget, one call.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "parts"
+        ],
+        "properties": {
+          "parts": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "description": "A blank: its flat outline as `polygon` coordinates OR a `source` file (exactly one).",
+              "oneOf": [
+                {
+                  "required": [
+                    "polygon"
+                  ]
+                },
+                {
+                  "required": [
+                    "source"
+                  ]
+                }
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "description": "Echoed on the result. Defaults to the source file name, else `Part <1-based row index>`."
+                },
+                "polygon": {
+                  "type": "array",
+                  "description": "An ordered ring of ≥3 vertices. May be given closed (first == last) or open; the DTO layer normalises. Winding order is not required — it is oriented internally.",
+                  "items": {
+                    "type": "array",
+                    "description": "An [x, y] vertex, in the caller's chosen unit.",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  },
+                  "minItems": 3
+                },
+                "source": {
+                  "type": "object",
+                  "required": [
+                    "content"
+                  ],
+                  "description": "Read this part's outline out of an SVG or DXF FILE instead of listing coordinates. The same parser the CutOptim app uses for its Nesting mode runs server-side, so a part library that already exists as CAD files needs no path/arc flattener of your own.\n\n**The file replaces ONLY the geometry.** `qty`, `material`, `allowedRotations`, `minQuality`, `priority` and `meta` behave exactly as they do on a `polygon` part.\n\n**Exactly ONE outline per source.** Holes are folded in automatically (a ring contained in another becomes a hole), so a typical single-part drawing — outline plus bolt holes — is one outline. A file describing several separate parts is a 400 that names `POST /v1/import/nest`, which splits it.\n\n**Nothing is stored.** The bytes exist only as this request body, are parsed in memory and are gone when the response is written: no disk, no database, no temp file, no log line. There is nothing to delete and nothing retained.\n\n**Units are reported, never applied.** A DXF may declare `$INSUNITS`; it comes back in `imported.units` and several disagreeing files produce a warning, but coordinates pass through verbatim — this API converts nothing (see the unit rule on `/v1/optimize/nest`).",
+                  "properties": {
+                    "content": {
+                      "type": "string",
+                      "maxLength": 4000000,
+                      "description": "The file TEXT — not base64, not a URL, not a multipart upload: both formats are text documents, so they travel inside the JSON body like any other field. Max 4,000,000 characters per file and 8,000,000 across the request; over either is a 413. ⚠️ The HTTP body cap differs by path: 10 MB on `/v1/optimize/nest` and `/v1/import/nest`, but the DEFAULT 1 MB on `/v1/validate/nest`, which is the only nest path that needs no key. A source body over 1 MB therefore validates on the optimize path, not the free one."
+                    },
+                    "format": {
+                      "type": "string",
+                      "enum": [
+                        "svg",
+                        "dxf"
+                      ],
+                      "description": "Omit to sniff the content (an `<svg` tag ⇒ svg, otherwise dxf). An explicit format always wins — including over a misleading `filename` extension."
+                    },
+                    "filename": {
+                      "type": "string",
+                      "maxLength": 200,
+                      "description": "Used for format detection AND as the part name when the row has no `name` (extension stripped). Never touches a filesystem."
+                    },
+                    "flattenTolerance": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "default": 0.2,
+                      "description": "Curve / arc flattening tolerance, in the FILE's own coordinate unit. Larger = fewer vertices. This is the lever when a dense outline trips the 2,000-vertex per-ring cap."
+                    }
+                  }
+                },
+                "holes": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "description": "An ordered ring of ≥3 vertices. May be given closed (first == last) or open; the DTO layer normalises. Winding order is not required — it is oriented internally.",
+                    "items": {
+                      "type": "array",
+                      "description": "An [x, y] vertex, in the caller's chosen unit.",
+                      "items": {
+                        "type": "number"
+                      },
+                      "minItems": 2,
+                      "maxItems": 2
+                    },
+                    "minItems": 3
+                  },
+                  "description": "Interior holes: they count against the blank's area (utilization, mass), not against the layout. Not with `source`."
+                },
+                "qty": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "default": 1,
+                  "description": "The weight of this part in the width plan (`coil.choose`), e.g. parts per year. Does not change the layout."
+                }
+              }
+            },
+            "description": "One or more blank outlines (at most 20). Each is laid out on its own; `coil.choose` plans the widths for all of them together."
+          },
+          "layouts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "1-up",
+                "2-up",
+                "pair"
+              ]
+            },
+            "description": "The motifs to try. Default: all three. `1-up`: one blank per stroke. `2-up`: a second blank turned 180°, nested head to tail. `pair`: a left/right pair (the second blank is the mirror image M(x, y) = (−x, y), turned 180° or not)."
+          },
+          "web": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0,
+            "description": "The smallest distance between two blanks (the bridge, or the kerf on a laser blanking line), in your unit. Exact: measured outline to outline."
+          },
+          "edgeWeb": {
+            "type": "number",
+            "minimum": 0,
+            "description": "The smallest distance between a blank and the coil edge. Default: `web`."
+          },
+          "allowedRotations": {
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "continuous"
+                ]
+              }
+            ],
+            "description": "The blank's rotation on the coil in degrees, with x along the rolling direction (e.g. [0] or [0, 180] when the grain direction is fixed). Default `continuous`. A two-blank motif needs its second blank's rotation allowed too (`2-up` adds 180°)."
+          },
+          "angleStep": {
+            "type": "number",
+            "minimum": 0.1,
+            "default": 1,
+            "description": "With continuous rotation: the angles tried are multiples of this (degrees)."
+          },
+          "coil": {
+            "type": "object",
+            "description": "The coil widths. Omit it and each layout is charged its own strip width.",
+            "properties": {
+              "widths": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 40,
+                "items": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "description": "The coil widths you can buy. Each layout is charged the smallest width it fits; each part gets one row per width (`widths` in the result)."
+              },
+              "maxWidth": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "The widest coil the line takes. Without `widths`: a strip wider than this is not offered. With `widths`: wider widths are dropped."
+              },
+              "choose": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 6,
+                "description": "Pick this many widths from `widths` for all parts together, least material weighted by `qty` (`widthPlan`). Needs `widths`."
+              }
+            }
+          },
+          "mass": {
+            "type": "object",
+            "required": [
+              "thickness",
+              "density"
+            ],
+            "description": "The mass, cost and CO₂ of a material. Unit-agnostic like every other field: `thickness` is in the coordinates' length unit, `density` in mass per CUBIC length unit (steel with millimetres and kilograms: 7.85e-6), and the three rates are per the mass unit `density` uses (kg in the usual case). Nothing is converted.",
+            "properties": {
+              "thickness": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Material thickness, in the coordinates' length unit."
+              },
+              "density": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Mass per cubic length unit (7.85e-6 for steel in mm and kg; 2.7e-6 for aluminium)."
+              },
+              "pricePerMass": {
+                "type": "number",
+                "minimum": 0,
+                "description": "What the material costs per mass unit. Adds `cost`."
+              },
+              "scrapPricePerMass": {
+                "type": "number",
+                "minimum": 0,
+                "description": "What the scrap is credited per mass unit (sold back). Adds `scrapCredit`, and `netCost` when `pricePerMass` is given too."
+              },
+              "co2PerMass": {
+                "type": "number",
+                "minimum": 0,
+                "description": "CO₂e per mass unit of material bought (e.g. kg CO₂e per kg). Adds `co2`."
+              }
+            }
+          },
+          "include": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "svg",
+                "dxf"
+              ]
+            },
+            "description": "The best layout of each part drawn as a strip six strokes long: `svg` a styled `<svg>` string, `dxf` an R12 document (STOCK, PARTS and LABELS layers), in your unit."
           },
           "async": {
             "type": "string",
@@ -2501,6 +2781,12 @@
                 },
                 "meta": {
                   "type": "object"
+                },
+                "mirror": {
+                  "type": "string",
+                  "enum": [
+                    "pair"
+                  ]
                 }
               }
             },
@@ -2582,6 +2868,35 @@
                 },
                 "roll": {
                   "type": "boolean"
+                },
+                "mass": {
+                  "type": "object",
+                  "required": [
+                    "thickness",
+                    "density"
+                  ],
+                  "properties": {
+                    "thickness": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "density": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "pricePerMass": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "scrapPricePerMass": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "co2PerMass": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  }
                 },
                 "maxLength": {
                   "type": "number",
@@ -2830,10 +3145,10 @@
     "type": "registry",
     "registry": "registry.modelcontextprotocol.io",
     "name": "io.github.cutoptim/engine",
-    "version": "0.1.7",
+    "version": "0.1.8",
     "remoteUrl": "https://api.cutoptim.com/mcp",
-    "publishedAt": "2026-12-12T13:55:49.326666Z",
-    "fetchedAt": "2026-12-12T16:44:42.219Z",
-    "toolsSha256": "34b07547784d0ba1ce541ef70d3d85aca99307e7dbf919ff5c7704e97643c95c"
+    "publishedAt": "2026-12-22T10:27:40.773701Z",
+    "fetchedAt": "2026-12-23T08:35:53.446Z",
+    "toolsSha256": "e0f2dd6a7c2125bf18c2b097453a093a87b6c142f8fd0709380faeab33b1ad7d"
   }
 }

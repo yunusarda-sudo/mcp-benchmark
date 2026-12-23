@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-16698_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-17148_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -267,16 +267,16 @@ A scheduled workflow syncs servers from the [official MCP Registry](https://regi
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-12-22 | [**MotoGo24 — motopůjčovna / půjčovna motorek**](https://github.com/mnastrojarna-hub/Vel-n) · `io.github.mnastrojarna-hub/motogo24` | `A` | 94 | 16 | [json](registry/servers/io-github-mnastrojarna-hub-motogo24.json) |
-| 2026-12-22 | **Nagent Agent Index** · `ai.nagent.agentready/research` | `A+` | 95 | 5 | [json](registry/servers/ai-nagent-agentready-research.json) |
-| 2026-12-22 | **Stargazing Buddy** · `com.stargazingbuddy/stargazing-buddy` | `B` | 82 | 11 | [json](registry/servers/com-stargazingbuddy-stargazing-buddy.json) |
-| 2026-12-22 | **Meridian Axis** · `io.github.tzobe/meridian-axis` | `A` | 88 | 18 | [json](registry/servers/io-github-tzobe-meridian-axis.json) |
-| 2026-12-22 | **website** · `ai.holonlabs/website` | `B` | 78 | 3 | [json](registry/servers/ai-holonlabs-website.json) |
-| 2026-12-22 | **tutorial-agent** · `ai.holonlabs/tutorial-agent` | `A` | 88 | 1 | [json](registry/servers/ai-holonlabs-tutorial-agent.json) |
-| 2026-12-22 | **docs** · `ai.holonlabs/docs` | `A` | 92 | 1 | [json](registry/servers/ai-holonlabs-docs.json) |
-| 2026-12-22 | [**MicroSpend**](https://github.com/microspend/claude-code) · `dev.microspend/microspend` | `B` | 80 | 4 | [json](registry/servers/dev-microspend-microspend.json) |
-| 2026-12-22 | [**Islam West Africa Collection \(IWAC\)**](https://github.com/fmadore/iwac-mcp-server) · `io.github.fmadore/iwac-mcp-server` | `A` | 91 | 39 | [json](registry/servers/io-github-fmadore-iwac-mcp-server.json) |
-| 2026-12-22 | [**io.github.saltxd/chainward**](https://github.com/saltxd/chainward) | `B` | 83 | 10 | [json](registry/servers/io-github-saltxd-chainward.json) |
+| 2026-12-23 | [**Programama**](https://github.com/enenkov/programama) · `io.github.enenkov/programama` | `A` | 91 | 8 | [json](registry/servers/io-github-enenkov-programama.json) |
+| 2026-12-23 | [**Mare Search · AI search of the open web without a key**](https://github.com/daoudandiaye98-alt/mare-liberum) · `dev.mareliberum/search` | `A+` | 97 | 2 | [json](registry/servers/dev-mareliberum-search.json) |
+| 2026-12-23 | [**Mare Sonar · agent discovery, navigation and tool routing**](https://github.com/daoudandiaye98-alt/mare-liberum) · `dev.mareliberum/sonar` | `B` | 83 | 1 | [json](registry/servers/dev-mareliberum-sonar.json) |
+| 2026-12-23 | [**Mare Liberum Gateway · one door for every AI agent**](https://github.com/daoudandiaye98-alt/mare-liberum) · `dev.mareliberum/gateway` | `A` | 93 | 8 | [json](registry/servers/dev-mareliberum-gateway.json) |
+| 2026-12-23 | **OceanSphere Engines - marine equipment library** · `io.oceansphere.engines/equipment-library` | `B` | 81 | 5 | [json](registry/servers/io-oceansphere-engines-equipment-library.json) |
+| 2026-12-23 | **BiNodes BSC Risk** · `io.github.BInodes-official/bsc-risk` | `A` | 92 | 3 | [json](registry/servers/io-github-binodes-official-bsc-risk.json) |
+| 2026-12-23 | [**TxGuard**](https://github.com/idioma/txguard) · `dev.workers.aiutino-sfida.txguard/txguard` | `A+` | 95 | 14 | [json](registry/servers/dev-workers-aiutino-sfida-txguard-txguard.json) |
+| 2026-12-23 | [**Soaring Symbols**](https://github.com/soaring-symbols/website) · `org.soaringsymbols/mcp` | `A` | 89 | 5 | [json](registry/servers/org-soaringsymbols-mcp.json) |
+| 2026-12-23 | [**Inferrail Address Intelligence**](https://github.com/domondi1/inferrail) · `io.github.domondi1/inferrail-x402-wallet-address-intelligence` | `B` | 79 | 1 | [json](registry/servers/io-github-domondi1-inferrail-x402-wallet-address-intelligence.json) |
+| 2026-12-23 | [**Inferrail Robust Read**](https://github.com/domondi1/inferrail) · `io.github.domondi1/inferrail-robust-read` | `B` | 81 | 1 | [json](registry/servers/io-github-domondi1-inferrail-robust-read.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top synced servers
@@ -290,20 +290,20 @@ A scheduled workflow syncs servers from the [official MCP Registry](https://regi
 | 4 | **Sidetrip demo: Less Annoying CRM** · `ai.sidetrip.connect/lacrm` | `A+` | 100 | 2 | 189 | [json](registry/servers/ai-sidetrip-connect-lacrm.json) |
 | 5 | **Akashic \(1892–2026\)** · `app.akashic/elections` | `A+` | 100 | 17 | 288 | [json](registry/servers/app-akashic-elections.json) |
 | 6 | **Chess DNA** · `app.chessdna/chess-dna` | `A+` | 100 | 3 | 141 | [json](registry/servers/app-chessdna-chess-dna.json) |
-| 7 | **Iljinlab Almanac \(일진랩 날짜 정보\)** · `app.iljinlab/almanac` | `A+` | 100 | 4 | 129 | [json](registry/servers/app-iljinlab-almanac.json) |
-| 8 | **Lortu community apps** · `app.lortu/comunidad` | `A+` | 100 | 3 | 147 | [json](registry/servers/app-lortu-comunidad.json) |
-| 9 | **Overseen docs** · `app.overseen/overseen-docs` | `A+` | 100 | 2 | 118 | [json](registry/servers/app-overseen-overseen-docs.json) |
-| 10 | **Tab Organizer App documentation** · `app.taborganizer/docs` | `A+` | 100 | 4 | 127 | [json](registry/servers/app-taborganizer-docs.json) |
-| 11 | **Crazy Golf Deals** · `au.com.crazygolfdeals/deals` | `A+` | 100 | 3 | 304 | [json](registry/servers/au-com-crazygolfdeals-deals.json) |
-| 12 | **Golfer** · `au.com.golfer/golf` | `A+` | 100 | 4 | 323 | [json](registry/servers/au-com-golfer-golf.json) |
-| 13 | **Thinkery** · `ch.thinkery/thinkery` | `A+` | 100 | 6 | 165 | [json](registry/servers/ch-thinkery-thinkery.json) |
-| 14 | [**Boutiqo European Boutique Hotels**](https://github.com/founden-bot/boutiqo-europe-boutique-hotels-mcp) · `co.boutiqo/europe-boutique-hotels` | `A+` | 100 | 5 | 254 | [json](registry/servers/co-boutiqo-europe-boutique-hotels.json) |
+| 7 | **Dogoda Weather** · `app.dogoda/weather` | `A+` | 100 | 3 | 222 | [json](registry/servers/app-dogoda-weather.json) |
+| 8 | **Iljinlab Almanac \(일진랩 날짜 정보\)** · `app.iljinlab/almanac` | `A+` | 100 | 4 | 129 | [json](registry/servers/app-iljinlab-almanac.json) |
+| 9 | **Lortu community apps** · `app.lortu/comunidad` | `A+` | 100 | 3 | 147 | [json](registry/servers/app-lortu-comunidad.json) |
+| 10 | **Overseen docs** · `app.overseen/overseen-docs` | `A+` | 100 | 2 | 118 | [json](registry/servers/app-overseen-overseen-docs.json) |
+| 11 | **Tab Organizer App documentation** · `app.taborganizer/docs` | `A+` | 100 | 4 | 127 | [json](registry/servers/app-taborganizer-docs.json) |
+| 12 | **Crazy Golf Deals** · `au.com.crazygolfdeals/deals` | `A+` | 100 | 3 | 304 | [json](registry/servers/au-com-crazygolfdeals-deals.json) |
+| 13 | **Golfer** · `au.com.golfer/golf` | `A+` | 100 | 4 | 323 | [json](registry/servers/au-com-golfer-golf.json) |
+| 14 | **Thinkery** · `ch.thinkery/thinkery` | `A+` | 100 | 6 | 165 | [json](registry/servers/ch-thinkery-thinkery.json) |
 | 15 | **GoLive Software** · `co.golivesoftware/golivesoftware` | `A+` | 100 | 5 | 131 | [json](registry/servers/co-golivesoftware-golivesoftware.json) |
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**16698 servers · 206482 tools · last sync 2026-12-22.**
-Last run: 102030 registry entries scanned, 65462 auth-free remote candidates, 993 returned tools, 470 required authentication, 37 failed (probe cap reached).
+**17148 servers · 211305 tools · last sync 2026-12-23.**
+Last run: 103261 registry entries scanned, 66434 auth-free remote candidates, 978 returned tools, 508 required authentication, 14 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 

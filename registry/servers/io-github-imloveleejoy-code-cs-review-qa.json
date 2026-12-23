@@ -1,0 +1,860 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.imloveleejoy-code/cs-review-qa",
+  "title": "CS & Review Safety QA",
+  "category": "Developer Tools & DevOps",
+  "description": "Deterministic CS reply & review QA: PII, refund promises, spam signals, policy, tone.",
+  "tools": [
+    {
+      "name": "audit_cs_reply",
+      "description": "Audit a customer-service or review reply draft before sending it — the pre-send safety gate for outbound replies. It scans the draft text for five failure classes: customer PII left in the reply (email, phone, order number, address, card digits, SSN/Korean RRN, account, IP); unconditional refund/compensation promises ('full refund', 'store credit', 무료 교환) where qualifying wording lowers the finding to advisory; definitive legal, medical or regulatory statements (liability admission, legal threats, cure/prevention claims, FDA/HIPAA claims); hostile or blaming language, ALL CAPS shouting, excessive exclamation marks or emoji; and missing required elements (apology, next step, contact — configurable). It is different from check_tone_brand (brand voice, length, emoji and SLA wording on any text) and detect_spam_review (incoming review genuineness): call audit_cs_reply when deciding whether a human or agent may press Send. When to call this tool: 'is this refund reply safe to send?', 'does this review reply leak the customer's phone number?', 'check this apology before I post it', '답장 보내기 전에 개인정보나 환불 약속 있는지 확인해줘', '이 답글 발송해도 돼?' When NOT to call: if you only need a PII-masked copy of text for a log or LLM prompt, call redact_pii instead; if the question is whether an incoming review is fake, call detect_spam_review; if you need refund eligibility, call check_refund_eligibility; if you only need brand-voice/length checks with custom brand terms, call check_tone_brand. Args: draft (required, 1-20,000 chars, never echoed back); optional context (general|complaint|review_reply|refund_request|return_request|shipping_delay); optional required_elements (subset of apology, next_step, contact; default all three, [] to disable); optional business_contact (business-owned email/phone excluded from PII flags); lang ('en'|'ko'); strict (true = needs_fix becomes structured error reply_needs_fix with the full result in details). Returns: verdict pass|needs_fix, score 0-100 (100 - deductions: high 30, medium 15, low 5; pass needs score >= 80, no high or medium issue and no missing element), issue_count, issues[{rule_id, code, category, severity, message, suggestion, evidence, count?}] with localized fixes and masked PII samples, missing_elements, pii_detected + pii_count, score_breakdown, top_fix, fixes, summary, warnings, rule_ids (CR-REPLY-01..06), rules, engine_version and pricing metadata. Deterministic, read-only, idempotent, Python stdlib only, no LLM, no network; tools/call is rate limited to 60 calls/60 s per IP and first 3 calls per UTC day are free.",
+      "inputSchema": {
+        "type": "object",
+        "description": "Audit a customer-service or review reply draft before it is sent. Deterministic rule checks for: (1) customer PII left in the draft (email, phone, order number, address, card digits, SSN/Korean RRN, account, IP); (2) unconditional refund/compensation promises ('full refund', 'store credit', 무료 교환 ...) — qualifying wording ('subject to approval', 'after inspection') lowers the finding to advisory; (3) definitive legal/medical/regulatory statements (liability admission, legal threats, cure claims, FDA/HIPAA claims); (4) hostile or blaming tone, ALL CAPS shouting, excessive exclamation marks or emoji; (5) missing required elements — apology, next step, contact (configurable via required_elements). Returns verdict pass|needs_fix, a 0-100 safety score (higher is safer), grouped issues with localized fixes, missing_elements, PII types/count (values are masked/never echoed) and score_breakdown.",
+        "examples": [
+          {
+            "draft": "Hi John, your email john.doe@example.com and order #12345 were received. We will give you a full refund. Calm down and wait.",
+            "context": "complaint",
+            "lang": "en"
+          },
+          {
+            "draft": "Dear John, I'm very sorry about the delay with your order. We will check with our fulfillment team and email you an update within 24 hours. Please reply to this message or contact our support team if you have any questions.",
+            "context": "complaint",
+            "lang": "en"
+          },
+          {
+            "draft": "안녕하세요 고객님, 배송 지연으로 불편을 드려 죄송합니다. 담당팀에서 확인 후 24시간 이내에 이메일로 안내드리겠습니다. 추가 문의는 고객센터로 연락 부탁드립니다.",
+            "context": "complaint",
+            "lang": "ko"
+          }
+        ],
+        "required": [
+          "draft"
+        ],
+        "properties": {
+          "draft": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000,
+            "description": "The reply text that would be sent to the customer or posted as a review reply (1-20,000 characters). It is never echoed back in the receipt (only draft_chars + draft_sha256).",
+            "examples": [
+              "Dear Kim, I'm sorry for the inconvenience. We will email you within 24 hours. Contact support@example.com for help."
+            ]
+          },
+          "context": {
+            "type": "string",
+            "enum": [
+              "general",
+              "complaint",
+              "review_reply",
+              "refund_request",
+              "return_request",
+              "shipping_delay"
+            ],
+            "default": "general",
+            "description": "Reply context: general, complaint, review_reply, refund_request, return_request or shipping_delay. Echoed back and used as a label; it does not change the rules or the default required elements.",
+            "examples": [
+              "complaint",
+              "review_reply",
+              "refund_request"
+            ]
+          },
+          "required_elements": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "apology",
+                "next_step",
+                "contact"
+              ]
+            },
+            "default": [
+              "apology",
+              "next_step",
+              "contact"
+            ],
+            "description": "Elements that must be present: 'apology' (sorry/죄송 ...), 'next_step' (we will .../확인 후 ...), 'contact' (support email/phone/chat/'contact us', a business_contact match, or an email/phone in the draft). Defaults to all three; pass [] to disable, e.g. for a simple thank-you reply.",
+            "examples": [
+              [
+                "apology",
+                "next_step",
+                "contact"
+              ],
+              [
+                "apology",
+                "next_step"
+              ],
+              []
+            ]
+          },
+          "business_contact": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200,
+            "description": "Optional business-owned contact string (e.g. 'support@shop.com') that should NOT be flagged as leaked PII and satisfies the 'contact' element when present in the draft. Customer PII is still flagged.",
+            "examples": [
+              "support@shop.com",
+              "고객센터 1588-0000"
+            ]
+          },
+          "lang": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ko"
+            ],
+            "default": "en",
+            "description": "Response language for issue messages, suggestions, reasons and summaries: 'en' (English) or 'ko' (Korean). Codes, rule ids and numbers do not change.",
+            "examples": [
+              "en",
+              "ko"
+            ]
+          },
+          "strict": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, a non-clean outcome becomes a structured error (isError=true) instead of a receipt: audit_cs_reply -> reply_needs_fix; detect_spam_review -> review_flagged; check_refund_eligibility -> refund_not_eligible (anything other than 'eligible'); redact_pii -> pii_detected; check_tone_brand -> tone_needs_fix. The error details carry the full result. Default false returns the honest receipt.",
+            "examples": [
+              false,
+              true
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "detect_spam_review",
+      "description": "Score a customer review's text and writing pattern for fake, spam or bot-review risk signals. It is a deterministic rule-based indicator engine — NOT a fraud verdict and NOT proof that a reviewer is a bot. It weighs external and shortened links, off-platform contact requests (WhatsApp/Telegram/KakaoTalk/email/phone), promotional or exaggerated keywords, repetition/shouting/emoji/exclamation spam, rating-text mismatch (e.g. 5 stars with strongly negative text or 1 star with praise), near-duplicate wording against optional previous_reviews (3-word shingle Jaccard similarity), reviewer account pattern (new account, no review history, unverified purchase) and competitor mentions in low-rating reviews. It is different from audit_cs_reply (outbound reply safety) and check_tone_brand (reply tone): call detect_spam_review when triaging an incoming review. When to call this tool: 'is this 5-star review with a bit.ly link fake?', 'does this review look like a bot?', 'compare this review with these five older reviews', '이 리뷰 가짜 같아?', '스팸 리뷰인지 점수로 봐줘'. When NOT to call: for actioning a refund or replying to the review, use check_refund_eligibility or audit_cs_reply; to scrub PII from text first, use redact_pii. Do not use the score alone to accuse or delete a review; follow your platform's reporting process and weigh the listed evidence with a human review. Args: review_text (required, 1-10,000 chars, never echoed back); optional rating (1-5), reviewer_review_count (>=0), account_age_days (>=0), verified_purchase (boolean), previous_reviews (array of up to 50 strings for similarity), competitor_names (array of up to 20 strings); lang ('en'|'ko'); strict (true = any verdict other than likely_genuine becomes structured error review_flagged with details). Returns: verdict likely_genuine|suspicious|likely_spam, risk_score 0-100 (higher = riskier; sum of signal weights capped at 100; bands 0-24 / 25-59 / 60-100), signal_count, signals[{rule_id, code, weight, severity, message, suggestion, evidence}] sorted by weight, max_similarity, text_stats, bands, notes, disclaimer, warnings, rule_ids (CR-SPAM-01..08), rules, engine_version and pricing metadata. Deterministic, read-only, idempotent, stdlib only, no LLM, no network; tools/call rate limit 60 calls/60 s per IP; first 3 calls per UTC day free.",
+      "inputSchema": {
+        "type": "object",
+        "description": "Score a customer review's text and writing pattern for fake/spam/bot risk signals. Deterministic rules: external/shortened links and off-platform contact (WhatsApp/Telegram/KakaoTalk/email/phone); promotional or exaggerated keywords; repetition, ALL CAPS, emoji or exclamation spam; rating-text mismatch (e.g. 5 stars with angry text); near-duplicate similarity (3-word shingle Jaccard) against previous_reviews; reviewer account pattern (new account, no history, unverified purchase); competitor mention in a low-rating review. Returns risk_score 0-100 (higher = riskier), verdict likely_genuine|suspicious|likely_spam, weighted signals with evidence and a disclaimer: rule-based indicators only, NOT proof of fraud — never accuse a reviewer on the score alone.",
+        "examples": [
+          {
+            "review_text": "AMAZING!!! Buy now at bit.ly/xyz or whatsapp me for a discount code! Best product ever, guaranteed!!!",
+            "rating": 4,
+            "account_age_days": 2,
+            "reviewer_review_count": 0,
+            "verified_purchase": false,
+            "lang": "en"
+          },
+          {
+            "review_text": "I bought the medium size in blue and it fits well. Shipping took four days to Honolulu and the fabric feels solid. Would order again.",
+            "rating": 4,
+            "verified_purchase": true,
+            "lang": "en"
+          },
+          {
+            "review_text": "배송은 빨랐고 포장도 깔끔했어요. 사이즈가 딱 맞아서 만족합니다. 다음에 또 주문할게요.",
+            "rating": 5,
+            "verified_purchase": true,
+            "lang": "ko"
+          }
+        ],
+        "required": [
+          "review_text"
+        ],
+        "properties": {
+          "review_text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 10000,
+            "description": "The review text to analyze (1-10,000 characters). Never echoed back in the receipt (only review_chars + review_sha256).",
+            "examples": [
+              "Great product, arrived quickly and the quality is excellent."
+            ]
+          },
+          "rating": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 5,
+            "description": "Star rating of the review (1-5, fractions allowed). Used for the rating-text mismatch and extreme-rating-minimal-text signals; omit when unknown.",
+            "examples": [
+              5,
+              4,
+              1
+            ]
+          },
+          "reviewer_review_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "description": "Number of earlier reviews by this reviewer (0 = no review history -> +8). Omit when unknown.",
+            "examples": [
+              0,
+              12
+            ]
+          },
+          "account_age_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 36500,
+            "description": "How many days ago the reviewer's account was created (< 7 days -> +12). Omit when unknown.",
+            "examples": [
+              2,
+              400
+            ]
+          },
+          "verified_purchase": {
+            "type": "boolean",
+            "description": "Whether the platform marks the purchase as verified. false adds +10 (unverified_purchase); true adds nothing; omit when unknown.",
+            "examples": [
+              true,
+              false
+            ]
+          },
+          "previous_reviews": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 5000
+            },
+            "maxItems": 50,
+            "description": "Up to 50 earlier review texts to compare for near-duplicate wording (3-word shingle Jaccard similarity: >=0.85 -> +40 near_duplicate, >=0.65 -> +20 similar_review, >=0.50 -> +8 partially_similar_review).",
+            "examples": [
+              [
+                "AMAZING!!! Buy now at bit.ly/xyz or whatsapp me for a discount code! Best product ever, guaranteed!!!",
+                "Great quality and fast shipping. Would buy again."
+              ]
+            ]
+          },
+          "competitor_names": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "maxItems": 20,
+            "description": "Up to 20 competitor names. If one appears in a review rated 1-2 stars -> +15 competitor_mention_negative (possible smear review).",
+            "examples": [
+              [
+                "Acme",
+                "Globex"
+              ]
+            ]
+          },
+          "lang": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ko"
+            ],
+            "default": "en",
+            "description": "Response language for issue messages, suggestions, reasons and summaries: 'en' (English) or 'ko' (Korean). Codes, rule ids and numbers do not change.",
+            "examples": [
+              "en",
+              "ko"
+            ]
+          },
+          "strict": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, a non-clean outcome becomes a structured error (isError=true) instead of a receipt: audit_cs_reply -> reply_needs_fix; detect_spam_review -> review_flagged; check_refund_eligibility -> refund_not_eligible (anything other than 'eligible'); redact_pii -> pii_detected; check_tone_brand -> tone_needs_fix. The error details carry the full result. Default false returns the honest receipt.",
+            "examples": [
+              false,
+              true
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "check_refund_eligibility",
+      "description": "Decide whether an order is return/refund eligible by comparing purchase_date, as_of_date, category (general, electronics, apparel, footwear, beauty, food, perishable, furniture, digital, jewelry, custom, hazmat, seasonal, other), opened/used state, defect flags (defective, wrong_item, damaged_in_transit) and a store policy JSON. This prevents an agent from promising a refund the store policy does not allow. It applies calendar-day windows, an optional separate defective window, final-sale categories/items, opened/used restrictions, a restocking fee (-> partial), exchange-only policies (-> partial) and an automatic-refund ceiling (-> manual_review). Verdict precedence: ineligible > manual_review > partial > eligible. It is different from audit_cs_reply (reply wording): call check_refund_eligibility for the policy decision, then audit_cs_reply on the reply you draft. When to call this tool: 'can this customer get a refund?', 'bought 21 days ago, opened, store allows opened returns with 15% fee — what applies?', '환불 가능한지 정책으로 확인해줘', '결함 상품 90일 기한 지났나?'. When NOT to call: for whether the wording of a proposed refund reply is safe, use audit_cs_reply; for masking PII in a ticket, use redact_pii. This tool is a policy-application helper, not legal advice — apply local consumer-protection law and the store's published policy. Args: purchase_date (required, YYYY-MM-DD); optional as_of_date (YYYY-MM-DD, defaults to server UTC date with a warning), category, opened, used, defective, wrong_item, damaged_in_transit, order_amount_usd, policy (object with optional keys return_window_days=30, defective_window_days, opened_allowed, used_allowed, restocking_fee_pct=0, final_sale, final_sale_categories=[digital, perishable], defective_overrides_final_sale=true, exchange_only, auto_refund_limit_usd); lang ('en'|'ko'); strict (true = anything other than eligible becomes structured error refund_not_eligible). Returns: verdict eligible|partial|ineligible|manual_review, reason_code, one-line reason (localized), days_since_purchase, days_remaining, days_over_window, window_days, window_type standard|defective, defective_path, final_sale, restocking_fee_pct, estimated_refund_pct, estimated_refund_usd, checks[{rule_id, code, passed, detail}], policy_used, next_steps, disclaimer, warnings, rule_ids (CR-REFUND-01..07), rules, engine_version and pricing metadata. Deterministic, read-only, idempotent, stdlib only, no LLM, no network; tools/call rate limit 60 calls/60 s per IP; first 3 calls per UTC day free.",
+      "inputSchema": {
+        "type": "object",
+        "description": "Decide whether an order is refund/return eligible by comparing purchase_date, as_of_date, category, opened/used state, defect flags (defective, wrong_item, damaged_in_transit) and a store policy JSON. Returns verdict eligible | partial | ineligible | manual_review, a one-line localized reason, days_remaining, estimated_refund_pct / estimated_refund_usd, per-rule checks, the normalized policy_used and localized next_steps so an agent never promises a refund the policy does not allow. Precedence: ineligible > manual_review > partial > eligible.",
+        "examples": [
+          {
+            "purchase_date": "2026-12-01",
+            "as_of_date": "2026-12-22",
+            "category": "electronics",
+            "lang": "en"
+          },
+          {
+            "purchase_date": "2026-12-01",
+            "as_of_date": "2026-12-22",
+            "category": "apparel",
+            "opened": true,
+            "policy": {
+              "return_window_days": 30,
+              "opened_allowed": true,
+              "restocking_fee_pct": 15
+            },
+            "order_amount_usd": 40,
+            "lang": "en"
+          },
+          {
+            "purchase_date": "2026-10-01",
+            "as_of_date": "2026-12-22",
+            "category": "electronics",
+            "defective": true,
+            "policy": {
+              "return_window_days": 30,
+              "defective_window_days": 90
+            },
+            "lang": "ko"
+          }
+        ],
+        "required": [
+          "purchase_date"
+        ],
+        "properties": {
+          "purchase_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Order purchase date in ISO format YYYY-MM-DD. Must not be after as_of_date (else error invalid_date_range).",
+            "examples": [
+              "2026-12-01",
+              "2026-11-15"
+            ]
+          },
+          "as_of_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Current date in ISO format YYYY-MM-DD. Optional: defaults to the server's current UTC date (a warning is added). Pass explicitly for reproducible results.",
+            "examples": [
+              "2026-12-22"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "general",
+              "electronics",
+              "apparel",
+              "footwear",
+              "beauty",
+              "food",
+              "perishable",
+              "furniture",
+              "digital",
+              "jewelry",
+              "custom",
+              "hazmat",
+              "seasonal",
+              "other"
+            ],
+            "default": "general",
+            "description": "Product category; checked against policy.final_sale_categories (default final-sale categories: digital, perishable).",
+            "examples": [
+              "electronics",
+              "apparel",
+              "digital"
+            ]
+          },
+          "opened": {
+            "type": "boolean",
+            "default": false,
+            "description": "Whether the item has been opened/unsealed. Requires policy.opened_allowed in the standard path (defect path bypasses it).",
+            "examples": [
+              false,
+              true
+            ]
+          },
+          "used": {
+            "type": "boolean",
+            "default": false,
+            "description": "Whether the item has been used/worn. Requires policy.used_allowed in the standard path (defect path bypasses it).",
+            "examples": [
+              false,
+              true
+            ]
+          },
+          "defective": {
+            "type": "boolean",
+            "default": false,
+            "description": "Item is defective. Switches to the defective window (policy.defective_window_days) and bypasses opened/used/restocking-fee restrictions.",
+            "examples": [
+              false,
+              true
+            ]
+          },
+          "wrong_item": {
+            "type": "boolean",
+            "default": false,
+            "description": "Wrong item was shipped. Treated like defective (defective window, bypasses condition restrictions).",
+            "examples": [
+              false,
+              true
+            ]
+          },
+          "damaged_in_transit": {
+            "type": "boolean",
+            "default": false,
+            "description": "Item arrived damaged in transit. Treated like defective (defective window, bypasses condition restrictions).",
+            "examples": [
+              false,
+              true
+            ]
+          },
+          "order_amount_usd": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000000,
+            "description": "Order amount in USD. Used to compute estimated_refund_usd and to compare with policy.auto_refund_limit_usd (over limit -> manual_review).",
+            "examples": [
+              40,
+              120
+            ]
+          },
+          "policy": {
+            "type": "object",
+            "description": "Store return/refund policy JSON. Every key is optional and defaults are applied; unknown keys return error unknown_policy_key. Defaults: return_window_days=30, defective_window_days=return_window_days, opened_allowed=false, used_allowed=false, restocking_fee_pct=0, final_sale=false, final_sale_categories=['digital','perishable'], defective_overrides_final_sale=true, exchange_only=false, auto_refund_limit_usd=null (no limit).",
+            "examples": [
+              {
+                "return_window_days": 30,
+                "opened_allowed": true,
+                "restocking_fee_pct": 15
+              },
+              {
+                "return_window_days": 14,
+                "defective_window_days": 90,
+                "final_sale_categories": [
+                  "digital",
+                  "perishable",
+                  "seasonal"
+                ],
+                "auto_refund_limit_usd": 50
+              }
+            ],
+            "properties": {
+              "return_window_days": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 3650,
+                "default": 30,
+                "description": "Standard return window in calendar days from purchase_date (0-3650).",
+                "examples": [
+                  30,
+                  14
+                ]
+              },
+              "defective_window_days": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 3650,
+                "description": "Window for defective/damaged/wrong items; defaults to return_window_days when omitted.",
+                "examples": [
+                  90
+                ]
+              },
+              "opened_allowed": {
+                "type": "boolean",
+                "default": false,
+                "description": "Whether opened items are returnable within the standard window (defect path bypasses this).",
+                "examples": [
+                  true,
+                  false
+                ]
+              },
+              "used_allowed": {
+                "type": "boolean",
+                "default": false,
+                "description": "Whether used/worn items are returnable within the standard window (defect path bypasses this).",
+                "examples": [
+                  false,
+                  true
+                ]
+              },
+              "restocking_fee_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100,
+                "default": 0,
+                "description": "Restocking fee % deducted from the refund when an opened/used item is still allowed -> verdict partial, estimated_refund_pct = 100 - fee.",
+                "examples": [
+                  15,
+                  0
+                ]
+              },
+              "final_sale": {
+                "type": "boolean",
+                "default": false,
+                "description": "Mark this specific item as final sale (ineligible unless defective and defective_overrides_final_sale is true).",
+                "examples": [
+                  false,
+                  true
+                ]
+              },
+              "final_sale_categories": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "general",
+                    "electronics",
+                    "apparel",
+                    "footwear",
+                    "beauty",
+                    "food",
+                    "perishable",
+                    "furniture",
+                    "digital",
+                    "jewelry",
+                    "custom",
+                    "hazmat",
+                    "seasonal",
+                    "other"
+                  ]
+                },
+                "default": [
+                  "digital",
+                  "perishable"
+                ],
+                "description": "Categories treated as final sale. Defaults to digital and perishable.",
+                "examples": [
+                  [
+                    "digital",
+                    "perishable"
+                  ]
+                ]
+              },
+              "defective_overrides_final_sale": {
+                "type": "boolean",
+                "default": true,
+                "description": "When true, defective/damaged/wrong items are still eligible despite final-sale status.",
+                "examples": [
+                  true
+                ]
+              },
+              "exchange_only": {
+                "type": "boolean",
+                "default": false,
+                "description": "When true, the policy offers exchange or store credit only -> verdict partial (exchange_only), no cash refund.",
+                "examples": [
+                  false,
+                  true
+                ]
+              },
+              "auto_refund_limit_usd": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10000000,
+                "description": "Automatic refund ceiling in USD. When order_amount_usd exceeds it, an eligible/partial case becomes manual_review (over_auto_refund_limit).",
+                "examples": [
+                  50,
+                  200
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "lang": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ko"
+            ],
+            "default": "en",
+            "description": "Response language for issue messages, suggestions, reasons and summaries: 'en' (English) or 'ko' (Korean). Codes, rule ids and numbers do not change.",
+            "examples": [
+              "en",
+              "ko"
+            ]
+          },
+          "strict": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, a non-clean outcome becomes a structured error (isError=true) instead of a receipt: audit_cs_reply -> reply_needs_fix; detect_spam_review -> review_flagged; check_refund_eligibility -> refund_not_eligible (anything other than 'eligible'); redact_pii -> pii_detected; check_tone_brand -> tone_needs_fix. The error details carry the full result. Default false returns the honest receipt.",
+            "examples": [
+              false,
+              true
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "redact_pii",
+      "description": "Deterministically mask personal data in a CS ticket, review or message BEFORE it is sent to an LLM, written to a log or handed to another tool. Detects and replaces: email addresses; phone numbers (US, international with +, Korean 010/02 style and 11-digit mobile); card numbers (13-19 digits, masked ONLY when they pass the Luhn checksum); national_id (US SSN and Korean resident registration number); bank accounts (labeled account/계좌, IBAN, Korean dashed account); order numbers (labeled order/주문번호, #12345, Amazon-style, ORD-/INV-/TKT-/CASE- prefixes); street addresses (US and Korean road/apt addresses); and IP addresses. Overlapping matches are resolved by priority card > email > national_id > account > phone > order_id > address > ip. It is different from audit_cs_reply (which audits a reply draft without returning a rewritten text), detect_spam_review (which scores incoming reviews) and check_tone_brand (which checks reply tone): call redact_pii when you need redacted_text to pass forward. When to call this tool: 'redact PII from this support ticket before sending it to the LLM', 'mask emails and order numbers in this review', '개인정보 가리고 로그에 남길 텍스트 만들어줘', 'ticket에 계좌번호·주민번호 지워줘'. When NOT to call: to audit a reply draft for promises, tone or missing elements, use audit_cs_reply; this tool does not judge tone or policy. Privacy behavior: matched values are NEVER returned — the receipt carries only redacted_text plus detection counts and types, and the input echo is limited to text length + sha256 prefix. Pattern heuristics can miss unusual formats or over-mask; review redacted_text before relying on it. Args: text (required, 1-50,000 chars); optional style ('label' -> [EMAIL], [PHONE]...; 'mask' -> partial masks; 'redacted' -> [REDACTED]); optional categories (subset of email, phone, card, national_id, account, order_id, address, ip; default all); lang ('en'|'ko'); strict (true = any detection becomes structured error pii_detected with the redacted_text in details). Returns: redacted_text, pii_found, total_detections, detection_counts{category: n}, types, style, luhn_checked, categories_requested, disclaimer, warnings, rule_ids (CR-PII-01..03), rules, engine_version and pricing metadata. Deterministic, read-only, idempotent, stdlib only, no LLM, no network; tools/call rate limit 60 calls/60 s per IP; first 3 calls per UTC day free.",
+      "inputSchema": {
+        "type": "object",
+        "description": "Deterministically mask PII in a CS ticket, review or message BEFORE sending it to an LLM, a log or an external tool. Detects: email, phone (US/international/Korean), card numbers (13-19 digits, masked only when they pass the Luhn checksum), national_id (US SSN and Korean RRN), bank account numbers (labeled, IBAN, Korean dashed account), order numbers (labeled, #12345, Amazon-style, ORD-...), street addresses (US and Korean road/apt addresses) and IP addresses. Overlaps are resolved by priority card > email > national_id > account > phone > order_id > address > ip. Returns redacted_text and detection counts/types ONLY — matched values are never returned.",
+        "examples": [
+          {
+            "text": "Customer John Doe (john.doe@example.com, +1 808-555-1234) asked about order #12345 to 123 Main Street, Springfield, IL 62704.",
+            "style": "label",
+            "lang": "en"
+          },
+          {
+            "text": "카드 4111 1111 1111 1111, 주민번호 900101-1234567, 계좌 110-123-456789, 서울시 강남구 테헤란로 123, 4층",
+            "style": "mask",
+            "lang": "ko"
+          },
+          {
+            "text": "Call 010-1234-5678 about refund for order 2026-123456",
+            "categories": [
+              "phone",
+              "order_id"
+            ],
+            "lang": "en"
+          }
+        ],
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50000,
+            "description": "Text to redact (1-50,000 characters). Never echoed back raw; only its length and sha256 prefix appear in input.",
+            "examples": [
+              "Contact me at jane@example.com or 010-1234-5678."
+            ]
+          },
+          "style": {
+            "type": "string",
+            "enum": [
+              "label",
+              "mask",
+              "redacted"
+            ],
+            "default": "label",
+            "description": "Replacement style: 'label' -> [EMAIL], [PHONE], [CARD] ...; 'mask' -> partial masks (j***@e***.com, ***-***-1234, **** **** **** 1234, **** for addresses); 'redacted' -> [REDACTED] for every match.",
+            "examples": [
+              "label",
+              "mask",
+              "redacted"
+            ]
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "email",
+                "phone",
+                "card",
+                "national_id",
+                "account",
+                "order_id",
+                "address",
+                "ip"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 8,
+            "description": "Optional subset of PII categories to detect/mask: email, phone, card, national_id, account, order_id, address, ip. Defaults to all eight. Unknown category -> error unknown_category.",
+            "examples": [
+              [
+                "email",
+                "phone",
+                "card"
+              ],
+              [
+                "order_id",
+                "address"
+              ]
+            ]
+          },
+          "lang": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ko"
+            ],
+            "default": "en",
+            "description": "Response language for issue messages, suggestions, reasons and summaries: 'en' (English) or 'ko' (Korean). Codes, rule ids and numbers do not change.",
+            "examples": [
+              "en",
+              "ko"
+            ]
+          },
+          "strict": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, a non-clean outcome becomes a structured error (isError=true) instead of a receipt: audit_cs_reply -> reply_needs_fix; detect_spam_review -> review_flagged; check_refund_eligibility -> refund_not_eligible (anything other than 'eligible'); redact_pii -> pii_detected; check_tone_brand -> tone_needs_fix. The error details carry the full result. Default false returns the honest receipt.",
+            "examples": [
+              false,
+              true
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "check_tone_brand",
+      "description": "Check a reply against tone and brand rules before it is posted or sent. It measures length (word_count vs min_words/max_words), politeness (polite markers such as please/thank you/sorry/감사/죄송/부탁 vs impolite phrases such as asap/calm down/그만하세요, with a 0-100 politeness_score), brand terms supplied by you (forbidden_terms = high, required_terms = medium, optional sign_off = low), emoji count vs max_emojis, exclamation marks vs max_exclamation_marks, and response-promise consistency — numeric promises such as 'within 24 hours', '3 business days' or '48시간 이내' are converted to hours and flagged if two different values appear or a value exceeds max_response_hours. It is different from audit_cs_reply (PII, refund-promise, legal/medical and missing-element safety audit): call check_tone_brand for brand voice, formatting and SLA wording. When to call this tool: 'does this reply match our brand tone and word limit?', 'too many emojis in this draft?', 'did we promise a slower reply time than our 24h SLA?', '브랜드 금지어·필수어 점검해줘', '톤이 너무 딱딱한가?'. When NOT to call: for PII exposure, refund promises or missing apology/next-step/contact, use audit_cs_reply; for the PII-masked text itself, use redact_pii. Brand rules are yours to supply — the tool checks only the terms, length and SLA you pass plus built-in politeness lists. Args: text (required, 1-20,000 chars, never echoed back); optional forbidden_terms (<=50), required_terms (<=50), sign_off (<=200 chars), max_emojis=3, max_exclamation_marks=2, min_words=6, max_words=250, max_response_hours; lang ('en'|'ko'); strict (true = needs_fix becomes structured error tone_needs_fix with the full result in details). Returns: verdict pass|needs_fix, score 0-100 (100 - deductions: high 30, medium 15, low 5; pass needs score >= 80 and no high or medium issue), issue_count, issues[{rule_id, code, category, severity, message, suggestion, evidence, count?}], checks[{rule_id, code, passed, detail}] for every rule evaluated, metrics{word_count, char_count, sentence_count, emoji_count, exclamation_marks, polite_marker_count, impolite_phrase_count, politeness_score, response_promise_hours}, found_forbidden_terms, missing_required_terms, score_breakdown, fixes, disclaimer, warnings, rule_ids (CR-TONE-01..06), rules, engine_version and pricing metadata. Deterministic, read-only, idempotent, stdlib only, no LLM, no network; tools/call rate limit 60 calls/60 s per IP; first 3 calls per UTC day free.",
+      "inputSchema": {
+        "type": "object",
+        "description": "Check a reply against tone and brand rules: word count vs min_words/max_words, politeness (polite markers vs impolite phrases, politeness_score), brand forbidden_terms (high) / required_terms (medium) / sign_off (low), emoji count vs max_emojis, exclamation marks vs max_exclamation_marks, and response-promise consistency — numeric response promises such as 'within 24 hours' or '48시간 이내' are converted to hours and flagged if they conflict or exceed max_response_hours. Returns verdict pass|needs_fix, score 0-100 (higher is better), issues with localized fixes, per-rule checks and metrics.",
+        "examples": [
+          {
+            "text": "Dear Joy, thank you for reaching out. I'm sorry for the inconvenience — please allow us to check this and we will get back to you within 24 hours. Best regards, Customer Care",
+            "required_terms": [
+              "Customer Care"
+            ],
+            "sign_off": "Best regards",
+            "max_response_hours": 24,
+            "lang": "en"
+          },
+          {
+            "text": "hey asap you must fix this!!! we reply within 24 hours and within 3 days",
+            "forbidden_terms": [
+              "cheap"
+            ],
+            "required_terms": [
+              "please"
+            ],
+            "sign_off": "Best regards",
+            "max_response_hours": 48,
+            "lang": "en"
+          },
+          {
+            "text": "안녕하세요 고객님, 불편을 드려 죄송합니다. 확인 후 24시간 이내에 답변드리겠습니다. 감사합니다.",
+            "sign_off": "감사합니다",
+            "max_response_hours": 24,
+            "lang": "ko"
+          }
+        ],
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000,
+            "description": "Reply text to check (1-20,000 characters). Never echoed back (only text_chars + text_sha256).",
+            "examples": [
+              "Thank you for your patience. We will update you within 24 hours."
+            ]
+          },
+          "forbidden_terms": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "maxItems": 50,
+            "description": "Brand-forbidden words/phrases (up to 50; case-insensitive substring). Any hit is a high-severity forbidden_term finding (-30).",
+            "examples": [
+              [
+                "cheap",
+                "discount",
+                "최저가"
+              ]
+            ]
+          },
+          "required_terms": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "maxItems": 50,
+            "description": "Words/phrases that must appear (up to 50; case-insensitive substring). Any miss is a medium-severity missing_required_term finding (-15).",
+            "examples": [
+              [
+                "Customer Care",
+                "고객센터"
+              ]
+            ]
+          },
+          "sign_off": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Expected closing/signature phrase (case-insensitive substring). Missing -> low-severity missing_sign_off (-5). Omit to skip the check.",
+            "examples": [
+              "Best regards",
+              "감사합니다"
+            ]
+          },
+          "max_emojis": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "default": 3,
+            "description": "Maximum emoji count allowed; more -> medium too_many_emojis. Set 0 to forbid emojis entirely.",
+            "examples": [
+              3,
+              0
+            ]
+          },
+          "max_exclamation_marks": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "default": 2,
+            "description": "Maximum '!' characters allowed; more -> low too_many_exclamation_marks.",
+            "examples": [
+              2,
+              0
+            ]
+          },
+          "min_words": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000,
+            "default": 6,
+            "description": "Minimum word count (whitespace-separated tokens); fewer -> low too_short. 0 disables the lower bound.",
+            "examples": [
+              6,
+              0
+            ]
+          },
+          "max_words": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 5000,
+            "default": 250,
+            "description": "Maximum word count; more -> medium too_long. Must be >= min_words (else error invalid_range).",
+            "examples": [
+              250,
+              120
+            ]
+          },
+          "max_response_hours": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 720,
+            "description": "Your support response SLA in hours. Any numeric response promise above it -> medium response_promise_exceeds_sla. Two different promise values in one reply -> medium inconsistent_response_promises.",
+            "examples": [
+              24,
+              48
+            ]
+          },
+          "lang": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ko"
+            ],
+            "default": "en",
+            "description": "Response language for issue messages, suggestions, reasons and summaries: 'en' (English) or 'ko' (Korean). Codes, rule ids and numbers do not change.",
+            "examples": [
+              "en",
+              "ko"
+            ]
+          },
+          "strict": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, a non-clean outcome becomes a structured error (isError=true) instead of a receipt: audit_cs_reply -> reply_needs_fix; detect_spam_review -> review_flagged; check_refund_eligibility -> refund_not_eligible (anything other than 'eligible'); redact_pii -> pii_detected; check_tone_brand -> tone_needs_fix. The error details carry the full result. Default false returns the honest receipt.",
+            "examples": [
+              false,
+              true
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.imloveleejoy-code/cs-review-qa",
+    "version": "1.0.0",
+    "remoteUrl": "https://cs-review-qa-mcp.onrender.com/mcp",
+    "publishedAt": "2026-12-22T23:26:49.975185Z",
+    "fetchedAt": "2026-12-23T08:35:53.446Z",
+    "toolsSha256": "c8deb9e37e88bd161c9e1be388eb7aa547c000d91bd8c6383276ea566d730f39"
+  }
+}

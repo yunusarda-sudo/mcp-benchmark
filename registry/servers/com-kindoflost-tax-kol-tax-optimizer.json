@@ -1,0 +1,952 @@
+{
+  "$schema": "../schema.json",
+  "name": "com.kindoflost.tax/kol-tax-optimizer",
+  "title": "KOL Tax Optimizer",
+  "category": "Other",
+  "description": "US tax optimizers: Roth conversions, Roth vs traditional, tax lots, expat FEIE vs FTC. Free.",
+  "tools": [
+    {
+      "name": "plan_roth_conversions",
+      "description": "For someone retired or about to be: how much to convert from a traditional IRA/401(k) to Roth in EACH year, which account pays the spending, the tax, and after-tax wealth with vs without conversions. Optional IRMAA, NIIT and state brackets (off by default). Today's dollars. 1-3 seconds, up to ~15 with IRMAA/NIIT. Does not plan contributions out of a salary. Not tax advice.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "age",
+          "balances"
+        ],
+        "properties": {
+          "filing": {
+            "type": "string",
+            "enum": [
+              "single",
+              "married"
+            ],
+            "description": "Tax filing status. Default 'single'. 'married' = one joint return (both spouses assumed the same age)."
+          },
+          "age": {
+            "type": "integer",
+            "minimum": 18,
+            "maximum": 90,
+            "description": "Your age this year. The plan starts now (conversions can begin this year)."
+          },
+          "end_age": {
+            "type": "integer",
+            "maximum": 110,
+            "description": "Plan until this age (default 90; horizon at most 70 years)."
+          },
+          "balances": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Current household balances, dollars. Omitted = 0; at least one must be above 0.",
+            "properties": {
+              "traditional": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Traditional IRA / 401(k) (pre-tax) balance: the money that can be converted."
+              },
+              "roth": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Roth IRA / 401(k) balance."
+              },
+              "roth_penalty_free": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Of the Roth balance, the part that can be withdrawn penalty-free before 59.5 (contributions and conversions at least 5 years old). Default 0; cannot exceed 'roth'. More recent conversions go in recent_conversions."
+              },
+              "recent_conversions": {
+                "type": "array",
+                "maxItems": 5,
+                "description": "Roth conversions you made in the last 5 calendar years that are NOT yet penalty-free (this year and the 4 before). Each becomes penalty-free on Jan 1 five years after the year it was made; before 59.5 the plan only draws it penalty-free from then. Part of 'roth', not extra to it; with roth_penalty_free, cannot exceed 'roth'. Conversions only: contributions and older conversions go in roth_penalty_free. Default none.",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "year",
+                    "amount"
+                  ],
+                  "properties": {
+                    "year": {
+                      "type": "integer",
+                      "description": "Calendar year of the conversion (this year or one of the 4 before)."
+                    },
+                    "amount": {
+                      "type": "number",
+                      "minimum": 0,
+                      "description": "Dollars converted that year."
+                    }
+                  }
+                }
+              },
+              "brokerage": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Taxable brokerage and cash."
+              },
+              "brokerage_gain_long_term": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Unrealized LONG-term gain inside the brokerage balance."
+              },
+              "brokerage_gain_short_term": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Unrealized SHORT-term gain inside the brokerage balance (long + short cannot exceed the balance)."
+              }
+            }
+          },
+          "spending_per_year": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 5000000,
+            "description": "Yearly spending the plan must fund, today's dollars, before income tax. Required unless find_max_spending is true."
+          },
+          "spending_start_age": {
+            "type": "integer",
+            "description": "Age spending begins (default: now)."
+          },
+          "spending_end_age": {
+            "type": "integer",
+            "description": "Age spending ends (default: end of plan)."
+          },
+          "find_max_spending": {
+            "type": "boolean",
+            "description": "Instead of fixed spending, solve for the highest constant yearly spending the accounts can fund, ending near $0. Default false."
+          },
+          "social_security": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Expected Social Security (household). Omitted = none.",
+            "properties": {
+              "annual": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Yearly benefit in today's dollars."
+              },
+              "start_age": {
+                "type": "integer",
+                "minimum": 62,
+                "maximum": 70,
+                "description": "Age benefits start. Default 70."
+              },
+              "taxable_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 85,
+                "description": "Share of benefits taxed as ordinary income, whole percent. Default 85."
+              }
+            }
+          },
+          "other_income": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Other steady ordinary income (pension, rental, part-time pay), today's dollars. Omitted = none.",
+            "properties": {
+              "annual": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 5000000,
+                "description": "Yearly amount."
+              },
+              "start_age": {
+                "type": "integer",
+                "description": "First age it is received (default: now)."
+              },
+              "end_age": {
+                "type": "integer",
+                "description": "Last age it is received (default: end of plan)."
+              }
+            }
+          },
+          "assumptions": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Modeling assumptions; the defaults (same as the web tool) are reported back.",
+            "properties": {
+              "real_return_pct": {
+                "type": "number",
+                "minimum": -5,
+                "maximum": 15,
+                "description": "Investment return above inflation, whole percent. Default 5."
+              },
+              "retirement_tax_rate_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 60,
+                "description": "Income tax rate applied to leftover traditional money at the end of the plan (heirs' or your own). Default 24."
+              },
+              "terminal_ltcg_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 40,
+                "description": "Capital-gains rate on leftover brokerage gain at the end. Default 15."
+              },
+              "ltcg_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 40,
+                "description": "Flat capital-gains rate on gains realized during the plan. Default 15."
+              }
+            }
+          },
+          "advanced": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Advanced layers, all OFF by default exactly like the web tool. IRMAA and NIIT make the solve a MILP (a few seconds longer; each solve is capped at 5 s, best plan found is returned).",
+            "properties": {
+              "irmaa": {
+                "type": "boolean",
+                "description": "Model the Medicare Part B/D income surcharge (IRMAA) so conversions can avoid or accept tiers. Default false."
+              },
+              "niit": {
+                "type": "boolean",
+                "description": "Model the 3.8% Net Investment Income Tax. Default false."
+              },
+              "state": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "State income tax. Default: none (0%).",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 2,
+                    "description": "Two-letter state code (e.g. 'KS'): uses that state's real 2026 brackets, standard deduction and credit."
+                  },
+                  "flat_rate_pct": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 20,
+                    "description": "Flat state rate, whole percent. Without 'code' it is the whole state model; with 'code' it only overrides the end-of-plan rate (default: the state's top rate)."
+                  },
+                  "exempts_social_security": {
+                    "type": "boolean",
+                    "description": "The state does not tax Social Security. Default: true for IL and PA when 'code' is given, else false."
+                  },
+                  "retirement_exclusion": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Yearly cap on IRA distributions the state excludes, dollars. Default 0."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "plan_retirement_contributions",
+      "description": "For someone still working: the best yearly split of savings between traditional and Roth 401(k), IRA / backdoor Roth, HSA and brokerage, employer match included, compared with always-traditional and always-Roth. With find_earliest_retire_age true it answers 'when can I stop working?'. If the spending can't be funded the status is 'spending_reduced' and both amounts are returned. Today's dollars. A few seconds. Not tax advice.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "age",
+          "salary",
+          "spending_in_retirement"
+        ],
+        "properties": {
+          "filing": {
+            "type": "string",
+            "enum": [
+              "single",
+              "married"
+            ],
+            "description": "Tax filing status. Default 'single'. 'married' = one joint return; fill in the spouse_* fields."
+          },
+          "age": {
+            "type": "integer",
+            "minimum": 18,
+            "maximum": 80,
+            "description": "Your age this year. The plan starts now."
+          },
+          "end_age": {
+            "type": "integer",
+            "maximum": 110,
+            "description": "Plan until this age (default 92; horizon at most 90 years)."
+          },
+          "salary": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 5000000,
+            "description": "Your gross pay this year, in dollars."
+          },
+          "retire_age": {
+            "type": "integer",
+            "description": "Age you stop working. Must be above 'age'. If omitted (and find_earliest_retire_age is not true), 67 is assumed and the result says so."
+          },
+          "find_earliest_retire_age": {
+            "type": "boolean",
+            "description": "true = instead of using retire_age, find the EARLIEST age you can stop working and still fund spending_in_retirement every year to end_age, and return the optimal plan at that age. Married: the spouse keeps the gap between retire_age and spouse_retire_age if both are given. Default false."
+          },
+          "spouse_salary": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 5000000,
+            "description": "Married only: spouse's gross pay this year (0 or omitted = spouse does not work)."
+          },
+          "spouse_retire_age": {
+            "type": "integer",
+            "description": "Married only: the age YOU will be when your spouse stops working (all ages on this server are the primary earner's). Default = retire_age."
+          },
+          "real_raise_pct": {
+            "type": "number",
+            "minimum": -5,
+            "maximum": 10,
+            "description": "Yearly raise above inflation, whole percent (1 = 1%). Default 1."
+          },
+          "spending_while_working": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 5000000,
+            "description": "Yearly living costs while still working, today's dollars. Default = spending_in_retirement."
+          },
+          "spending_in_retirement": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 5000000,
+            "description": "Yearly spending after retiring, today's dollars (before income tax)."
+          },
+          "balances": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Current household balances, dollars. Omitted = 0.",
+            "properties": {
+              "traditional": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Traditional 401(k)/IRA balance."
+              },
+              "roth": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Roth 401(k)/IRA balance."
+              },
+              "roth_penalty_free": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Of the Roth balance, the part that can be withdrawn penalty-free before 59.5 (contributions and conversions at least 5 years old). Default 0; cannot exceed 'roth'. More recent conversions go in recent_conversions."
+              },
+              "recent_conversions": {
+                "type": "array",
+                "maxItems": 5,
+                "description": "Roth conversions you made in the last 5 calendar years that are NOT yet penalty-free (this year and the 4 before). Each becomes penalty-free on Jan 1 five years after the year it was made; before 59.5 the plan only draws it penalty-free from then. Part of 'roth', not extra to it; with roth_penalty_free, cannot exceed 'roth'. Conversions only: contributions and older conversions go in roth_penalty_free. Default none.",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "year",
+                    "amount"
+                  ],
+                  "properties": {
+                    "year": {
+                      "type": "integer",
+                      "description": "Calendar year of the conversion (this year or one of the 4 before)."
+                    },
+                    "amount": {
+                      "type": "number",
+                      "minimum": 0,
+                      "description": "Dollars converted that year."
+                    }
+                  }
+                }
+              },
+              "brokerage": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Taxable brokerage and cash."
+              },
+              "brokerage_gain": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Unrealized long-term gain inside the brokerage balance (cannot exceed it)."
+              }
+            }
+          },
+          "social_security": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Expected Social Security (household). Omitted = none modeled.",
+            "properties": {
+              "annual": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Yearly benefit in today's dollars."
+              },
+              "start_age": {
+                "type": "integer",
+                "minimum": 62,
+                "maximum": 70,
+                "description": "Age benefits start. Default 67."
+              }
+            }
+          },
+          "accounts": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Which accounts the user can use. Defaults: 401(k) and Roth 401(k) available, IRA allowed, no HSA, no match.",
+            "properties": {
+              "has_401k": {
+                "type": "boolean",
+                "description": "Employer 401(k) available. Default true."
+              },
+              "has_roth_401k": {
+                "type": "boolean",
+                "description": "Plan offers a Roth 401(k) option. Default true."
+              },
+              "match": {
+                "type": "array",
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "description": "One employer-match tier: 'employer adds match_pct cents per dollar you put in, on the next of_first_pct_of_pay percent of pay'.",
+                  "properties": {
+                    "match_pct": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 300,
+                      "description": "Employer match rate in whole percent (100 = dollar for dollar, 50 = 50 cents per dollar)."
+                    },
+                    "of_first_pct_of_pay": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100,
+                      "description": "WIDTH of this tier in whole percent of pay (not cumulative). '100% of the first 3% then 50% of the next 2%' = [{100,3},{50,2}]."
+                    }
+                  },
+                  "required": [
+                    "match_pct",
+                    "of_first_pct_of_pay"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "Your employer match tiers, richest first."
+              },
+              "ira": {
+                "type": "boolean",
+                "description": "May contribute to an IRA / Roth IRA. Default true."
+              },
+              "hsa": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "self",
+                  "family"
+                ],
+                "description": "HSA-eligible health plan coverage. Default none."
+              },
+              "spouse_has_401k": {
+                "type": "boolean",
+                "description": "Default true."
+              },
+              "spouse_has_roth_401k": {
+                "type": "boolean",
+                "description": "Default true."
+              },
+              "spouse_match": {
+                "type": "array",
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "description": "One employer-match tier: 'employer adds match_pct cents per dollar you put in, on the next of_first_pct_of_pay percent of pay'.",
+                  "properties": {
+                    "match_pct": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 300,
+                      "description": "Employer match rate in whole percent (100 = dollar for dollar, 50 = 50 cents per dollar)."
+                    },
+                    "of_first_pct_of_pay": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100,
+                      "description": "WIDTH of this tier in whole percent of pay (not cumulative). '100% of the first 3% then 50% of the next 2%' = [{100,3},{50,2}]."
+                    }
+                  },
+                  "required": [
+                    "match_pct",
+                    "of_first_pct_of_pay"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "Spouse's employer match tiers."
+              }
+            }
+          },
+          "children_birth_years": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "integer"
+            },
+            "description": "Birth years of dependent children (child tax credit, head of household)."
+          },
+          "assumptions": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Modeling assumptions; the defaults are reported back.",
+            "properties": {
+              "real_return_pct": {
+                "type": "number",
+                "minimum": -5,
+                "maximum": 15,
+                "description": "Investment return above inflation, whole percent. Default 5."
+              },
+              "retirement_tax_rate_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 60,
+                "description": "Income tax rate applied to leftover traditional money at the end of the plan. Default 22."
+              },
+              "state_tax_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 20,
+                "description": "Flat state income tax rate, whole percent. Default 0."
+              },
+              "backdoor_roth": {
+                "type": "boolean",
+                "description": "Roth IRA open at any income via backdoor. Default true."
+              },
+              "exact_income_limits": {
+                "type": "boolean",
+                "description": "Model exact Roth IRA / deduction income phase-outs (slower MILP, a few seconds). Default false."
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "choose_tax_lots",
+      "description": "Which shares to sell, lot by lot, to raise an amount of cash at the lowest federal tax this year, or to harvest losses. Handles short- and long-term netting, the $3,000 loss limit, carryovers, 0/15/20% rates, NIIT and wash sales, and shows what FIFO, highest-cost-first and LIFO would cost for the same shares. One tax year; no state tax. Under a second. It never places a trade. Not tax advice.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ordinary_income",
+          "prices",
+          "lots"
+        ],
+        "properties": {
+          "filing": {
+            "type": "string",
+            "enum": [
+              "single",
+              "married"
+            ],
+            "description": "Default 'single'. 'married' = joint return."
+          },
+          "sale_date": {
+            "type": "string",
+            "description": "Planned sale date, YYYY-MM-DD. Default today. Decides which lots are long-term (held more than one year)."
+          },
+          "cash_need": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000000,
+            "description": "Cash to raise from the sale, before tax. Required unless harvest is true."
+          },
+          "harvest": {
+            "type": "boolean",
+            "description": "true = also sell whatever lowers this year's tax (tax-loss harvesting). Default false: sell only to raise cash_need."
+          },
+          "ordinary_income": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000000,
+            "description": "This year's ordinary income BEFORE the standard deduction: wages, interest, pension, traditional IRA withdrawals, Roth conversions, taxable Social Security. Leave out qualified dividends and capital gains. Send 0 if none."
+          },
+          "qualified_dividends": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000000,
+            "description": "Qualified dividends this year. Default 0."
+          },
+          "investment_income": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000000,
+            "description": "The part of ordinary_income that is interest or non-qualified dividends (for the 3.8% NIIT). Default 0; cannot exceed ordinary_income."
+          },
+          "ytd_st": {
+            "type": "number",
+            "minimum": -1000000000,
+            "maximum": 1000000000,
+            "description": "Short-term gain (+) or loss (-) already realized this year, outside these lots. Default 0."
+          },
+          "ytd_lt": {
+            "type": "number",
+            "minimum": -1000000000,
+            "maximum": 1000000000,
+            "description": "Long-term gain (+) or loss (-) already realized this year. Default 0."
+          },
+          "carry_st": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000000,
+            "description": "Short-term loss carried over from last year, as a positive number. Default 0."
+          },
+          "carry_lt": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000000,
+            "description": "Long-term loss carried over from last year, as a positive number. Default 0."
+          },
+          "people_65": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2,
+            "description": "How many of the filers are 65 or older. Default 0."
+          },
+          "itemized": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000000,
+            "description": "Itemized deductions, only if they are used instead of the standard deduction. Default 0 = standard."
+          },
+          "niit": {
+            "type": "boolean",
+            "description": "Include the 3.8% net investment income tax. Default true."
+          },
+          "whole_shares": {
+            "type": "boolean",
+            "description": "Sell whole shares only (a lot that is itself fractional can be split). Default true."
+          },
+          "prices": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000000
+            },
+            "description": "Current price per share by symbol, e.g. {\"VTI\": 330}. Every symbol in lots needs one."
+          },
+          "wash_symbols": {
+            "type": "array",
+            "maxItems": 300,
+            "items": {
+              "type": "string"
+            },
+            "description": "Symbols bought within 30 days before or after the sale, IRA purchases included. Their losses count as zero this year (wash sale). Default none."
+          },
+          "lots": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 300,
+            "description": "Every lot that could be sold (at most 300).",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "symbol",
+                "shares",
+                "acquired"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Optional label for the lot."
+                },
+                "symbol": {
+                  "type": "string",
+                  "description": "Ticker."
+                },
+                "shares": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000000000,
+                  "description": "Shares held in the lot, above 0."
+                },
+                "acquired": {
+                  "type": "string",
+                  "description": "Purchase date, YYYY-MM-DD."
+                },
+                "basis": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000000000,
+                  "description": "TOTAL cost basis of the lot, dollars. Give this or basis_per_share."
+                },
+                "basis_per_share": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000000000,
+                  "description": "Cost per share, dollars."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "plan_expat_elections",
+      "description": "For a US citizen or resident working abroad: year by year, whether to use the foreign earned income exclusion, the housing exclusion or only the foreign tax credit, for the least total US tax over 1 to 15 years. Handles the 5-year lockout after dropping an exclusion, credit carryback and carryforward, Roth conversions and Roth IRA eligibility, and compares with always excluding and never excluding. US federal tax only, it does not compute the foreign tax. Under a second. Not tax advice.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "birth_year",
+          "years"
+        ],
+        "properties": {
+          "filing": {
+            "type": "string",
+            "enum": [
+              "single",
+              "married"
+            ],
+            "description": "Default 'single'. 'married' = joint return; one earner abroad (a second earner's exclusion is not modeled)."
+          },
+          "start_year": {
+            "type": "integer",
+            "minimum": 2026,
+            "maximum": 2100,
+            "description": "Tax year of the first entry in years. Default this year."
+          },
+          "birth_year": {
+            "type": "integer",
+            "minimum": 1900,
+            "maximum": 2010,
+            "description": "The earner's birth year."
+          },
+          "niit": {
+            "type": "boolean",
+            "description": "Include the 3.8% net investment income tax. Default true."
+          },
+          "prior_feie_in_effect": {
+            "type": "boolean",
+            "description": "The foreign earned income exclusion was claimed last year (the election is still in effect). Dropping it starts a 5-year lockout. Default false."
+          },
+          "prior_feie_revoked_year": {
+            "type": "integer",
+            "minimum": 1980,
+            "maximum": 2099,
+            "description": "Year the exclusion was last revoked, if it ever was."
+          },
+          "prior_housing_in_effect": {
+            "type": "boolean",
+            "description": "Same, for the housing exclusion. Default false."
+          },
+          "prior_housing_revoked_year": {
+            "type": "integer",
+            "minimum": 1980,
+            "maximum": 2099,
+            "description": "Same, for the housing exclusion."
+          },
+          "carryover": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Unused foreign tax carried in from earlier years, by Form 1116 category. Default none.",
+            "properties": {
+              "general": {
+                "type": "array",
+                "maxItems": 10,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "year",
+                    "amount"
+                  ],
+                  "properties": {
+                    "year": {
+                      "type": "integer",
+                      "description": "Tax year the credit comes from (within 10 years)."
+                    },
+                    "amount": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1000000000,
+                      "description": "Unused foreign tax, dollars."
+                    }
+                  }
+                },
+                "description": "On pay (general category)."
+              },
+              "passive": {
+                "type": "array",
+                "maxItems": 10,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "year",
+                    "amount"
+                  ],
+                  "properties": {
+                    "year": {
+                      "type": "integer",
+                      "description": "Tax year the credit comes from (within 10 years)."
+                    },
+                    "amount": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1000000000,
+                      "description": "Unused foreign tax, dollars."
+                    }
+                  }
+                },
+                "description": "On passive income."
+              }
+            }
+          },
+          "years": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 15,
+            "description": "One entry per consecutive tax year, starting at start_year (1 to 15).",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "foreign_wages",
+                "foreign_tax_wages"
+              ],
+              "properties": {
+                "foreign_wages": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000000000,
+                  "description": "Pay earned abroad this year, US dollars. 0 if none."
+                },
+                "foreign_tax_wages": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000000000,
+                  "description": "Foreign income tax on that pay, US dollars. 0 if none."
+                },
+                "foreign_passive": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000000000,
+                  "description": "Foreign interest and other passive income. Default 0."
+                },
+                "foreign_tax_passive": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000000000,
+                  "description": "Foreign tax on that passive income. Default 0."
+                },
+                "us_wages": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000000000,
+                  "description": "Pay for work done in the US. Default 0."
+                },
+                "us_other": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000000000,
+                  "description": "Other US-source ordinary income (pension, IRA withdrawals). Default 0."
+                },
+                "us_investment": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000000000,
+                  "description": "US interest and dividends, taxed here as ordinary income. Default 0."
+                },
+                "roth_conversion": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000000000,
+                  "description": "Traditional-to-Roth conversion planned that year. Default 0."
+                },
+                "qualifies": {
+                  "type": "boolean",
+                  "description": "Meets the bona fide residence or physical presence test that year. Default true."
+                },
+                "qualifying_days": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 366,
+                  "description": "Qualifying days in that calendar year. Default the full year; the exclusions are prorated by it."
+                },
+                "housing_expenses": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000000000,
+                  "description": "Foreign housing costs (rent, utilities). Default 0 = no housing exclusion."
+                },
+                "housing_limit": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000000,
+                  "description": "Full-year IRS housing expense limit for the city. Default 39870 (the 2026 general limit); high-cost cities have a higher one in the IRS notice."
+                },
+                "roth_contribution": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100000,
+                  "description": "Direct Roth IRA contribution the user wants to be allowed that year. The plan only uses elections that permit it. Default 0."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "get_tax_example",
+      "description": "A complete example input for one of the four optimizers, with notes on the fields. Nothing is solved. The numbers are made up.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "tool"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "tool": {
+            "type": "string",
+            "enum": [
+              "plan_roth_conversions",
+              "plan_retirement_contributions",
+              "choose_tax_lots",
+              "plan_expat_elections"
+            ],
+            "description": "The optimizer to get an example for."
+          },
+          "filing": {
+            "type": "string",
+            "enum": [
+              "single",
+              "married"
+            ],
+            "description": "Default 'single'. A separate married example exists for the two retirement planners."
+          }
+        }
+      }
+    },
+    {
+      "name": "check_tax_request",
+      "description": "Say in plain words what the user wants. Returns which of the four optimizers fit, in what order to run them when there is more than one, and what is not modeled. Fast, no solve.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "description"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "The user's situation in a sentence or two."
+          }
+        }
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "com.kindoflost.tax/kol-tax-optimizer",
+    "version": "1.0.0",
+    "remoteUrl": "https://tax.kindoflost.com/mcp",
+    "publishedAt": "2026-12-22T15:31:54.807915Z",
+    "fetchedAt": "2026-12-23T08:35:53.446Z",
+    "toolsSha256": "f6d8f5ecd9ea4e5f32421a3cf7e69a604f7be9362462c90754585cf903a56a83"
+  }
+}

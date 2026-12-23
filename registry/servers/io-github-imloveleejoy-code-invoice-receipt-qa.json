@@ -1,0 +1,1151 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.imloveleejoy-code/invoice-receipt-qa",
+  "title": "Invoice & Receipt QA",
+  "category": "Developer Tools & DevOps",
+  "description": "Deterministic invoice & receipt QA: math audit, duplicates, fraud score, normalize, margin.",
+  "tools": [
+    {
+      "name": "audit_invoice_math",
+      "description": "Audit one invoice or receipt's arithmetic with exact decimal math. Computes each line (qty x unit_price), the subtotal, discount, tax (from a rate and/or a stated amount), shipping, tip and the final total, then compares every stated value against the expected one within the currency's tolerance (default one minor unit: $0.01, KRW 1). Judge verdicts: 'pass' (all stated values match), 'needs_fix' (at least one discrepancy — each appears in issues[] with stated, expected, difference and a one-line fix naming the single field to change), 'unverified' (nothing to check, or a tax amount/line items that cannot be verified without more data). Use this tool for 'is this invoice's math right?', 'why doesn't this receipt add up?', 'is the tax on this invoice correct?', 'what should the total be?'. Do NOT use it to find the same charge twice (use detect_duplicate_charges), to judge whether a message is a scam (screen_invoice_fraud), to parse locale dates/amounts first (normalize_financial_fields) or to price a product (calc_margin_breakeven). Behavior: stateless and deterministic (same arguments -> identical receipt, no network, no LLM); everything is Decimal math, never binary floating point; money is returned as exact strings quantized to the currency's minor units (32 ISO 4217 codes; USD/EUR 2 decimals, KRW/JPY 0). Results are never rounded to whole dollars and never convert currencies. Errors come back as a receipt with status 'error', isError=true and error{code, message, field, details}. lang='ko' localizes messages, fixes and the summary; numbers, ids and codes do not change. Args: currency; line_items[{description?, qty, unit_price, line_total?}] (preferred, up to 500) or subtotal alone as the basis; optional subtotal, discount{type: percent|amount, value, stated_amount?}, tax_rate (%), tax_amount, tax_base (after_discount default | before_discount), taxable_shipping, shipping, tip, total, tolerance, rounding (half_up default | half_even), lang ('en'|'ko'), strict (true = a verdict of 'unverified' becomes a structured error 'unverified_blocked_in_strict_mode'). Returns: result{lines[], computed_subtotal, discount{...}, taxable_base, expected_tax, computed_total, formula, checks{performed, passed, failed, unverified}, summary}, issues[], fix_summary, rule_ids (IR-MATH-01..06, IR-TOL-01, IR-CUR-01), warnings, pricing metadata.",
+      "inputSchema": {
+        "type": "object",
+        "description": "Audit the arithmetic of one invoice or receipt with exact decimal arithmetic. Provide line_items (each with qty and unit_price, optional description and line_total) and/or subtotal, plus whichever stated values appear on the document: subtotal, discount ({type: 'percent'|'amount', value, stated_amount?}), tax_rate and/or tax_amount, shipping, tip, total. Every stated value is compared with the computed value within tolerance (default one minor unit: $0.01, KRW 1 ...); mismatches come back in issues[] with the corrected value and a one-line fix, and result carries the full computed chain. Provide line_items (preferred) or at least subtotal.",
+        "examples": [
+          {
+            "currency": "USD",
+            "line_items": [
+              {
+                "description": "Design service (10 hrs)",
+                "qty": 10,
+                "unit_price": "125.00",
+                "line_total": "1250.00"
+              },
+              {
+                "description": "Rush fee",
+                "qty": 1,
+                "unit_price": "150",
+                "line_total": "150.00"
+              }
+            ],
+            "subtotal": "1400.00",
+            "discount": {
+              "type": "percent",
+              "value": "10",
+              "stated_amount": "140.00"
+            },
+            "tax_rate": "8.25",
+            "tax_amount": "103.95",
+            "shipping": "0",
+            "tip": "0",
+            "total": "1363.95"
+          },
+          {
+            "currency": "USD",
+            "line_items": [
+              {
+                "description": "Coffee beans (2 lb)",
+                "qty": "2",
+                "unit_price": "18.50",
+                "line_total": "37.00"
+              },
+              {
+                "description": "Shipping",
+                "qty": "1",
+                "unit_price": "5.00",
+                "line_total": "5.00"
+              }
+            ],
+            "tax_rate": "7.5"
+          },
+          {
+            "currency": "KRW",
+            "line_items": [
+              {
+                "description": "프린트 용지",
+                "qty": "5",
+                "unit_price": "3500",
+                "line_total": "17500"
+              }
+            ],
+            "subtotal": "17500",
+            "tax_rate": "10",
+            "tax_amount": "1750",
+            "total": "19250",
+            "lang": "ko"
+          }
+        ],
+        "properties": {
+          "currency": {
+            "type": "string",
+            "default": "USD",
+            "description": "ISO 4217 currency code that fixes the minor units and rounding (USD/EUR/GBP 2 decimals; KRW/JPY/VND/CLP 0 decimals; 32 codes supported). Amounts are never converted between currencies.",
+            "examples": [
+              "USD",
+              "EUR",
+              "KRW",
+              "JPY"
+            ]
+          },
+          "line_items": {
+            "type": "array",
+            "maxItems": 500,
+            "description": "Invoice lines. Each line's expected total = round(qty x unit_price). Give line_total to check a stated line total; omit it to compute. Omit line_items only when you have just a subtotal to check.",
+            "items": {
+              "type": "object",
+              "required": [
+                "qty",
+                "unit_price"
+              ],
+              "properties": {
+                "description": {
+                  "type": "string",
+                  "description": "Line label used in messages and fixes.",
+                  "examples": [
+                    "Design service",
+                    "Coffee beans"
+                  ]
+                },
+                "qty": {
+                  "type": [
+                    "string",
+                    "number"
+                  ],
+                  "description": "Quantity (plain decimal string or number; fractions allowed, e.g. 1.5 hours).",
+                  "examples": [
+                    1,
+                    "2.5",
+                    "10"
+                  ]
+                },
+                "unit_price": {
+                  "type": [
+                    "string",
+                    "number"
+                  ],
+                  "description": "Unit price in the invoice currency (plain decimal string or number, no symbol).",
+                  "examples": [
+                    "125.00",
+                    18.5,
+                    3500
+                  ]
+                },
+                "line_total": {
+                  "type": [
+                    "string",
+                    "number"
+                  ],
+                  "description": "Line total as printed on the invoice, to compare with qty x unit_price. Omit when you only want it computed.",
+                  "examples": [
+                    "1250.00",
+                    "37.00"
+                  ]
+                }
+              }
+            },
+            "examples": [
+              [
+                {
+                  "description": "Design service",
+                  "qty": 10,
+                  "unit_price": "125.00",
+                  "line_total": "1250.00"
+                }
+              ],
+              [
+                {
+                  "description": "Coffee beans",
+                  "qty": "2",
+                  "unit_price": "18.50"
+                }
+              ]
+            ]
+          },
+          "subtotal": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "description": "Stated subtotal before discount and tax. Compared with the sum of line totals; when line_items is omitted it becomes the calculation basis (line items are then reported as unverified).",
+            "examples": [
+              "1400.00",
+              17500
+            ]
+          },
+          "discount": {
+            "type": "object",
+            "description": "Discount applied before tax: {type: 'percent'|'amount', value, stated_amount?}. For type='percent', value is the percentage (0-100) and computed discount = subtotal x value/100; add stated_amount to check a printed discount figure. For type='amount', value is the discount amount itself.",
+            "required": [
+              "type",
+              "value"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "percent",
+                  "amount"
+                ],
+                "description": "percent = value is a percentage of the subtotal; amount = value is a fixed reduction.",
+                "examples": [
+                  "percent",
+                  "amount"
+                ]
+              },
+              "value": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "description": "Percentage (type='percent') or amount (type='amount').",
+                "examples": [
+                  "10",
+                  "25.00"
+                ]
+              },
+              "stated_amount": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "description": "Discount amount printed on the invoice for a percent discount; checked against subtotal x value/100.",
+                "examples": [
+                  "140.00"
+                ]
+              }
+            },
+            "examples": [
+              {
+                "type": "percent",
+                "value": "10",
+                "stated_amount": "140.00"
+              },
+              {
+                "type": "amount",
+                "value": "25.00"
+              }
+            ]
+          },
+          "tax_rate": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "description": "Tax rate in percent (0-100), e.g. 8.25 for 8.25%. Tax is computed on the taxable base (subtotal minus discount by default; see tax_base and taxable_shipping).",
+            "examples": [
+              "8.25",
+              10,
+              "7.5"
+            ]
+          },
+          "tax_amount": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "description": "Stated tax amount. When tax_rate is also given it is checked against rate x taxable base; when given alone it enters the total but is marked unverified because no rate was provided.",
+            "examples": [
+              "103.95",
+              1750
+            ]
+          },
+          "tax_base": {
+            "type": "string",
+            "enum": [
+              "after_discount",
+              "before_discount"
+            ],
+            "default": "after_discount",
+            "description": "Whether tax applies to the discounted subtotal ('after_discount', default, most US/EU/KR invoices) or to the subtotal before discount ('before_discount').",
+            "examples": [
+              "after_discount",
+              "before_discount"
+            ]
+          },
+          "taxable_shipping": {
+            "type": "boolean",
+            "default": false,
+            "description": "Set true when shipping is subject to tax in your jurisdiction; shipping is added to the taxable base before applying tax_rate.",
+            "examples": [
+              false,
+              true
+            ]
+          },
+          "shipping": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "default": 0,
+            "description": "Shipping or delivery charge (not taxed unless taxable_shipping=true).",
+            "examples": [
+              0,
+              "5.00"
+            ]
+          },
+          "tip": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "default": 0,
+            "description": "Tip or gratuity added after tax.",
+            "examples": [
+              0,
+              "10.00"
+            ]
+          },
+          "total": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "description": "Stated final total. Checked against subtotal - discount + tax + shipping + tip. Omit it to get the computed total (the receipt then warns that no total was stated).",
+            "examples": [
+              "1363.95",
+              "63.42"
+            ]
+          },
+          "tolerance": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "description": "Accepted absolute difference before a stated value counts as a mismatch. Default = one minor unit of the currency ($0.01, KRW 1). Use 0 for exact matching.",
+            "examples": [
+              "0.01",
+              "0.05",
+              0
+            ]
+          },
+          "rounding": {
+            "type": "string",
+            "enum": [
+              "half_up",
+              "half_even"
+            ],
+            "default": "half_up",
+            "description": "Commercial rounding for money: 'half_up' (default, .005 rounds up) or 'half_even' (banker's rounding).",
+            "examples": [
+              "half_up",
+              "half_even"
+            ]
+          },
+          "lang": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ko"
+            ],
+            "default": "en",
+            "description": "Response language for messages, fixes, summaries and recommended actions: 'en' (English) or 'ko' (Korean). Numbers, codes, ids and enum values do not change.",
+            "examples": [
+              "en",
+              "ko"
+            ]
+          },
+          "strict": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, a verdict of 'unverified' (e.g. tax_amount without tax_rate, no line_items, or no stated values to compare) is returned as a structured error (isError=true, code unverified_blocked_in_strict_mode) instead of a receipt. Real discrepancies (verdict 'needs_fix') and clean audits (verdict 'pass') are returned normally.",
+            "examples": [
+              false,
+              true
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "detect_duplicate_charges",
+      "description": "Detect suspected duplicate charges across a list of receipt or transaction rows. Classifies each suspicious pair as an exact duplicate (same normalized merchant, amount and date -> high), a same-reference duplicate (same order/invoice/receipt number -> high if the amount matches, medium if only the reference matches), a near-date duplicate (same amount and identical/similar merchant within date_window_days, default 3 -> medium), a likely duplicate (same amount and date with a similar name -> medium) or a low-confidence 'possible duplicate' when a date or description is missing (low). Verdict: 'clean' (no pairs), 'review_suggested' (low pairs only) or 'duplicates_found' (any high/medium pair). Groups connected pairs into duplicate clusters and estimates the refundable amount: sum(cluster) - max(cluster), which equals (n-1) x amount for identical charges. Use this tool for 'did I get charged twice?', 'find duplicate lines in this statement', 'how much could I recover from duplicate charges?'. Do NOT use it to check whether an invoice's totals add up (audit_invoice_math), to screen the message that delivered the invoice (screen_invoice_fraud) or to parse locale dates (normalize_financial_fields). Behavior: stateless and deterministic; comparisons run only within one currency, amounts are quantized to the currency's minor units, merchant names are normalized (case, punctuation, legal suffixes, store numbers, '&' -> 'and') and compared with difflib similarity (1.00 identical, >= 0.60 similar). Dates must be ISO YYYY-MM-DD (rows without a date cannot be high confidence). Up to 200 rows; pairs are listed up to max_pairs (default 50, result.pairs_total and clusters always cover all of them). Errors use status 'error', isError=true and error{code, message, field, details}. lang='ko' localizes reasons, recommendations and summaries. Args: transactions[{id?, description, amount, date?, reference?, currency?}] (1-200); currency (default USD for rows without one); date_window_days (0-30, default 3); max_pairs (1-500, default 50); lang ('en'|'ko'); strict (true = a verdict of 'review_suggested' becomes a structured error 'unverified_duplicate_blocked_in_strict_mode'). Returns: result{pairs[], clusters[], savings[], savings_total, analyzed[], pairs_total, truncated, summary}, issues[], fix_summary, score (duplicate risk 0-100 = min(100, 55 x high + 25 x medium + 8 x low pairs)), rule_ids (IR-DUP-01..07), warnings, pricing metadata.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "transactions"
+        ],
+        "description": "Find suspected duplicate charges across a list of receipt or transaction rows. Each row needs description, amount and optionally a date (ISO YYYY-MM-DD; use normalize_financial_fields first for locale dates), an order/invoice/receipt reference, a currency and an id. Detects exact duplicates (same merchant, amount and date), same-reference duplicates, near-date duplicates within date_window_days and low-confidence candidates when a date or description is missing, and estimates the refundable amount.",
+        "examples": [
+          {
+            "currency": "USD",
+            "transactions": [
+              {
+                "id": "t1",
+                "description": "ACME COFFEE #123",
+                "amount": "4.50",
+                "date": "2026-03-04"
+              },
+              {
+                "id": "t2",
+                "description": "ACME COFFEE #123",
+                "amount": "4.50",
+                "date": "2026-03-04"
+              },
+              {
+                "id": "t3",
+                "description": "Blue Bottle",
+                "amount": "12.00",
+                "date": "2026-03-04",
+                "reference": "INV-1001"
+              },
+              {
+                "id": "t4",
+                "description": "Blue Bottle",
+                "amount": "12.00",
+                "date": "2026-03-06",
+                "reference": "INV-1001"
+              },
+              {
+                "id": "t5",
+                "description": "City Parking",
+                "amount": "12.00",
+                "date": "2026-03-04"
+              }
+            ]
+          },
+          {
+            "currency": "KRW",
+            "date_window_days": 2,
+            "transactions": [
+              {
+                "description": "스타벅스 강남점",
+                "amount": 4800,
+                "date": "2026-03-04"
+              },
+              {
+                "description": "스타벅스 강남",
+                "amount": 4800,
+                "date": "2026-03-05"
+              },
+              {
+                "description": "스타벅스 강남점",
+                "amount": 4800
+              }
+            ]
+          },
+          {
+            "transactions": [
+              {
+                "description": "Acme Supply",
+                "amount": "39.98",
+                "date": "2026-03-01"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "transactions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 200,
+            "description": "Receipt / transaction rows to compare (1-200). Maximum 50 pairs are listed by default (set max_pairs); clusters and savings always cover all pairs.",
+            "items": {
+              "type": "object",
+              "required": [
+                "description",
+                "amount"
+              ],
+              "properties": {
+                "id": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ],
+                  "description": "Your row id, echoed in every pair for cross-reference.",
+                  "examples": [
+                    "t1",
+                    101
+                  ]
+                },
+                "description": {
+                  "type": "string",
+                  "description": "Merchant or line description. Normalized (case, punctuation, legal suffixes, store numbers ignored) before similarity comparison.",
+                  "examples": [
+                    "ACME COFFEE #123",
+                    "Blue Bottle"
+                  ]
+                },
+                "amount": {
+                  "type": [
+                    "string",
+                    "number"
+                  ],
+                  "description": "Charge amount greater than 0, in the row currency.",
+                  "examples": [
+                    "4.50",
+                    4800
+                  ]
+                },
+                "date": {
+                  "type": "string",
+                  "description": "Posted date in ISO 8601 YYYY-MM-DD (a trailing T time is ignored). Required for a high-confidence date comparison; rows without a date can only yield low-risk 'possible duplicate' findings.",
+                  "examples": [
+                    "2026-03-04",
+                    "2026-03-05"
+                  ]
+                },
+                "reference": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ],
+                  "description": "Order / invoice / receipt number. Matching references (ignoring case, spaces and hyphens) are flagged even when the amount differs.",
+                  "examples": [
+                    "INV-1001",
+                    "ORD-2026-0042"
+                  ]
+                },
+                "currency": {
+                  "type": "string",
+                  "description": "ISO 4217 currency for this row; defaults to the top-level currency. Rows are only compared within the same currency.",
+                  "examples": [
+                    "USD",
+                    "KRW"
+                  ]
+                }
+              }
+            },
+            "examples": [
+              [
+                {
+                  "description": "ACME COFFEE",
+                  "amount": "4.50",
+                  "date": "2026-03-04"
+                },
+                {
+                  "description": "ACME COFFEE",
+                  "amount": "4.50",
+                  "date": "2026-03-04"
+                }
+              ]
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "default": "USD",
+            "description": "Default ISO 4217 currency for rows that omit currency (also fixes minor units for amount comparison, e.g. KRW 0 decimals).",
+            "examples": [
+              "USD",
+              "KRW",
+              "EUR"
+            ]
+          },
+          "date_window_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30,
+            "default": 3,
+            "description": "Maximum number of days between two charges for a near-date duplicate (0 = same day only). Same-reference matches ignore this window.",
+            "examples": [
+              3,
+              0,
+              7
+            ]
+          },
+          "max_pairs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 50,
+            "description": "Maximum number of suspected pairs (and issues) to list; result.pairs_total and clusters still cover every pair.",
+            "examples": [
+              50,
+              10,
+              200
+            ]
+          },
+          "lang": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ko"
+            ],
+            "default": "en",
+            "description": "Response language for messages, fixes, summaries and recommended actions: 'en' (English) or 'ko' (Korean). Numbers, codes, ids and enum values do not change.",
+            "examples": [
+              "en",
+              "ko"
+            ]
+          },
+          "strict": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, a verdict of 'review_suggested' (only low-confidence candidates, because a date or description is missing) is returned as a structured error (isError=true, code unverified_duplicate_blocked_in_strict_mode) instead of a receipt. 'clean' and 'duplicates_found' receipts are returned normally.",
+            "examples": [
+              false,
+              true
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "screen_invoice_fraud",
+      "description": "Screen an invoice, vendor email or payment-request text for invoice-fraud and phishing red flags and return a rule-based risk score 0-100 (higher = riskier) with verdict 'low_risk' (0-24), 'caution' (25-59) or 'high_risk' (60-100). Signals cover urgency and threats (overdue, legal action, service suspension), requests to change bank account / routing number / IBAN, unusual payment methods (gift card, crypto, Zelle/Venmo/Cash App, Western Union), overpayment-refund and advance-payment asks, sender-domain identity problems when sender_email and expected_domain are supplied (free-mail domain, lookalike: hyphen trick, different TLD, typo distance <= 2, brand embedded in the domain), Reply-To mismatch, a different email domain in the body, contact-detail changes, secrecy or 'do not call / skip verification' requests, shortener/IP/punycode links, executable/archive/macro attachments and amounts just below a round threshold. Each signal appears in issues[] with its weight and the matched evidence snippet, and recommended_actions lists concrete next steps. Use this tool for 'is this vendor email a scam?', 'check this payment request for red flags', 'does this remittance-change email look like phishing?'. Do NOT use it to verify invoice arithmetic (audit_invoice_math), to find duplicate charges (detect_duplicate_charges) or to normalize parsed fields (normalize_financial_fields). Behavior: fully deterministic regex/rule scoring (no LLM, no network, no reputation service); weights are summed per category with caps (pressure 30, payment_details 32, payment_method 30, identity 42, technical 24, amount 12) and capped at 100. It is a red-flag screen, NOT a legal determination or a guarantee — a low_risk verdict does not prove a message is legitimate. English and Korean trigger phrases are both recognized. Errors use status 'error', isError=true, error{code, message, field, details}. lang='ko' localizes labels, fixes, recommended actions, summary and disclaimer. Args: text (10-50,000 characters); optional sender_email, reply_to, expected_domain (strongly recommended for domain checks), lang ('en'|'ko'), strict (true = any verdict above low_risk becomes a structured error 'fraud_risk_blocked_in_strict_mode' so a payment workflow can halt). Returns: result{risk_score, risk_level, signals[], categories{}, positive_indicators[], recommended_actions[], summary, disclaimer, meta{}}, issues[], fix_summary, rule_ids (IR-FRAUD-01..17), warnings, pricing metadata.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "description": "Deterministically screen an invoice, vendor email or payment-request text for invoice-fraud and phishing red flags: urgency/threats, bank-account or routing changes, gift-card/crypto/transfer-app payment requests, overpayment refunds, lookalike or free-mail sender domains, Reply-To mismatch, secrecy or verification-bypass requests, risky links/attachments and threshold-evading amounts. Returns a rule-based risk score 0-100 (higher = riskier), verdict low_risk | caution | high_risk, evidence per signal and recommended actions in en/ko. Not a legal determination.",
+        "examples": [
+          {
+            "text": "Invoice #1042 from Acme Printing LLC. Amount due: $1,250.00 by March 31, 2026. Please pay by bank transfer to our account on file. Thank you for your business.",
+            "sender_email": "billing@acmeprinting.com",
+            "expected_domain": "acmeprinting.com"
+          },
+          {
+            "text": "URGENT: Final notice - your invoice is overdue! Our bank account has changed. Please wire the payment immediately to the new account (new routing number 021000021). New phone number: 555-0100. Keep this confidential and do not call us - just reply.",
+            "sender_email": "billing@acme-invoice.net",
+            "expected_domain": "acmeprinting.com",
+            "reply_to": "accounts.acme@gmail.com",
+            "lang": "en"
+          },
+          {
+            "text": "긴급합니다! 연체된 인보이스를 오늘까지 새 입금 계좌로 보내주세요. 계좌번호가 변경되었습니다. 기프트카드로 결제해주세요.",
+            "lang": "ko"
+          }
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 50000,
+            "description": "The full invoice, vendor email or payment-request body to screen (plain text, 10-50,000 characters). English and Korean trigger phrases are both recognized; HTML and attachments are read as text.",
+            "examples": [
+              "Final notice: our bank account has changed. Wire the overdue invoice today."
+            ]
+          },
+          "sender_email": {
+            "type": "string",
+            "description": "The From address exactly as shown. Enables domain checks: free-mail provider detection, lookalike similarity against expected_domain, Reply-To comparison and body-email domain comparison.",
+            "examples": [
+              "billing@acme-invoice.net",
+              "billing@acmeprinting.com"
+            ]
+          },
+          "reply_to": {
+            "type": "string",
+            "description": "The Reply-To address when it differs from the From address; a different domain is flagged as a reply-to mismatch.",
+            "examples": [
+              "accounts.acme@gmail.com"
+            ]
+          },
+          "expected_domain": {
+            "type": "string",
+            "description": "The vendor's known, independently verified domain (e.g. 'acmeprinting.com'). Used to classify the sender domain as matching, lookalike (hyphen trick, different TLD, typo, brand embedded) or unrelated.",
+            "examples": [
+              "acmeprinting.com",
+              "acme.co.kr"
+            ]
+          },
+          "lang": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ko"
+            ],
+            "default": "en",
+            "description": "Response language for messages, fixes, summaries and recommended actions: 'en' (English) or 'ko' (Korean). Numbers, codes, ids and enum values do not change.",
+            "examples": [
+              "en",
+              "ko"
+            ]
+          },
+          "strict": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, any verdict above low_risk ('caution' or 'high_risk') is returned as a structured error (isError=true, code fraud_risk_blocked_in_strict_mode, details carry risk_score, verdict and signal_codes) so a payment workflow can halt. A low_risk receipt is returned normally.",
+            "examples": [
+              false,
+              true
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "normalize_financial_fields",
+      "description": "Normalize country-specific financial fields into canonical values you can safely compute on. Dates become ISO 8601: ISO and named-month dates (2026-03-04, 4 Mar 2026, 2026년 3월 4일) resolve directly; numeric dates resolve only when the order is unambiguous (one part > 12) or when the caller sets date_order; a numerically ambiguous date such as 03/04/2026 is NEVER guessed — it returns status 'ambiguous', value=null and both candidates (2026-04-03 day_first and 2026-03-04 month_first) with an explicit order label. Money and number strings are parsed with locale separators ('1.234,56 €', '$1,234.56', '₩12,500', '12,500원', '(1,234.56)' negative) into exact decimal strings, and money is quantized to the currency's minor units and returned with its detected currency. Phone numbers become E.164 using country_hint/default_country, and postal codes are validated per country. Verdict: 'ok' (all resolved), 'unverified' (some field ambiguous/unverified/invalid) or 'invalid' (all invalid). Use this tool for 'parse this European invoice date and amount', 'what does 1.234,56 mean?', 'convert this phone and postal code', 'turn these receipt fields into ISO dates and decimals'. It is the natural first step before audit_invoice_math, detect_duplicate_charges or calc_margin_breakeven when inputs are in local formats. Do NOT use it to validate sums (audit_invoice_math), screen messages (screen_invoice_fraud) or calculate margins (calc_margin_breakeven). Behavior: deterministic, stateless, Decimal-only; shared postal shapes without a country hint are returned as 'ambiguous' with country candidates rather than guessed. Errors use status 'error', isError=true and error{code, message, field, details}. lang='ko' localizes notes, messages, fixes and summaries. Args: fields[{id?, kind: auto|date|money|number|percent|phone|postal, value, country_hint?}] (1-200); optional default_country, default_currency, date_order (auto default | day_first | month_first — resolves ambiguous dates as an explicit caller policy, flagged ambiguous_input=true with confidence 80), lang ('en'|'ko'), strict (true = any field not resolved becomes a structured error 'unverified_fields_blocked_in_strict_mode'). Returns: result{fields[] (status, value, confidence, reason, note, candidates[] and per-kind keys such as iso, iso_datetime, convention, order_source, currency, separator_style, e164, format), counts, unresolved_ids, summary}, issues[], fix_summary, score (mean confidence 0-100), rule_ids (IR-NORM-01..10), warnings, pricing metadata.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "fields"
+        ],
+        "description": "Normalize country-specific financial fields into canonical values: dates to ISO 8601 (a numerically ambiguous date such as 03/04/2026 is NEVER guessed — status 'ambiguous' with both day_first and month_first candidates is returned unless date_order is set), money/number/percent strings ('1.234,56' EUR, '$1,234.56', '₩12,500', '12,500원') to exact decimal strings quantized to the currency's minor units, phone numbers to E.164 and postal codes to country formats. Pass one array of typed fields.",
+        "examples": [
+          {
+            "fields": [
+              {
+                "id": "inv_date",
+                "kind": "date",
+                "value": "03/04/2026"
+              },
+              {
+                "id": "due_date",
+                "kind": "date",
+                "value": "2026-04-03"
+              },
+              {
+                "id": "amount",
+                "kind": "money",
+                "value": "1.234,56 €"
+              },
+              {
+                "id": "phone",
+                "kind": "phone",
+                "value": "(808) 555-0123",
+                "country_hint": "US"
+              },
+              {
+                "id": "zip",
+                "kind": "postal",
+                "value": "96813",
+                "country_hint": "US"
+              }
+            ]
+          },
+          {
+            "fields": [
+              {
+                "id": "d1",
+                "kind": "date",
+                "value": "25/04/2026"
+              },
+              {
+                "id": "d2",
+                "kind": "date",
+                "value": "4 Mar 2026"
+              },
+              {
+                "id": "d3",
+                "kind": "date",
+                "value": "2026년 3월 4일"
+              },
+              {
+                "id": "total",
+                "kind": "money",
+                "value": "₩12,500"
+              },
+              {
+                "id": "tax",
+                "kind": "percent",
+                "value": "8.25%"
+              },
+              {
+                "id": "phone",
+                "kind": "phone",
+                "value": "010-1234-5678",
+                "country_hint": "KR"
+              }
+            ],
+            "default_country": "KR",
+            "lang": "ko"
+          },
+          {
+            "fields": [
+              {
+                "id": "d1",
+                "kind": "date",
+                "value": "03/04/2026"
+              },
+              {
+                "id": "d2",
+                "kind": "date",
+                "value": "03/05/2026"
+              }
+            ],
+            "date_order": "month_first",
+            "lang": "en"
+          }
+        ],
+        "properties": {
+          "fields": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 200,
+            "description": "Fields to normalize (1-200). Each field is processed independently; unresolved fields are listed in result.unresolved_ids and issues[].",
+            "items": {
+              "type": "object",
+              "required": [
+                "value"
+              ],
+              "properties": {
+                "id": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ],
+                  "description": "Your field id, echoed in issues and unresolved_ids (defaults to f1, f2 ...). Must be unique.",
+                  "examples": [
+                    "inv_date",
+                    "amount"
+                  ]
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "auto",
+                    "date",
+                    "money",
+                    "number",
+                    "percent",
+                    "phone",
+                    "postal"
+                  ],
+                  "default": "auto",
+                  "description": "Field type: auto (detect), date, money, number, percent, phone or postal. Use 'money' for anything with a currency symbol/code so it is quantized to the currency's minor units.",
+                  "examples": [
+                    "date",
+                    "money",
+                    "phone"
+                  ]
+                },
+                "value": {
+                  "type": [
+                    "string",
+                    "number"
+                  ],
+                  "description": "The raw text as printed (e.g. '03/04/2026', '1.234,56 €', '₩12,500', '(808) 555-0123') or a plain JSON number for number/money fields.",
+                  "examples": [
+                    "03/04/2026",
+                    "1.234,56 €",
+                    "₩12,500",
+                    "(808) 555-0123"
+                  ]
+                },
+                "country_hint": {
+                  "type": "string",
+                  "description": "2-letter ISO country code for this field (e.g. 'US', 'KR', 'DE'). Resolves '$'/'¥' currency variants, national phone numbers and postal-code formats. Falls back to default_country.",
+                  "examples": [
+                    "US",
+                    "KR",
+                    "DE"
+                  ]
+                }
+              }
+            },
+            "examples": [
+              [
+                {
+                  "id": "state_date",
+                  "kind": "date",
+                  "value": "03/04/2026"
+                },
+                {
+                  "id": "amount",
+                  "kind": "money",
+                  "value": "$1,234.56"
+                }
+              ]
+            ]
+          },
+          "default_country": {
+            "type": "string",
+            "description": "Default 2-letter ISO country code applied to fields without country_hint (phone numbers, postal codes, '$' and '¥' currency symbols). It never makes an ambiguous date guessed.",
+            "examples": [
+              "US",
+              "KR",
+              "DE"
+            ]
+          },
+          "default_currency": {
+            "type": "string",
+            "description": "ISO 4217 code used for money fields that have no currency symbol or code (e.g. '1,250.00'). Without it such a field is returned with currency null and a warning.",
+            "examples": [
+              "USD",
+              "KRW",
+              "EUR"
+            ]
+          },
+          "date_order": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "day_first",
+              "month_first"
+            ],
+            "default": "auto",
+            "description": "'auto' (default) never guesses a numeric date when both day-first and month-first are valid — it returns status 'ambiguous' with both candidates. Set 'day_first' or 'month_first' to resolve such dates explicitly as a caller policy (the field is flagged ambiguous_input=true and confidence 80).",
+            "examples": [
+              "auto",
+              "day_first",
+              "month_first"
+            ]
+          },
+          "lang": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ko"
+            ],
+            "default": "en",
+            "description": "Response language for messages, fixes, summaries and recommended actions: 'en' (English) or 'ko' (Korean). Numbers, codes, ids and enum values do not change.",
+            "examples": [
+              "en",
+              "ko"
+            ]
+          },
+          "strict": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, any verdict other than 'ok' (at least one field ambiguous, unverified or invalid) is returned as a structured error (isError=true, code unverified_fields_blocked_in_strict_mode, details lists the unresolved fields) instead of a receipt.",
+            "examples": [
+              false,
+              true
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "calc_margin_breakeven",
+      "description": "Calculate the true per-unit economics of a sale for a small business. From sale price, unit cost, waste rate, packaging and other fixed costs, card/platform/delivery fees (each a percent of the sale price plus a fixed per-order fee), it returns: waste-adjusted product cost = unit_cost / (1 - waste_pct/100); total fees; net profit per sale; net margin %; the breakeven price (smallest price where net profit >= 0); the price that reaches target_margin_pct; and the discount floor at min_margin_pct with the maximum discount amount and percent you can give away. Verdict: 'healthy' (net margin >= target), 'below_target', 'below_floor' (below min_margin_pct while still profitable), 'breakeven' (net profit exactly 0) or 'loss'. Use this tool for 'am I actually making money on this $25 item?', 'what price do I need for a 30% margin?', 'how much can I discount before I lose money?', 'do delivery-app fees wipe out my profit?'. Do NOT use it to check an invoice's arithmetic (audit_invoice_math), to detect duplicate charges (detect_duplicate_charges) or to screen a message (screen_invoice_fraud). Behavior: stateless, deterministic, Decimal-only; every price is found by exact search in minor-unit steps so the rounded price really meets the margin (prices are rounded UP). Percent fees are capped below 100% and a margin above 100% minus fee% returns the structured error 'unattainable_margin'. Errors use status 'error', isError=true and error{code, message, field, details}. lang='ko' localizes messages, fixes and the summary. Args: currency (default USD); sale_price (>0); unit_cost (>=0); waste_pct (0-<100, default 0); packaging_cost; other_fixed_cost; payment_fee_pct + payment_fee_fixed; platform_fee_pct + platform_fee_fixed; delivery_fee_pct + delivery_fee_fixed; target_margin_pct (default 30); min_margin_pct (default 0, sets the discount floor); lang ('en'|'ko'); strict (true = a verdict of loss, breakeven or below_floor becomes a structured error 'margin_floor_blocked_in_strict_mode'). Returns: result{costs{}, fees{components, total_fee_amount, effective_fee_rate_pct}, net_profit, net_margin_pct, margin_before_fees_pct, breakeven_price, target_margin{margin_pct, price, gap_to_target_price, achieved}, min_margin{floor_price}, max_discount{amount, pct, floor_price, floor_met, shortfall}, formula, summary}, issues[], fix_summary, score (margin health 0-100 vs target), rule_ids (IR-MB-01..09), warnings, pricing metadata.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "sale_price",
+          "unit_cost"
+        ],
+        "description": "Calculate the true per-unit economics of a small-business sale: waste-adjusted product cost, packaging and other fixed costs, card/platform/delivery fees (percent + fixed), net profit, net margin %, breakeven price, target-margin price and the discount floor. Percent fees apply to the sale price; fixed fees are per order. Prices are rounded up to the currency's minor unit so the target is actually met.",
+        "examples": [
+          {
+            "currency": "USD",
+            "sale_price": "25.00",
+            "unit_cost": "8.00",
+            "waste_pct": "5",
+            "packaging_cost": "1.50",
+            "payment_fee_pct": "2.9",
+            "payment_fee_fixed": "0.30",
+            "delivery_fee_pct": "15",
+            "target_margin_pct": "30"
+          },
+          {
+            "currency": "KRW",
+            "sale_price": "12000",
+            "unit_cost": "4000",
+            "waste_pct": "5",
+            "packaging_cost": "500",
+            "payment_fee_pct": "2",
+            "delivery_fee_pct": "12",
+            "delivery_fee_fixed": "3000",
+            "target_margin_pct": "25",
+            "min_margin_pct": "10",
+            "lang": "ko"
+          },
+          {
+            "currency": "USD",
+            "sale_price": "10.00",
+            "unit_cost": "8.00",
+            "waste_pct": "10",
+            "packaging_cost": "1.50",
+            "payment_fee_pct": "3",
+            "payment_fee_fixed": "0.30",
+            "target_margin_pct": "30"
+          }
+        ],
+        "properties": {
+          "currency": {
+            "type": "string",
+            "default": "USD",
+            "description": "ISO 4217 currency code fixing the minor units (USD/EUR 2 decimals, KRW/JPY 0) for every output amount.",
+            "examples": [
+              "USD",
+              "KRW",
+              "EUR"
+            ]
+          },
+          "sale_price": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "description": "Selling price per unit or order before fees (must be greater than 0).",
+            "examples": [
+              "25.00",
+              12000
+            ]
+          },
+          "unit_cost": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "description": "Direct cost of goods per unit/order before waste (ingredients, materials, labor you pay per sale).",
+            "examples": [
+              "8.00",
+              4000
+            ]
+          },
+          "waste_pct": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "default": 0,
+            "description": "Spoilage / loss rate in percent (0-99.99). Waste-adjusted cost = unit_cost / (1 - waste_pct/100): with 10% waste you must prepare 1.111 units to sell 1.",
+            "examples": [
+              "5",
+              "10",
+              0
+            ]
+          },
+          "packaging_cost": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "default": 0,
+            "description": "Packaging or consumable cost per order (not subject to percent fees).",
+            "examples": [
+              "1.50",
+              500
+            ]
+          },
+          "other_fixed_cost": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "default": 0,
+            "description": "Any other fixed cost per order not covered above (e.g. gas, bag, printed insert).",
+            "examples": [
+              "0",
+              "0.40"
+            ]
+          },
+          "payment_fee_pct": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "default": 0,
+            "description": "Card processor percentage fee of the sale price (e.g. 2.9 for $2.90 per $100).",
+            "examples": [
+              "2.9",
+              2
+            ]
+          },
+          "payment_fee_fixed": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "default": 0,
+            "description": "Card processor fixed fee per transaction (e.g. $0.30).",
+            "examples": [
+              "0.30",
+              0
+            ]
+          },
+          "platform_fee_pct": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "default": 0,
+            "description": "Marketplace or ordering platform percentage fee of the sale price.",
+            "examples": [
+              "10",
+              0
+            ]
+          },
+          "platform_fee_fixed": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "default": 0,
+            "description": "Platform fixed fee per order.",
+            "examples": [
+              "0.25",
+              0
+            ]
+          },
+          "delivery_fee_pct": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "default": 0,
+            "description": "Delivery-app commission as a percentage of the sale price (e.g. 15-30%).",
+            "examples": [
+              "15",
+              "12"
+            ]
+          },
+          "delivery_fee_fixed": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "default": 0,
+            "description": "Delivery-app fixed fee per order.",
+            "examples": [
+              "0",
+              3000
+            ]
+          },
+          "target_margin_pct": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "default": 30,
+            "description": "Desired net margin as a percentage of the sale price (0 to <100). Used for the target-margin price and the margin health score. Must stay below 100% minus the total percent fees.",
+            "examples": [
+              "30",
+              "25",
+              "40"
+            ]
+          },
+          "min_margin_pct": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "default": 0,
+            "description": "Lowest acceptable net margin as a percentage of the sale price (default 0 = breakeven). Sets the discount floor and max discount.",
+            "examples": [
+              "0",
+              "10",
+              "15"
+            ]
+          },
+          "lang": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ko"
+            ],
+            "default": "en",
+            "description": "Response language for messages, fixes, summaries and recommended actions: 'en' (English) or 'ko' (Korean). Numbers, codes, ids and enum values do not change.",
+            "examples": [
+              "en",
+              "ko"
+            ]
+          },
+          "strict": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, a sale price at or below the discount floor (verdict 'loss', 'breakeven' or 'below_floor') is returned as a structured error (isError=true, code margin_floor_blocked_in_strict_mode, details carry net_profit, net_margin_pct and floor_price) instead of a receipt. 'healthy' and 'below_target' are returned normally.",
+            "examples": [
+              false,
+              true
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.imloveleejoy-code/invoice-receipt-qa",
+    "version": "1.0.0",
+    "remoteUrl": "https://invoice-receipt-qa-mcp.onrender.com/mcp",
+    "publishedAt": "2026-12-22T23:26:49.803208Z",
+    "fetchedAt": "2026-12-23T08:35:53.446Z",
+    "toolsSha256": "17763bfbb7c4f892205571b2c18f657c7b7dc5091d9d5b299f33920669ab0531"
+  }
+}

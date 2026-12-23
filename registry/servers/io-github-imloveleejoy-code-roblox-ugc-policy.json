@@ -1,0 +1,569 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.imloveleejoy-code/roblox-ugc-policy",
+  "title": "Roblox UGC Policy QA",
+  "category": "Developer Tools & DevOps",
+  "description": "Deterministic Roblox UGC pre-upload policy QA: metadata, attachment, texture, triage, Robux.",
+  "tools": [
+    {
+      "name": "audit_ugc_metadata",
+      "description": "Audit one Roblox UGC item's name and description before upload against Roblox Marketplace moderation rules — the pre-upload metadata gate for UGC creators and AI agents. It scans the listing text for (1) prohibited IP/brand terms (Naruto, Nike, Pokemon, Disney, ... 120 terms); (2) obfuscated forms — leetspeak (N4ruto, G0ku) or spaced letters ('N a r u t o') are normalized and re-matched; (3) Roblox official impersonation ('Official Roblox', 'Roblox Admin', 'Roblox logo' = high; plain 'Roblox'/'Robloxian' or 'Official/공식' = medium); (4) external links, emails, @handles and social contact phrases; (5) promo wording — free Robux, Robux, promo code, USD/cash (high), free, discount, sale (medium); (6) excessive special characters (ratio > 50%, 4+ symbols), emoji overload (>3), repeated-character runs; (7) length (name > 50, description > 1,000) and (8) ALL-CAPS. Verdict: 'pass' or 'needs_fix', score 0-100 (high -30, medium -15, low -5; pass needs score >= 80 and no high/medium issue), issues with localized fixes and evidence, and a safe physical-description title in en and ko (suggested_title). It is different from validate_attachment_category (category/Attachment name), check_texture_policy (texture) and triage_ugc_rejection (rejection message): use audit_ugc_metadata only for listing text. When to call this tool: 'is this UGC name safe to upload?', 'check for Naruto or Nike words', 'does N4ruto pass the filter?', '아이템 이름·설명에 금지어나 링크 있나?', '무료 로벅스 문구 넣었는데 반려될까?'. When NOT to call: category/Attachment name -> validate_attachment_category; texture facts -> check_texture_policy; a rejection message -> triage_ugc_rejection; earnings -> calc_ugc_robux_net. Args: name (required, 1-200 chars, 50-char listing limit); optional description (<= 4,000 chars, 1,000-char limit); optional item_category (Hat|Hair|Face|Neck|Front|Back|Waist|Shoulder) for the suggested_title template; lang ('en'|'ko'); strict (true = needs_fix -> structured error metadata_needs_fix with the full result in details). Returns: verdict, score, issue_count, issues[{rule_id, code, category, severity, message, suggestion, evidence, field}], checks[8], metrics, matched_terms, suggested_title{en, ko}, score_breakdown, top_fix, fixes, summary, disclaimer. Name/description are never echoed raw (length + sha256 only). Deterministic, read-only, idempotent, Python stdlib only, no LLM, no network; tools/call is rate limited to 60 calls/60 s per IP and the first 3 calls per UTC day are free; pricing metadata is echoed in every receipt.",
+      "inputSchema": {
+        "type": "object",
+        "description": "Audit one Roblox UGC item's name and description before upload. Checks the listing text for prohibited IP/brand terms (direct and leetspeak/separator-obfuscated), Roblox official impersonation, external links / emails / @handles, free-Robux and promo wording, excessive special characters, emoji overload, length limits and ALL-CAPS shouting. Returns verdict pass|needs_fix, score 0-100, issues with localized fixes and evidence, and a safe physical-description replacement title in en and ko.",
+        "examples": [
+          {
+            "name": "Naruto Ninja Headband",
+            "description": "Free Robux! join discord.gg/abc — @myhandle",
+            "item_category": "Hat",
+            "lang": "ko"
+          },
+          {
+            "name": "Cozy Knit Beanie",
+            "description": "Hand-shaped knit beanie with a folded brim. Soft acrylic yarn, no logos or text.",
+            "item_category": "Hat",
+            "lang": "en"
+          },
+          {
+            "name": "G0ku Saiyan Hair",
+            "description": "Spiky layered hairstyle accessory.",
+            "item_category": "Hair",
+            "lang": "en"
+          }
+        ],
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "UGC item title to audit (1-200 characters; the listing policy limit used by the rule is 50 characters). Never echoed back raw in the receipt (only name_chars + name_sha256).",
+            "examples": [
+              "Naruto Ninja Headband",
+              "Cozy Knit Beanie"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000,
+            "description": "Optional UGC item description (up to 4,000 characters; the listing policy limit used by the rule is 1,000 characters). Audited with the same detectors as the name; omitted or empty -> only the name is audited (a warning is added). Never echoed back raw (description_chars + description_sha256).",
+            "examples": [
+              "Hand-shaped knit beanie with a folded brim. Soft acrylic yarn, no logos or text."
+            ]
+          },
+          "item_category": {
+            "type": "string",
+            "enum": [
+              "Hat",
+              "Hair",
+              "Face",
+              "Neck",
+              "Front",
+              "Back",
+              "Waist",
+              "Shoulder"
+            ],
+            "description": "Optional accessory category (Hat, Hair, Face, Neck, Front, Back, Waist, Shoulder; case-insensitive). Used only to pick the category template for suggested_title when the name cannot be salvaged — it does not change the rules.",
+            "examples": [
+              "Hat",
+              "Hair",
+              "Waist"
+            ]
+          },
+          "lang": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ko"
+            ],
+            "default": "en",
+            "description": "Response language for issue messages, suggestions, reasons and summaries: 'en' (English) or 'ko' (Korean). Codes, rule ids and numbers do not change.",
+            "examples": [
+              "en",
+              "ko"
+            ]
+          },
+          "strict": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, a non-clean outcome becomes a structured error (isError=true) instead of a receipt: audit_ugc_metadata -> metadata_needs_fix; validate_attachment_category -> attachment_mismatch; check_texture_policy -> texture_policy_failed (needs_fix) or texture_unverified (unverified); triage_ugc_rejection -> rejection_ambiguous (unknown or mixed); calc_ugc_robux_net -> ugc_not_profitable (breakeven or loss). The error details carry the full result. Default false returns the honest receipt.",
+            "examples": [
+              false,
+              true
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "validate_attachment_category",
+      "description": "Validate a Roblox UGC accessory category against the official Attachment name table before upload — the attachment/category gate for UGC creators and AI agents. The 8 categories (Hat, Hair, Face, Neck, Front, Back, Waist, Shoulder) map to 14 official Attachment names: HatAttachment, HairAttachment, FaceFrontAttachment, FaceCenterAttachment, NeckAttachment, BodyFrontAttachment, BodyBackAttachment, WaistFrontAttachment, WaistCenterAttachment, WaistBackAttachment, RightShoulderAttachment, LeftShoulderAttachment, RightCollarAttachment, LeftCollarAttachment. It catches (1) typos (HatAttatchment -> HatAttachment) with the nearest canonical suggestion; (2) case-only differences (hatattachment -> low case_mismatch, still pass, exact casing suggested); (3) category mismatches (Hat + HairAttachment -> high category_mismatch; suggests the valid name for the category and the category the Attachment belongs to); (4) legacy names (FrontAttachment -> BodyFrontAttachment, BackAttachment -> BodyBackAttachment, FaceTopAttachment -> FaceCenterAttachment); (5) rig/tool-only names (RightGripAttachment, RootRigAttachment, WaistRigAttachment ...). Verdict 'pass' or 'needs_fix', score 0-100 (high -30, medium -15, low -5; pass needs score >= 80 and no high/medium issue), attachment_matched, allowed_attachments, suggested_attachment, suggested_category. It is different from audit_ugc_metadata (listing text), check_texture_policy (texture) and triage_ugc_rejection (rejection message): use validate_attachment_category only for the category <-> Attachment pair. When to call this tool: 'is HatAttachment right for a Hat?', 'which Attachment goes with Waist?', 'my hat uses HairAttachment — mismatch?', 'HatAttatchment 오타 맞아?', 'Waist에 쓸 Attachment 이름 알려줘'. When NOT to call: name/description -> audit_ugc_metadata; texture facts -> check_texture_policy; rejection message -> triage_ugc_rejection; earnings -> calc_ugc_robux_net. Args: category (required: Hat|Hair|Face|Neck|Front|Back|Waist|Shoulder, case-insensitive); attachment_name (required, 1-100 chars); lang ('en'|'ko'); strict (true = needs_fix -> structured error attachment_mismatch with the full result in details). Returns: verdict, score, issue_count, issues[...], checks[5], category, attachment_matched, case_normalized, allowed_attachments, suggested_attachment, suggested_category, valid_categories_for_attachment, score_breakdown, top_fix, fixes, summary, disclaimer. Deterministic, read-only, idempotent, Python stdlib only, no LLM, no network; tools/call is rate limited to 60 calls/60 s per IP and the first 3 calls per UTC day are free; pricing metadata is echoed in every receipt.",
+      "inputSchema": {
+        "type": "object",
+        "description": "Validate a Roblox UGC accessory category against the official Attachment name table (Hat -> HatAttachment, Hair -> HairAttachment, Face -> FaceFrontAttachment/FaceCenterAttachment, Neck -> NeckAttachment, Front -> BodyFrontAttachment, Back -> BodyBackAttachment, Waist -> WaistFront/WaistCenter/WaistBackAttachment, Shoulder -> Right/LeftShoulderAttachment, Right/LeftCollarAttachment, NeckAttachment). Catches typos, case differences, category mismatches, legacy names and rig-only attachments, and returns the exact name to use.",
+        "examples": [
+          {
+            "category": "Hat",
+            "attachment_name": "HatAttachment",
+            "lang": "en"
+          },
+          {
+            "category": "Waist",
+            "attachment_name": "WaistCenterAttatchment",
+            "lang": "ko"
+          },
+          {
+            "category": "Front",
+            "attachment_name": "FrontAttachment",
+            "lang": "en"
+          }
+        ],
+        "required": [
+          "category",
+          "attachment_name"
+        ],
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "Hat",
+              "Hair",
+              "Face",
+              "Neck",
+              "Front",
+              "Back",
+              "Waist",
+              "Shoulder"
+            ],
+            "description": "Accessory category to validate against: Hat, Hair, Face, Neck, Front, Back, Waist or Shoulder (case-insensitive). Unknown values return error unknown_category with the allowed list.",
+            "examples": [
+              "Hat",
+              "Waist",
+              "Shoulder"
+            ]
+          },
+          "attachment_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "The Attachment object name used in the accessory model (for example HatAttachment or WaistCenterAttachment; 1-100 characters). Leading/trailing spaces are trimmed; letter case is compared exactly and a case-only difference is a low-severity case_mismatch.",
+            "examples": [
+              "HatAttachment",
+              "WaistCenterAttatchment",
+              "FrontAttachment"
+            ]
+          },
+          "lang": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ko"
+            ],
+            "default": "en",
+            "description": "Response language for issue messages, suggestions, reasons and summaries: 'en' (English) or 'ko' (Korean). Codes, rule ids and numbers do not change.",
+            "examples": [
+              "en",
+              "ko"
+            ]
+          },
+          "strict": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, a non-clean outcome becomes a structured error (isError=true) instead of a receipt: audit_ugc_metadata -> metadata_needs_fix; validate_attachment_category -> attachment_mismatch; check_texture_policy -> texture_policy_failed (needs_fix) or texture_unverified (unverified); triage_ugc_rejection -> rejection_ambiguous (unknown or mixed); calc_ugc_robux_net -> ugc_not_profitable (breakeven or loss). The error details carry the full result. Default false returns the honest receipt.",
+            "examples": [
+              false,
+              true
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "check_texture_policy",
+      "description": "Check a Roblox UGC texture's metadata against upload policy before upload — the texture policy gate for UGC creators and AI agents. From width/height (px) and optional format, alpha and content flags it evaluates six rules: resolution <= 2,048 px per side (high texture_too_large); square aspect recommended (low non_square_texture); alpha warning (has_alpha_channel=true or transparent_pixel_pct>0 -> low alpha_transparency_present; >= 50% transparent -> medium heavy_transparency); format (PNG/JPEG pass; TGA -> medium deprecated_tga_format; WebP/BMP/GIF -> high unsupported_format); content flags (contains_logo -> high logo_on_texture; contains_text / contains_signature -> medium; the same keywords in texture_description trigger the same findings); minimum 64 px (medium texture_too_small). Verdict: 'needs_fix' if any high/medium issue or score < 80; 'unverified' if no blocking issue but a check could not run (alpha fields, format, or content flags/description missing); otherwise 'pass'. It is different from audit_ugc_metadata (listing text), validate_attachment_category (Attachment name) and triage_ugc_rejection (rejection message): use check_texture_policy when you know the texture facts and want a policy verdict — it checks metadata, not pixels. When to call this tool: 'is a 4096 px texture OK for a UGC hat?', 'TGA with a logo — will it pass?', '텍스처 2048px 이하인지, 투명도·서명 문제 있나?', 'PNG 1024x1024 no text no logo — pass?'. When NOT to call: name/description -> audit_ugc_metadata; category/Attachment -> validate_attachment_category; rejection message -> triage_ugc_rejection; earnings -> calc_ugc_robux_net. Args: width, height (required integers, px); optional format (png|jpg|jpeg|tga|webp|bmp|gif|tiff|heic|unknown), has_alpha_channel, contains_text, contains_signature, contains_logo (bools), transparent_pixel_pct (0-100), texture_description (<= 2,000 chars, keyword-scanned); lang ('en'|'ko'); strict (true = needs_fix -> texture_policy_failed; unverified -> texture_unverified; full result in details). Returns: verdict, score, issue_count, issues[...], checks[6] with status pass|fail|unverified, unverified_checks, metrics{width, height, max_dimension, min_dimension, megapixels, aspect_ratio, is_square, is_power_of_two, has_alpha_channel, transparent_pixel_pct, format, contains_text, contains_signature, contains_logo}, score_breakdown, top_fix, fixes, summary, disclaimer. Deterministic, read-only, idempotent, Python stdlib only, no LLM, no network; tools/call is rate limited to 60 calls/60 s per IP and the first 3 calls per UTC day are free; pricing metadata is echoed in every receipt.",
+      "inputSchema": {
+        "type": "object",
+        "description": "Check a Roblox UGC texture's metadata against upload policy: resolution <= 2,048 px per side, square recommendation, minimum 64 px, PNG/JPEG format (TGA deprecated, others unsupported), alpha transparency warning (>= 50% transparent -> medium) and text / signature / logo content flags or description keywords. Returns verdict pass|needs_fix|unverified, score, issues, per-rule checks with status and metrics.",
+        "examples": [
+          {
+            "width": 1024,
+            "height": 1024,
+            "format": "png",
+            "has_alpha_channel": false,
+            "transparent_pixel_pct": 0,
+            "contains_text": false,
+            "contains_signature": false,
+            "contains_logo": false,
+            "lang": "en"
+          },
+          {
+            "width": 4096,
+            "height": 2048,
+            "format": "tga",
+            "has_alpha_channel": true,
+            "transparent_pixel_pct": 35,
+            "contains_text": true,
+            "contains_logo": true,
+            "lang": "ko"
+          },
+          {
+            "width": 1024,
+            "height": 1024
+          }
+        ],
+        "required": [
+          "width",
+          "height"
+        ],
+        "properties": {
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65536,
+            "description": "Texture width in pixels (1-65,536). The policy limit is 2,048 px; a non-square texture is a low non_square_texture finding; below 64 px is medium texture_too_small.",
+            "examples": [
+              1024,
+              4096,
+              128
+            ]
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65536,
+            "description": "Texture height in pixels (1-65,536). Same rules as width.",
+            "examples": [
+              1024,
+              2048,
+              128
+            ]
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "png",
+              "jpg",
+              "jpeg",
+              "tga",
+              "webp",
+              "bmp",
+              "gif",
+              "tiff",
+              "heic",
+              "unknown"
+            ],
+            "description": "Optional texture file format: png and jpg (jpeg accepted as an alias) pass; tga is medium deprecated_tga_format; webp, bmp, gif, tiff, heic and unknown are high unsupported_format. When omitted the file_format check is unverified.",
+            "examples": [
+              "png",
+              "jpg",
+              "tga"
+            ]
+          },
+          "has_alpha_channel": {
+            "type": "boolean",
+            "description": "Optional: whether the texture has an alpha channel. true (with no transparent_pixel_pct) raises the low alpha_transparency_present warning. When both this and transparent_pixel_pct are omitted the alpha check is unverified.",
+            "examples": [
+              true,
+              false
+            ]
+          },
+          "transparent_pixel_pct": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Optional: percentage of fully transparent pixels (0-100). > 0 raises the low alpha_transparency_present warning; >= 50 is medium heavy_transparency; 0 is clean.",
+            "examples": [
+              0,
+              35,
+              60
+            ]
+          },
+          "contains_text": {
+            "type": "boolean",
+            "description": "Optional flag: the texture contains text/lettering -> medium text_on_texture. Omitting all three content flags and texture_description leaves the content check unverified.",
+            "examples": [
+              false,
+              true
+            ]
+          },
+          "contains_signature": {
+            "type": "boolean",
+            "description": "Optional flag: the texture contains a signature/watermark -> medium signature_on_texture.",
+            "examples": [
+              false,
+              true
+            ]
+          },
+          "contains_logo": {
+            "type": "boolean",
+            "description": "Optional flag: the texture contains a logo or brand mark -> high logo_on_texture (IP risk).",
+            "examples": [
+              false,
+              true
+            ]
+          },
+          "texture_description": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "Optional free-text note about the texture (up to 2,000 characters). Keyword-scanned for text/lettering, signature/autograph and logo/watermark (EN+KO) and the same findings are raised. Never echoed back raw (length + sha256 only).",
+            "examples": [
+              "Albedo texture with a small artist signature in the corner"
+            ]
+          },
+          "lang": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ko"
+            ],
+            "default": "en",
+            "description": "Response language for issue messages, suggestions, reasons and summaries: 'en' (English) or 'ko' (Korean). Codes, rule ids and numbers do not change.",
+            "examples": [
+              "en",
+              "ko"
+            ]
+          },
+          "strict": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, a non-clean outcome becomes a structured error (isError=true) instead of a receipt: audit_ugc_metadata -> metadata_needs_fix; validate_attachment_category -> attachment_mismatch; check_texture_policy -> texture_policy_failed (needs_fix) or texture_unverified (unverified); triage_ugc_rejection -> rejection_ambiguous (unknown or mixed); calc_ugc_robux_net -> ugc_not_profitable (breakeven or loss). The error details carry the full result. Default false returns the honest receipt.",
+            "examples": [
+              false,
+              true
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "triage_ugc_rejection",
+      "description": "Classify a Roblox UGC upload or moderation rejection message (or symptom text) and return a 6-step prioritized recovery checklist — the triage tool for UGC creators and AI agents. It matches 20 weighted EN+KO keyword signals in two families: technical upload validation (triangles, mesh/vertex, texture/resolution, GLB/FBX format, upload failed/HTTP 400, file size, attachment, scale, import/Studio, validation error, still pending) and moderation policy (moderated/rejected, Community Standards, Marketplace policy/miscategorization, copyright/IP, inappropriate content, off-platform links, advertising/spam, impersonation/brand, removed). failure_class: 'technical_upload' (only technical), 'moderation_policy' (only moderation), the dominant family when >= 2x the other, 'mixed' when within 2x, 'unknown' when nothing matches. confidence = the dominant family's share of the combined score (0 for unknown). A channel hint adds +10 (studio_upload -> technical; marketplace_moderation -> moderation, creator_dashboard +5). Returns signals with evidence, a 6-step checklist ordered by class (step 1 always captures the exact error; technical leads with file basics and the fix, moderation with metadata, texture and policy), recovery_actions and next_tools. It is different from audit_ugc_metadata, check_texture_policy and validate_attachment_category (pre-upload checks on your own inputs): use triage_ugc_rejection when you already have a rejection message or symptom. When to call this tool: 'upload failed — technical error or moderation?', 'my item was moderated for community standards', 'what do I fix first after a rejection?', '왜 반려됐는지 모르겠어', '이 오류 메시지 뭐야?'. When NOT to call: name/description -> audit_ugc_metadata; texture facts -> check_texture_policy; category/Attachment -> validate_attachment_category; earnings -> calc_ugc_robux_net. Args: message (required, 1-10,000 chars, never echoed raw); optional channel (studio_upload|creator_dashboard|marketplace_moderation|unknown, default unknown); lang ('en'|'ko'); strict (true = unknown/mixed -> structured error rejection_ambiguous with the full result in details). Returns: failure_class, confidence, technical_score, moderation_score, signal_count, signals[{rule_id, family, code, weight, message, evidence}], checklist[6]{step, phase, title, action, tools}, recovery_actions, next_tools, checks[5], metrics, summary, disclaimer. Deterministic, read-only, idempotent, Python stdlib only, no LLM, no network; tools/call is rate limited to 60 calls/60 s per IP and the first 3 calls per UTC day are free; pricing metadata is echoed in every receipt.",
+      "inputSchema": {
+        "type": "object",
+        "description": "Triage a Roblox UGC upload or moderation rejection message (or symptom text) into technical upload validation error vs moderation policy rejection (or mixed / unknown), with weighted EN+KO keyword signals, a 6-step prioritized checklist, localized recovery actions and the sibling tools to run next.",
+        "examples": [
+          {
+            "message": "Upload failed: the mesh has 5,200 triangles (limit 4,000) and the texture resolution exceeds the limit.",
+            "channel": "studio_upload",
+            "lang": "en"
+          },
+          {
+            "message": "Your item was moderated for violating Community Standards (copyright / trademark).",
+            "channel": "marketplace_moderation",
+            "lang": "ko"
+          },
+          {
+            "message": "Asset validation error: unsupported file format, please re-export the GLB.",
+            "lang": "en"
+          }
+        ],
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 10000,
+            "description": "The rejection message, error text or symptom description to triage (1-10,000 characters; English or Korean keywords). Never echoed back raw in the receipt (only message_chars + message_sha256); matched keyword snippets appear as evidence.",
+            "examples": [
+              "Upload failed: the mesh has 5,200 triangles (limit 4,000)."
+            ]
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "studio_upload",
+              "creator_dashboard",
+              "marketplace_moderation",
+              "unknown"
+            ],
+            "description": "Optional hint for where the message appeared: studio_upload adds +10 to the technical score; marketplace_moderation adds +10 (creator_dashboard +5) to the moderation score; unknown (default) adds nothing. Echoed in metrics.",
+            "examples": [
+              "studio_upload",
+              "marketplace_moderation",
+              "unknown"
+            ]
+          },
+          "lang": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ko"
+            ],
+            "default": "en",
+            "description": "Response language for issue messages, suggestions, reasons and summaries: 'en' (English) or 'ko' (Korean). Codes, rule ids and numbers do not change.",
+            "examples": [
+              "en",
+              "ko"
+            ]
+          },
+          "strict": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, a non-clean outcome becomes a structured error (isError=true) instead of a receipt: audit_ugc_metadata -> metadata_needs_fix; validate_attachment_category -> attachment_mismatch; check_texture_policy -> texture_policy_failed (needs_fix) or texture_unverified (unverified); triage_ugc_rejection -> rejection_ambiguous (unknown or mixed); calc_ugc_robux_net -> ugc_not_profitable (breakeven or loss). The error details carry the full result. Default false returns the honest receipt.",
+            "examples": [
+              false,
+              true
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "calc_ugc_robux_net",
+      "description": "Calculate the net Robux and estimated USD a Roblox UGC item earns after platform commission and upfront fees — a reference pricing calculator for UGC creators and AI agents. It applies price_robux x units_sold and a creator share (explicit creator_share_pct, or the sale_channel default: marketplace 30% base with progressive revenue share from 30% at the price floor to 70% at 6x the floor; in_game_own 70%; in_game_other 30%), deducts the upload fee once (default 80 Robux = standard avatar asset upload fee, not refunded if moderated; emissive mask 500, background 200; 0 disables) and shows the refundable publishing_advance_robux only in upfront_cash_robux (recouped from sales, not deducted from net_robux). It computes break_even_units = ceil(upload_fee / creator_robux_per_sale), converts net_robux to USD at dev_ex_rate_usd_per_robux (default $0.0038 per Earned Robux earned on/after 2025-09-05; old balance $0.0035; US 18+ in-game $0.0054) and compares net_robux with devex_min_robux (default 30,000). Verdict: 'profit' (net > 0), 'breakeven' (net = 0), 'loss' (net < 0). It is different from audit_ugc_metadata, validate_attachment_category, check_texture_policy and triage_ugc_rejection (moderation/policy checks): use calc_ugc_robux_net only for money math. Estimate only — fees, advances, 30-day escrow and DevEx rates change; verify in the Creator Hub. When to call this tool: 'how much do I keep from a 300 Robux hat after the upload fee?', 'UGC 순수익 계산해줘', 'is 100 Robux profitable?', 'how many sales break even on the 80 Robux upload fee?', 'what is 35,000 Robux in USD?'. When NOT to call: moderation checks -> audit_ugc_metadata, check_texture_policy or validate_attachment_category; rejection message -> triage_ugc_rejection. Args: price_robux (required, 0-1,000,000,000); optional units_sold (default 1), sale_channel (marketplace|in_game_own|in_game_other), creator_share_pct (0-100), upload_fee_robux, publishing_advance_robux, dev_ex_rate_usd_per_robux, devex_min_robux; lang ('en'|'ko'); strict (true = breakeven/loss -> structured error ugc_not_profitable with the full result in details). Returns: verdict, gross_robux, creator_share_pct, platform_fee_pct, platform_fee_robux, creator_robux_per_sale, gross_creator_robux, upload_fee_robux, publishing_advance_robux, upfront_cash_robux, net_robux, break_even_units, dev_ex_rate_usd_per_robux, estimated_usd, devex_min_robux, meets_devex_minimum, robux_short_of_minimum, checks[5], notes, summary, disclaimer. Deterministic, read-only, idempotent, Python stdlib only, no LLM, no network; tools/call is rate limited to 60 calls/60 s per IP and the first 3 calls per UTC day are free; pricing metadata is echoed in every receipt.",
+      "inputSchema": {
+        "type": "object",
+        "description": "Estimate the net Robux and USD a Roblox UGC item earns: price x units, creator share by sale_channel (marketplace 30% base, in_game_own 70%, in_game_other 30%) or explicit creator_share_pct, upload fee (default 80 Robux) and publishing advance (refundable, shown as upfront cash), break-even units and DevEx USD estimate ($0.0038 per Robux default, 30,000 Robux minimum). Estimate only — verify in Creator Hub.",
+        "examples": [
+          {
+            "price_robux": 300,
+            "upload_fee_robux": 80,
+            "lang": "en"
+          },
+          {
+            "price_robux": 1000,
+            "units_sold": 50,
+            "sale_channel": "in_game_own",
+            "lang": "ko"
+          },
+          {
+            "price_robux": 100,
+            "sale_channel": "marketplace",
+            "creator_share_pct": 30,
+            "upload_fee_robux": 80,
+            "publishing_advance_robux": 600,
+            "lang": "en"
+          }
+        ],
+        "required": [
+          "price_robux"
+        ],
+        "properties": {
+          "price_robux": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000000,
+            "description": "Item sale price in Robux (0-1,000,000,000).",
+            "examples": [
+              300,
+              1000,
+              100
+            ]
+          },
+          "units_sold": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000,
+            "description": "Number of units sold in the period (1-1,000,000, default 1). The upload fee is paid once per submission, not per unit.",
+            "examples": [
+              1,
+              50
+            ]
+          },
+          "sale_channel": {
+            "type": "string",
+            "enum": [
+              "marketplace",
+              "in_game_own",
+              "in_game_other"
+            ],
+            "description": "Where the item sells: marketplace (default; creator receives 30% at the price floor — progressive revenue share can raise it up to 70% at 6x the floor), in_game_own (70% = 30% creator + 40% own game seller) or in_game_other (30%, because the game owner receives the 40% seller share). Ignored when creator_share_pct is supplied.",
+            "examples": [
+              "marketplace",
+              "in_game_own",
+              "in_game_other"
+            ]
+          },
+          "creator_share_pct": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Optional explicit creator share percentage (0-100); overrides the sale_channel default (use it to model a higher progressive revenue-share tier or a custom split).",
+            "examples": [
+              30,
+              50,
+              70
+            ]
+          },
+          "upload_fee_robux": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000000,
+            "description": "One-time upload fee in Robux deducted from net_robux (0-10,000,000). Default 80 = standard avatar asset upload fee (not refunded if moderated); 500 for an emissive mask, 200 for a background; pass 0 to disable.",
+            "examples": [
+              80,
+              500,
+              0
+            ]
+          },
+          "publishing_advance_robux": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100000000,
+            "description": "Optional refundable publishing advance in Robux (default 0). It is recouped from sales, so it is added to upfront_cash_robux but NOT deducted from net_robux.",
+            "examples": [
+              0,
+              600,
+              1000
+            ]
+          },
+          "dev_ex_rate_usd_per_robux": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "description": "Optional DevEx exchange rate in USD per Earned Robux. Default 0.0038 (Earned Robux on/after 2025-09-05; old balance 0.0035; US 18+ in-game 0.0054).",
+            "examples": [
+              0.0038,
+              0.0035
+            ]
+          },
+          "devex_min_robux": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000000,
+            "description": "Optional DevEx cash-out minimum in Robux (default 30,000). Used for meets_devex_minimum and robux_short_of_minimum.",
+            "examples": [
+              30000
+            ]
+          },
+          "lang": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ko"
+            ],
+            "default": "en",
+            "description": "Response language for issue messages, suggestions, reasons and summaries: 'en' (English) or 'ko' (Korean). Codes, rule ids and numbers do not change.",
+            "examples": [
+              "en",
+              "ko"
+            ]
+          },
+          "strict": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, a non-clean outcome becomes a structured error (isError=true) instead of a receipt: audit_ugc_metadata -> metadata_needs_fix; validate_attachment_category -> attachment_mismatch; check_texture_policy -> texture_policy_failed (needs_fix) or texture_unverified (unverified); triage_ugc_rejection -> rejection_ambiguous (unknown or mixed); calc_ugc_robux_net -> ugc_not_profitable (breakeven or loss). The error details carry the full result. Default false returns the honest receipt.",
+            "examples": [
+              false,
+              true
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.imloveleejoy-code/roblox-ugc-policy",
+    "version": "1.0.0",
+    "remoteUrl": "https://roblox-ugc-policy-mcp.onrender.com/mcp",
+    "publishedAt": "2026-12-22T23:37:36.69376Z",
+    "fetchedAt": "2026-12-23T08:35:53.446Z",
+    "toolsSha256": "8155754da4b21556ee4ac0db146a9f759168dcd01747e66250a0dc0095e575ee"
+  }
+}
