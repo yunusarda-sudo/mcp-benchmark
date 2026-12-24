@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-17148_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-17628_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -267,16 +267,16 @@ A scheduled workflow syncs servers from the [official MCP Registry](https://regi
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-12-23 | [**Programama**](https://github.com/enenkov/programama) · `io.github.enenkov/programama` | `A` | 91 | 8 | [json](registry/servers/io-github-enenkov-programama.json) |
-| 2026-12-23 | [**Mare Search · AI search of the open web without a key**](https://github.com/daoudandiaye98-alt/mare-liberum) · `dev.mareliberum/search` | `A+` | 97 | 2 | [json](registry/servers/dev-mareliberum-search.json) |
-| 2026-12-23 | [**Mare Sonar · agent discovery, navigation and tool routing**](https://github.com/daoudandiaye98-alt/mare-liberum) · `dev.mareliberum/sonar` | `B` | 83 | 1 | [json](registry/servers/dev-mareliberum-sonar.json) |
-| 2026-12-23 | [**Mare Liberum Gateway · one door for every AI agent**](https://github.com/daoudandiaye98-alt/mare-liberum) · `dev.mareliberum/gateway` | `A` | 93 | 8 | [json](registry/servers/dev-mareliberum-gateway.json) |
-| 2026-12-23 | **OceanSphere Engines - marine equipment library** · `io.oceansphere.engines/equipment-library` | `B` | 81 | 5 | [json](registry/servers/io-oceansphere-engines-equipment-library.json) |
-| 2026-12-23 | **BiNodes BSC Risk** · `io.github.BInodes-official/bsc-risk` | `A` | 92 | 3 | [json](registry/servers/io-github-binodes-official-bsc-risk.json) |
-| 2026-12-23 | [**TxGuard**](https://github.com/idioma/txguard) · `dev.workers.aiutino-sfida.txguard/txguard` | `A+` | 95 | 14 | [json](registry/servers/dev-workers-aiutino-sfida-txguard-txguard.json) |
-| 2026-12-23 | [**Soaring Symbols**](https://github.com/soaring-symbols/website) · `org.soaringsymbols/mcp` | `A` | 89 | 5 | [json](registry/servers/org-soaringsymbols-mcp.json) |
-| 2026-12-23 | [**Inferrail Address Intelligence**](https://github.com/domondi1/inferrail) · `io.github.domondi1/inferrail-x402-wallet-address-intelligence` | `B` | 79 | 1 | [json](registry/servers/io-github-domondi1-inferrail-x402-wallet-address-intelligence.json) |
-| 2026-12-23 | [**Inferrail Robust Read**](https://github.com/domondi1/inferrail) · `io.github.domondi1/inferrail-robust-read` | `B` | 81 | 1 | [json](registry/servers/io-github-domondi1-inferrail-robust-read.json) |
+| 2026-12-24 | **Sigli** · `com.sigli/mcp` | `A` | 93 | 7 | [json](registry/servers/com-sigli-mcp.json) |
+| 2026-12-24 | **BotSafeZone** · `com.botsafezone/botsafezone` | `A` | 91 | 7 | [json](registry/servers/com-botsafezone-botsafezone.json) |
+| 2026-12-24 | [**长明楼 Changminglou**](https://github.com/dusy861111/changminglou) · `io.github.dusy861111/changminglou` | `A` | 94 | 24 | [json](registry/servers/io-github-dusy861111-changminglou.json) |
+| 2026-12-24 | **FabNet.ai** · `ai.fabnet/fabnet` | `B` | 80 | 23 | [json](registry/servers/ai-fabnet-fabnet.json) |
+| 2026-12-24 | [**TiendaBIZ**](https://github.com/jsanchezfactoriabiz/tiendabiz) · `io.github.jsanchezfactoriabiz/tiendabiz` | `A+` | 96 | 6 | [json](registry/servers/io-github-jsanchezfactoriabiz-tiendabiz.json) |
+| 2026-12-24 | **app.sallim/korea-stay** | `B` | 85 | 4 | [json](registry/servers/app-sallim-korea-stay.json) |
+| 2026-12-24 | [**app.sallim/korea-realty**](https://github.com/sallim-app/korea-realty) | `B` | 81 | 57 | [json](registry/servers/app-sallim-korea-realty.json) |
+| 2026-12-24 | [**app.sallim/contract-compass**](https://github.com/sallim-app/contract-compass) | `C` | 76 | 11 | [json](registry/servers/app-sallim-contract-compass.json) |
+| 2026-12-24 | **AskMizhi 占卜迷指 — Divination &amp; Personality Charts** · `com.askmizhi/askmizhi` | `A` | 90 | 10 | [json](registry/servers/com-askmizhi-askmizhi.json) |
+| 2026-12-24 | [**Quantisnow**](https://github.com/quantisnow/quantisnow-mcp) · `io.github.quantisnow/sec-edgar-mcp` | `A` | 92 | 71 | [json](registry/servers/io-github-quantisnow-sec-edgar-mcp.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top synced servers
@@ -294,16 +294,16 @@ A scheduled workflow syncs servers from the [official MCP Registry](https://regi
 | 8 | **Iljinlab Almanac \(일진랩 날짜 정보\)** · `app.iljinlab/almanac` | `A+` | 100 | 4 | 129 | [json](registry/servers/app-iljinlab-almanac.json) |
 | 9 | **Lortu community apps** · `app.lortu/comunidad` | `A+` | 100 | 3 | 147 | [json](registry/servers/app-lortu-comunidad.json) |
 | 10 | **Overseen docs** · `app.overseen/overseen-docs` | `A+` | 100 | 2 | 118 | [json](registry/servers/app-overseen-overseen-docs.json) |
-| 11 | **Tab Organizer App documentation** · `app.taborganizer/docs` | `A+` | 100 | 4 | 127 | [json](registry/servers/app-taborganizer-docs.json) |
-| 12 | **Crazy Golf Deals** · `au.com.crazygolfdeals/deals` | `A+` | 100 | 3 | 304 | [json](registry/servers/au-com-crazygolfdeals-deals.json) |
-| 13 | **Golfer** · `au.com.golfer/golf` | `A+` | 100 | 4 | 323 | [json](registry/servers/au-com-golfer-golf.json) |
-| 14 | **Thinkery** · `ch.thinkery/thinkery` | `A+` | 100 | 6 | 165 | [json](registry/servers/ch-thinkery-thinkery.json) |
-| 15 | **GoLive Software** · `co.golivesoftware/golivesoftware` | `A+` | 100 | 5 | 131 | [json](registry/servers/co-golivesoftware-golivesoftware.json) |
+| 11 | **Show Sourcing** · `app.showsourcing/calculators` | `A+` | 100 | 5 | 359 | [json](registry/servers/app-showsourcing-calculators.json) |
+| 12 | **Tab Organizer App documentation** · `app.taborganizer/docs` | `A+` | 100 | 4 | 127 | [json](registry/servers/app-taborganizer-docs.json) |
+| 13 | **Crazy Golf Deals** · `au.com.crazygolfdeals/deals` | `A+` | 100 | 3 | 304 | [json](registry/servers/au-com-crazygolfdeals-deals.json) |
+| 14 | **Golfer** · `au.com.golfer/golf` | `A+` | 100 | 4 | 323 | [json](registry/servers/au-com-golfer-golf.json) |
+| 15 | **Gîte Surfer** · `be.gitelasemois/gite-surfer` | `A+` | 100 | 2 | 279 | [json](registry/servers/be-gitelasemois-gite-surfer.json) |
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**17148 servers · 211305 tools · last sync 2026-12-23.**
-Last run: 103261 registry entries scanned, 66434 auth-free remote candidates, 978 returned tools, 508 required authentication, 14 failed (probe cap reached).
+**17628 servers · 216710 tools · last sync 2026-12-24.**
+Last run: 104390 registry entries scanned, 67275 auth-free remote candidates, 1002 returned tools, 491 required authentication, 7 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 

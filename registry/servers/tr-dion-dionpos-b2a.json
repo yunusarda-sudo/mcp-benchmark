@@ -1,0 +1,422 @@
+{
+  "$schema": "../schema.json",
+  "name": "tr.dion/dionpos-b2a",
+  "title": "DionPOS B2A — AI Agent Ordering & Table Reservation",
+  "category": "AI, LLMs & Agents",
+  "description": "Cloud POS MCP server: live menu, delivery/pickup & table orders, and table reservations.",
+  "tools": [
+    {
+      "name": "siparis_olustur",
+      "description": "Paket veya gel-al siparişi bırakır. Fiyatlar işletme menüsünden hesaplanır; sipariş işletme ONAYLAYINCA hazırlanır. Önce siparis_onizle ile kontrol edin. Aynı idempotency_key ile tekrar çağrı aynı siparişi döndürür. / Places a delivery or pickup order; requires business approval.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9._:\\-]{8,64}$",
+            "description": "Bu sipariş için benzersiz anahtar (tekrar gönderimde aynı kalmalı)"
+          },
+          "kalemler": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 60,
+            "items": {
+              "type": "object",
+              "properties": {
+                "urun_id": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "adet": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 50
+                },
+                "not": {
+                  "type": "string",
+                  "maxLength": 120
+                }
+              },
+              "required": [
+                "urun_id",
+                "adet"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "musteri_adi": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150
+          },
+          "telefon": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "Türkiye cep/sabit numarası, ör. 05321234567"
+          },
+          "teslimat": {
+            "type": "string",
+            "enum": [
+              "paket",
+              "gel_al"
+            ]
+          },
+          "adres": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "teslimat=paket ise zorunlu"
+          },
+          "odeme": {
+            "type": "string",
+            "enum": [
+              "kapida_nakit",
+              "kapida_kart"
+            ]
+          },
+          "not": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "kalemler",
+          "musteri_adi",
+          "telefon",
+          "teslimat",
+          "odeme"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "siparis_durum",
+      "description": "Takip koduyla siparişin aşamasını verir: onay_bekliyor, hazirlaniyor, yolda, teslim, iptal. / Order status by tracking code.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "takip_kodu": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "description": "siparis_olustur yanıtındaki 32 haneli takip kodu / tracking code"
+          }
+        },
+        "required": [
+          "takip_kodu"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "siparis_iptal",
+      "description": "Siparişi iptal eder; YALNIZ işletme henüz onaylamamışken (onay_bekliyor). Sonrası için işletmeyi arayın. / Cancels an order only while awaiting approval.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "takip_kodu": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "description": "siparis_olustur yanıtındaki 32 haneli takip kodu / tracking code"
+          }
+        },
+        "required": [
+          "takip_kodu"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "isletme_bilgi",
+      "description": "İşletmenin adı, adresi, şu an AÇIK/KAPALI olup olmadığı (kapalıysa sebebi ve tekrar açılış), teslimat ve ödeme türleri ile asgari tutarı verir. Müşteri sipariş vermek istediğinde menüye bakmadan ÖNCE çağırın; işletme kapalıysa sipariş denemeyin. / Business info and open/closed status.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "menu_getir",
+      "description": "Güncel menüyü kategorilere göre ürün adı, fiyat (TRY, KDV dahil), açıklama, alerjen ve paket_siparis ile listeler. Müşteri \"ne var\", \"fiyatı ne\", bir ürün veya kategori sorduğunda çağırın. Önce argümansız çağırıp kategori_ozeti ile kategorileri görün; büyük menüde kategori_id veya arama ile daraltın, sonraki_offset doluysa offset ile devam edin. Sipariş kalemlerinde urun_id kullanılır. / Lists the current menu, paged.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kategori_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "kategori_ozeti içindeki kategori_id; yalnız o kategori"
+          },
+          "arama": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Ürün adı veya açıklamasında geçen kelime"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 40
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "urun_musaitlik",
+      "description": "Verilen ürünlerin şu an sipariş edilebilir olup olmadığını ve güncel fiyatını söyler (menüden kalkmış ya da yalnız restoranda servis edilen ürünler musait=false). Müşteri belirli ürünleri istediğinde, sipariş vermeden hemen önce çağırın. / Checks availability and current price of products.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "urun_idler": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 60,
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "required": [
+          "urun_idler"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "siparis_onizle",
+      "description": "Sepeti sunucu fiyatlarıyla doğrular ve satır/genel toplamı gösterir; sipariş OLUŞTURMAZ. Müşteriye tutarı göstermek ve onay almak için siparis_olustur'dan ÖNCE mutlaka çağırın. uyarilar doluysa (işletme kapalı, asgari tutar, paket dışı ürün) siparis_verilebilir=false olur. / Validates a cart and returns totals; does not place an order.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kalemler": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 60,
+            "items": {
+              "type": "object",
+              "properties": {
+                "urun_id": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "adet": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 50
+                },
+                "not": {
+                  "type": "string",
+                  "maxLength": 120
+                }
+              },
+              "required": [
+                "urun_id",
+                "adet"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "teslimat": {
+            "type": "string",
+            "enum": [
+              "paket",
+              "gel_al"
+            ]
+          }
+        },
+        "required": [
+          "kalemler",
+          "teslimat"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rezervasyon_musaitlik",
+      "description": "Verilen gün ve kişi sayısı için rezervasyona uygun saatleri listeler. Müşteri \"yer var mı\" dediğinde çağırın. / Lists available reservation times.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tarih": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "YYYY-AA-GG"
+          },
+          "kisi": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "tarih",
+          "kisi"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rezervasyon_baslat",
+      "description": "Müşterinin onayıyla rezervasyon isteği başlatır: telefona SMS doğrulama kodu gider (işletme SMS doğrulamayı kapattıysa istek doğrudan alınır). Önce rezervasyon_musaitlik ile saati doğrulayın, ad/telefon/tarih/saat/kişiyi müşteriden teyit edin. Rezervasyon işletme onayına düşer, kesinleşmiş sayılmaz. Dönen oturum_token ile müşteriden kodu isteyip rezervasyon_kod_dogrula çağırın. / Starts a reservation request (SMS code sent).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tarih": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "saat": {
+            "type": "string",
+            "pattern": "^\\d{2}:\\d{2}$"
+          },
+          "kisi": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "ad": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 120
+          },
+          "tel": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "Cep telefonu 05XXXXXXXXX"
+          },
+          "not": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "tarih",
+          "saat",
+          "kisi",
+          "ad",
+          "tel"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rezervasyon_kod_dogrula",
+      "description": "Müşterinin SMS ile aldığı 6 haneli kodu doğrular ve rezervasyon isteğini işletme onayına bırakır. 3 yanlış denemede kod geçersiz olur. / Verifies the SMS code and files the request.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "oturum_token": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{48}$"
+          },
+          "kod": {
+            "type": "string",
+            "maxLength": 10
+          }
+        },
+        "required": [
+          "oturum_token",
+          "kod"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rezervasyon_durum",
+      "description": "Takip koduyla rezervasyonun durumunu (beklemede/onaylandi/iptal/tamamlandi) verir. / Reservation status by tracking token.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "takip_token": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          }
+        },
+        "required": [
+          "takip_token"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rezervasyon_iptal",
+      "description": "Müşterinin isteğiyle rezervasyonu takip koduyla iptal eder. Önce müşteriden onay alın. / Cancels a reservation.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "takip_token": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          }
+        },
+        "required": [
+          "takip_token"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "masa_siparis_gonder",
+      "description": "İşletmede masada oturan müşterinin siparişini hazırlar. Adisyon AÇMAZ ve mutfağa bir şey göndermez: dönen garson_kodu'nu müşteriye iletin, müşteri garsona söylesin/göstersin; garson kendi ekranından kodu girince sipariş masaya aktarılır. Ödeme alınmaz. Ürünler menu_getir'deki urun_id ile verilir. / Prepares a dine-in order; the waiter confirms with the returned code.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kalemler": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 30,
+            "items": {
+              "type": "object",
+              "properties": {
+                "urun_id": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "adet": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20
+                },
+                "not": {
+                  "type": "string",
+                  "maxLength": 200
+                }
+              },
+              "required": [
+                "urun_id",
+                "adet"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 64,
+            "description": "Rastgele benzersiz anahtar (UUID); tekrar denemede aynı kalır."
+          }
+        },
+        "required": [
+          "kalemler",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "tr.dion/dionpos-b2a",
+    "version": "1.1.0",
+    "remoteUrl": "https://app.dion.tr/demo/api/b2a_mcp.php",
+    "publishedAt": "2026-12-23T13:23:26.038118Z",
+    "fetchedAt": "2026-12-24T08:34:55.725Z",
+    "toolsSha256": "2699ddd42d3631b75576d5a2e35c3c35ea01088d3cefdec36846db36f867e1ba"
+  }
+}
