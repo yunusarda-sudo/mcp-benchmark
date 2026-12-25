@@ -1,4 +1,5 @@
-# Trial of Pickable's pull request check: reports the site of this commit as a GitHub deployment. Not meant to be merged.
+# Trial of Pickable's pull request check. Not meant to be merged.
+# The first commit opens a preview that follows this branch; the next ones report its address as the deployment of their commit.
 name: Preview
 
 on: pull_request
@@ -7,14 +8,55 @@ permissions:
   contents: read
 
 jobs:
-  preview:
+  read:
     if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.file.outputs.url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - id: file
+        run: echo "url=$(jq -r .url trial/preview.json)" >> "$GITHUB_OUTPUT"
+
+  serve:
+    needs: read
+    if: needs.read.outputs.url == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Serve the preview
+        env:
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.head_ref }}
+          COMMIT: ${{ github.event.pull_request.head.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL -o cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x cloudflared
+          env -u GITHUB_TOKEN ./cloudflared tunnel --no-autoupdate --url http://localhost:8080 > tunnel.log 2>&1 &
+          (sleep 20; URL=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' tunnel.log | head -1); echo "::notice title=Preview address::${URL:-none}"; tail -5 tunnel.log) &
+          node trial/server.mjs
+
+  preview:
+    needs: read
+    if: needs.read.outputs.url != ''
     runs-on: ubuntu-latest
     environment:
       name: preview
-      url: https://rawcdn.githack.com/${{ github.repository }}/${{ github.event.pull_request.head.sha }}/docs/index.html
+      url: ${{ needs.read.outputs.url }}
     steps:
-      - name: Wait until the preview answers
+      - name: Wait until the preview serves this commit
         env:
-          URL: https://rawcdn.githack.com/${{ github.repository }}/${{ github.event.pull_request.head.sha }}/docs/index.html
-        run: curl --fail --silent --show-error --retry 5 --retry-all-errors --output /dev/null "$URL"
+          URL: ${{ needs.read.outputs.url }}
+          COMMIT: ${{ github.event.pull_request.head.sha }}
+        run: |
+          for _ in $(seq 20); do
+            if curl -sI "$URL/" | grep -qi "x-trial-commit: $COMMIT"; then exit 0; fi
+            sleep 4
+          done
+          exit 1
