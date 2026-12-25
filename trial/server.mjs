@@ -27,7 +27,7 @@ const CHANGES = {
   // The API description is answered with the not-found page of a single-page app.
   'openapi-is-html': (path, answer) => (path === '/openapi.json' ? { status: 200, headers: { 'content-type': 'text/html' }, body: '<!doctype html><title>Pickable</title><div id="root"></div>' } : answer),
   // robots.txt of a staging site went out with the release.
-  'robots-closed': (path, answer) => (path === '/robots.txt' ? { ...answer, body: 'User-agent: *\nDisallow: /\n' } : answer),
+  'robots-closed': (path, answer) => (path === '/robots-served.txt' ? { ...answer, body: 'User-agent: *\nDisallow: /\n' } : answer),
 };
 
 const KEEP = ['content-type', 'link', 'location', 'vary', 'www-authenticate', 'mcp-session-id', 'content-security-policy', 'strict-transport-security',
@@ -37,10 +37,12 @@ http.createServer(async (request, reply) => {
   const path = request.url.split('?')[0];
   if (!['GET', 'HEAD'].includes(request.method) && !(request.method === 'POST' && path === '/mcp')) return reply.writeHead(405).end();
   try {
+    // The tunnel's own host writes its bot rules into any /robots.txt, so ours is served one redirect away.
+    if (path === '/robots.txt') return reply.writeHead(302, { location: '/robots-served.txt' }).end();
     const headers = Object.fromEntries(['accept', 'user-agent', 'content-type', 'mcp-session-id', 'mcp-protocol-version'].filter((name) => request.headers[name]).map((name) => [name, request.headers[name]]));
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
-    const got = await fetch(new URL(request.url, SITE), { method: request.method, headers, redirect: 'manual', body: chunks.length ? Buffer.concat(chunks) : undefined });
+    const got = await fetch(new URL(path === '/robots-served.txt' ? '/robots.txt' : request.url, SITE), { method: request.method, headers, redirect: 'manual', body: chunks.length ? Buffer.concat(chunks) : undefined });
     const answer = (CHANGES[now.change] || CHANGES.none)(path, { status: got.status, headers: Object.fromEntries(KEEP.filter((name) => got.headers.has(name)).map((name) => [name, got.headers.get(name)])),
       body: Buffer.from(await got.arrayBuffer()) });
     console.log(request.method, request.url, answer.status);
