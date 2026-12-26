@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-18184_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-18734_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -267,16 +267,16 @@ A scheduled workflow syncs servers from the [official MCP Registry](https://regi
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-12-25 | [**FlightByte**](https://github.com/flightbyte-dev/flightbyte-mcp) · `dev.flightbyte/mcp` | `A` | 92 | 15 | [json](registry/servers/dev-flightbyte-mcp.json) |
-| 2026-12-25 | [**DuoM**](https://github.com/studodoum-sys/DuoM) · `io.github.studodoum-sys/duom` | `A` | 91 | 4 | [json](registry/servers/io-github-studodoum-sys-duom.json) |
-| 2026-12-25 | [**DeCadre**](https://github.com/aisflows/decadre-showcase) · `io.github.aisflows/decadre` | `A` | 94 | 11 | [json](registry/servers/io-github-aisflows-decadre.json) |
-| 2026-12-25 | [**Volt NFT market data**](https://github.com/LaunchMyNFT/volt-api) · `io.volt3/volt` | `A` | 93 | 26 | [json](registry/servers/io-volt3-volt.json) |
-| 2026-12-25 | **BhookFlix Recipes** · `com.bhookflix/recipes` | `A+` | 98 | 2 | [json](registry/servers/com-bhookflix-recipes.json) |
-| 2026-12-25 | **Pitchdrive** · `com.pitchdrive.pitch/pitchdrive` | `A` | 91 | 9 | [json](registry/servers/com-pitchdrive-pitch-pitchdrive.json) |
-| 2026-12-25 | [**TxGuard**](https://github.com/idioma/txguard) · `dev.workers.aiutino-sfida.txguard/txguard` | `A` | 94 | 15 | [json](registry/servers/dev-workers-aiutino-sfida-txguard-txguard.json) |
-| 2026-12-25 | **Raceway Research \| macOS VMs** · `com.racewayresearch/macos` | `B` | 84 | 2 | [json](registry/servers/com-racewayresearch-macos.json) |
-| 2026-12-25 | [**Open OIYO World Tax, Payroll &amp; Tenancy**](https://github.com/yuli3/api-oiyo) · `io.github.yuli3/oiyo-world` | `A` | 93 | 275 | [json](registry/servers/io-github-yuli3-oiyo-world.json) |
-| 2026-12-25 | [**Open OIYO Korea Welfare &amp; Benefits**](https://github.com/yuli3/api-oiyo) · `io.github.yuli3/oiyo-welfare` | `A` | 94 | 24 | [json](registry/servers/io-github-yuli3-oiyo-welfare.json) |
+| 2026-12-26 | [**XSI-AI x402 tools \(jobs search + compliance checks\)**](https://github.com/xsi-hq/xsi-agent-tools) · `io.github.xsi-hq/xsi-agent-tools` | `B` | 87 | 4 | [json](registry/servers/io-github-xsi-hq-xsi-agent-tools.json) |
+| 2026-12-26 | **Pluribotica** · `io.github.multivac88/pluribotica` | `B` | 82 | 172 | [json](registry/servers/io-github-multivac88-pluribotica.json) |
+| 2026-12-26 | **INQRYPTA Sovereign PQC Handoff** · `com.inqrypta/sovereign-handoff` | `A` | 91 | 3 | [json](registry/servers/com-inqrypta-sovereign-handoff.json) |
+| 2026-12-26 | [**Cellarion Wine Registry**](https://github.com/jagduvi1/Cellarion) · `app.cellarion/wine-registry` | `B` | 86 | 6 | [json](registry/servers/app-cellarion-wine-registry.json) |
+| 2026-12-26 | [**Motion3D MCP Server**](https://github.com/maomyu/motion3d-mcp) · `io.github.maomyu/motion3d-mcp` | `A+` | 95 | 12 | [json](registry/servers/io-github-maomyu-motion3d-mcp.json) |
+| 2026-12-26 | [**app.sallim/korea-realty**](https://github.com/sallim-app/korea-realty) | `B` | 80 | 57 | [json](registry/servers/app-sallim-korea-realty.json) |
+| 2026-12-26 | [**SOS Inventory MCP by usefulapi**](https://github.com/m190/usefulapi-mcp) · `io.usefulapi/sos-inventory` | `A+` | 95 | 20 | [json](registry/servers/io-usefulapi-sos-inventory.json) |
+| 2026-12-26 | **DXB FIX** · `com.dxbfix/services` | `A` | 94 | 2 | [json](registry/servers/com-dxbfix-services.json) |
+| 2026-12-26 | [**SmarterForm**](https://github.com/nicolasborrazas/smarterform-mcp) · `io.github.nicolasborrazas/smarterform` | `B` | 83 | 2 | [json](registry/servers/io-github-nicolasborrazas-smarterform.json) |
+| 2026-12-26 | **知育特許事務所の知財データベース** · `com.chizai-media/ip-db` | `A` | 90 | 7 | [json](registry/servers/com-chizai-media-ip-db.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top synced servers
@@ -302,8 +302,8 @@ A scheduled workflow syncs servers from the [official MCP Registry](https://regi
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**18184 servers · 220759 tools · last sync 2026-12-25.**
-Last run: 105533 registry entries scanned, 68133 auth-free remote candidates, 1034 returned tools, 433 required authentication, 33 failed (probe cap reached).
+**18734 servers · 224632 tools · last sync 2026-12-26.**
+Last run: 106581 registry entries scanned, 68833 auth-free remote candidates, 1069 returned tools, 416 required authentication, 15 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 

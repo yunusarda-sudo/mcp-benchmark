@@ -1,0 +1,960 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.kyh0947-cpu/ai-mall-mvp",
+  "title": "AI Mall — Korea Shopping Compatibility Engine (한국 쇼핑 호환성 비교)",
+  "category": "Developer Tools & DevOps",
+  "description": "Compare Korea electronics specs, compatibility & prices (한국 전자제품 스펙·호환성·가격 비교)",
+  "repository": "https://github.com/kyh0947-cpu/ai-mall-mvp",
+  "tools": [
+    {
+      "name": "search_products",
+      "description": "AI Mall 카탈로그(노트북·모니터·공유기·미니PC·키보드·마우스·청소기·충전기·헤드셋·태블릿·USB-C 케이블·USB-C 허브, 실측 상품)를 키워드·카테고리·가격 범위로 검색합니다. 각 결과에 판매가·실총액·핵심 스펙·옵션/프리도스 플래그·출처 URL·구매 링크가 함께 돌아옵니다. 가격 비교·추천 전에 후보를 찾을 때 먼저 사용하세요.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "자유 검색어 (예: '가벼운 노트북', '4K 모니터', 'WiFi7 공유기', '프리도스 사무용')"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "laptop",
+              "monitor",
+              "router",
+              "mini-pc",
+              "keyboard",
+              "mouse",
+              "vacuum",
+              "charger",
+              "headset",
+              "tablet",
+              "cable",
+              "hub"
+            ],
+            "description": "카테고리 slug"
+          },
+          "brand": {
+            "type": "string",
+            "description": "브랜드명 부분 일치 (예: 'LG전자', 'ipTIME', '로지텍')"
+          },
+          "min_price_krw": {
+            "type": "integer",
+            "description": "판매가(원) 하한"
+          },
+          "max_price_krw": {
+            "type": "integer",
+            "description": "판매가(원) 상한"
+          },
+          "flags": {
+            "type": "object",
+            "description": "플래그 필터 예: {\"has_options\": true, \"os_missing\": true, \"barebone\": true}"
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "relevance",
+              "price_asc",
+              "price_desc",
+              "value",
+              "name"
+            ],
+            "default": "relevance"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "compare_products",
+      "description": "같은 카테고리의 상품 2~5개를 정규화 스펙 표·가격표·차이점으로 나란히 비교합니다. 각 행에 어떤 값이 더 나은지(best_index) 표시하고, use_case를 주면 용도별 100점 점수와 추천 1순위도 계산합니다. 'A랑 B 뭐가 나아?' 같은 질문에 그대로 쓸 수 있습니다.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 2,
+            "maxItems": 5,
+            "description": "상품 id(aimall:laptop:1327342), url_id(laptop-1327342), product_no(1327342) 모두 가능"
+          },
+          "use_case": {
+            "type": "string",
+            "description": "선택. 용도별 점수 계산용 (카테고리별 use_case: {\"laptop\": [\"office_study\", \"portable\", \"gaming\", \"creator\", \"coding\", \"budget\"], \"monitor\": [\"office\", \"gaming\", \"design\", \"coding\", \"budget\"], \"router\": [\"studio\", \"wifi7\", \"gaming\", \"smarthome\", \"budget\"], \"mini-pc\": [\"office_study\", \"media_server\", \"coding\", \"creator\", \"budget\"], \"keyboard\": [\"office\", \"silent\", \"gaming\", \"portable\", \"budget\"], \"mouse\": [\"office\", \"ergonomic\", \"gaming\", \"portable\", \"budget\"], \"vacuum\": [\"one_room\", \"pet\", \"robot\", \"bedding\", \"budget\"], \"charger\": [\"phone\", \"laptop\", \"travel\", \"powerbank\", \"budget\"], \"headset\": [\"gaming\", \"class\", \"wireless\", \"budget\"], \"tablet\": [\"study\", \"media\", \"work\", \"budget\"], \"cable\": [\"charging\", \"data_video\", \"budget\"], \"hub\": [\"laptop_dock\", \"travel\", \"budget\"]})"
+          },
+          "budget_krw": {
+            "type": "integer",
+            "description": "선택. 예산(원) — 점수 설명에 예산 대비 비중 표시"
+          }
+        },
+        "required": [
+          "product_ids"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "recommend_by_constraints",
+      "description": "카테고리와 하드 제약(예산·무게 상한·최소 RAM/저장공간·OS 포함·USB-C PD·Wi-Fi 세대·LAN 포트·무소음·버티컬 등)과 용도를 주면 후보를 전수 평가해 (1) 조건별 탈락 사유, (2) 옵션으로 요건을 충족하는 최저 옵션 가격으로 재계산한 실총액, (3) 용도별 가중 점수(breakdown 포함), (4) 추천 사유·주의사항을 돌려줍니다. 프리도스 노트북은 Windows 옵션 가격으로, RAM 8GB 노트북은 16GB 업그레이드 옵션 가격으로 총액을 다시 계산합니다.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "laptop",
+              "monitor",
+              "router",
+              "mini-pc",
+              "keyboard",
+              "mouse",
+              "vacuum",
+              "charger",
+              "headset",
+              "tablet",
+              "cable",
+              "hub"
+            ],
+            "description": "추천 카테고리 (필수)"
+          },
+          "use_case": {
+            "type": "string",
+            "description": "용도 preset. 카테고리별 가능 값: {\"laptop\": [\"office_study\", \"portable\", \"gaming\", \"creator\", \"coding\", \"budget\"], \"monitor\": [\"office\", \"gaming\", \"design\", \"coding\", \"budget\"], \"router\": [\"studio\", \"wifi7\", \"gaming\", \"smarthome\", \"budget\"], \"mini-pc\": [\"office_study\", \"media_server\", \"coding\", \"creator\", \"budget\"], \"keyboard\": [\"office\", \"silent\", \"gaming\", \"portable\", \"budget\"], \"mouse\": [\"office\", \"ergonomic\", \"gaming\", \"portable\", \"budget\"], \"vacuum\": [\"one_room\", \"pet\", \"robot\", \"bedding\", \"budget\"], \"charger\": [\"phone\", \"laptop\", \"travel\", \"powerbank\", \"budget\"], \"headset\": [\"gaming\", \"class\", \"wireless\", \"budget\"], \"tablet\": [\"study\", \"media\", \"work\", \"budget\"], \"cable\": [\"charging\", \"data_video\", \"budget\"], \"hub\": [\"laptop_dock\", \"travel\", \"budget\"]}"
+          },
+          "budget_krw": {
+            "type": "integer",
+            "description": "총예산 상한(원). 옵션·배송비 포함 실총액 기준."
+          },
+          "constraints": {
+            "type": "object",
+            "description": "하드 제약조건. 키 설명은 properties 참고. 예: {\"max_weight_kg\": 1.5, \"min_ram_gb\": 16, \"require_os\": \"windows\", \"min_screen_inch\": 14}",
+            "properties": {
+              "budget_krw": {
+                "type": "integer",
+                "description": "총예산 상한(원). 배송비·필수 옵션(OS 등) 포함 실총액 기준으로 필터링합니다. (적용: laptop, monitor, router, mini-pc, keyboard, mouse, vacuum, charger, headset, tablet, cable, hub)"
+              },
+              "max_weight_kg": {
+                "type": "number",
+                "description": "최대 무게(kg). 노트북은 표기 범위의 상한, 청소기·모니터 등은 표기 무게 기준. (적용: laptop, monitor, vacuum)"
+              },
+              "min_ram_gb": {
+                "type": "integer",
+                "description": "최소 RAM(GB). 옵션으로 RAM 추가가 가능한 상품은 가장 저렴한 충족 옵션 가격으로 총액을 재계산합니다. (적용: laptop, mini-pc, tablet)"
+              },
+              "min_storage_gb": {
+                "type": "integer",
+                "description": "최소 저장장치(GB). SSD 업그레이드 옵션이 있으면 충족 옵션 가격으로 재계산합니다. (적용: laptop, mini-pc, tablet)"
+              },
+              "min_screen_inch": {
+                "type": "number",
+                "description": "최소 화면 크기(인치). (적용: laptop, monitor, tablet)"
+              },
+              "max_screen_inch": {
+                "type": "number",
+                "description": "최대 화면 크기(인치). (적용: laptop, monitor, tablet)"
+              },
+              "require_os": {
+                "type": "string",
+                "description": "운영체제 포함 필수. 'windows'면 프리도스(OS 미포함) 상품은 OS 포함 옵션/동급 SKU 가격으로 재계산하거나 제외합니다. (적용: laptop, mini-pc)",
+                "enum": [
+                  "windows",
+                  "any_os"
+                ]
+              },
+              "require_usb_pd": {
+                "type": "boolean",
+                "description": "노트북의 USB-C PD 충전 지원 필수. (적용: laptop)"
+              },
+              "require_gpu": {
+                "type": "string",
+                "description": "'dedicated' 외장그래픽 필수, 'rtx_50' RTX 50xx(5060 등) 필수. (적용: laptop, mini-pc)",
+                "enum": [
+                  "dedicated",
+                  "rtx_50"
+                ]
+              },
+              "min_battery_wh": {
+                "type": "number",
+                "description": "노트북 배터리 최소 용량(Wh). (적용: laptop)"
+              },
+              "require_ports": {
+                "type": "array",
+                "description": "필수 단자 목록(모두 있어야 함). (적용: laptop, mini-pc)",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "hdmi",
+                    "displayport",
+                    "usb_a",
+                    "usb_c",
+                    "thunderbolt",
+                    "lan",
+                    "sd"
+                  ]
+                }
+              },
+              "min_refresh_hz": {
+                "type": "integer",
+                "description": "최소 주사율(Hz). (적용: monitor, laptop, tablet)"
+              },
+              "min_resolution_tier": {
+                "type": "string",
+                "description": "최소 해상도 등급(QHD=2560x1440 이상, 4K=3840x2160 이상). (적용: monitor, laptop, tablet)",
+                "enum": [
+                  "FHD",
+                  "QHD",
+                  "4K"
+                ]
+              },
+              "require_height_adjust": {
+                "type": "boolean",
+                "description": "모니터 높낮이(엘리베이션)·피벗 조절 필수. (적용: monitor)"
+              },
+              "require_usb_c": {
+                "type": "boolean",
+                "description": "모니터 USB-C 단자 필수. (적용: monitor)"
+              },
+              "min_usb_c_pd_w": {
+                "type": "integer",
+                "description": "모니터 USB-C 충전 출력 최소 W(PD). (적용: monitor)"
+              },
+              "require_vesa": {
+                "type": "boolean",
+                "description": "VESA 마운트(모니터암·벽걸이) 필수. (적용: monitor, mini-pc)"
+              },
+              "require_hdr": {
+                "type": "boolean",
+                "description": "HDR 지원 필수. (적용: monitor)"
+              },
+              "min_wifi_gen": {
+                "type": "string",
+                "description": "공유기 최소 Wi-Fi 세대. (적용: router)",
+                "enum": [
+                  "Wi-Fi 5",
+                  "Wi-Fi 6",
+                  "Wi-Fi 6E",
+                  "Wi-Fi 7"
+                ]
+              },
+              "min_lan_ports": {
+                "type": "integer",
+                "description": "공유기 최소 유선 LAN 포트 수. (적용: router)"
+              },
+              "min_wired_speed_mbps": {
+                "type": "integer",
+                "description": "공유기 최소 유선 속도(Mbps). 2500=2.5G WAN/LAN 요구. (적용: router)"
+              },
+              "require_vpn": {
+                "type": "boolean",
+                "description": "공유기 VPN 지원 필수. (적용: router)"
+              },
+              "require_mesh": {
+                "type": "boolean",
+                "description": "공유기 Easy Mesh/메시 지원 필수. (적용: router)"
+              },
+              "require_barebone_excluded": {
+                "type": "boolean",
+                "description": "true면 RAM·스토리지·OS가 없는 베어본 미니PC를 제외합니다. (적용: mini-pc)"
+              },
+              "require_wireless": {
+                "type": "boolean",
+                "description": "키보드·마우스·헤드셋 무선(2.4GHz/블루투스) 지원 필수. (적용: keyboard, mouse, headset)"
+              },
+              "require_wired": {
+                "type": "boolean",
+                "description": "유선 연결 필수(USB·3.5mm 포함). (적용: keyboard, mouse, headset)"
+              },
+              "require_bluetooth": {
+                "type": "boolean",
+                "description": "블루투스 지원 필수. (적용: keyboard, mouse, headset)"
+              },
+              "require_silent": {
+                "type": "boolean",
+                "description": "무소음/저소음 키보드·마우스 필수. (적용: mouse, keyboard)"
+              },
+              "require_vertical": {
+                "type": "boolean",
+                "description": "버티컬(인체공학) 마우스 필수. (적용: mouse)"
+              },
+              "require_mechanical": {
+                "type": "boolean",
+                "description": "기계식(또는 자기축·무접점) 키보드 필수. (적용: keyboard)"
+              },
+              "require_numpad": {
+                "type": "boolean",
+                "description": "숫자 키패드(풀배열) 포함 필수. (적용: keyboard)"
+              },
+              "require_vacuum_type": {
+                "type": "string",
+                "description": "청소기 유형 필수: 스틱/핸디, 로봇, 유선 캐니스터. (적용: vacuum)",
+                "enum": [
+                  "stick",
+                  "robot",
+                  "canister"
+                ]
+              },
+              "require_mop": {
+                "type": "boolean",
+                "description": "물걸레 흡입구 포함(또는 물걸레 겸용) 필수. (적용: vacuum)"
+              },
+              "require_auto_empty": {
+                "type": "boolean",
+                "description": "자동 먼지비움 스테이션(올인원타워) 필수. (적용: vacuum)"
+              },
+              "min_suction_pa": {
+                "type": "integer",
+                "description": "최소 흡입력(Pa 표기 상품만 비교). (적용: vacuum)"
+              },
+              "min_runtime_min": {
+                "type": "integer",
+                "description": "최소 최대 사용시간(분). (적용: vacuum)"
+              },
+              "min_output_w": {
+                "type": "integer",
+                "description": "충전기·보조배터리 최소 최대 출력(W). (적용: charger)"
+              },
+              "min_pd_w": {
+                "type": "integer",
+                "description": "최소 PD 출력(W). (적용: charger)"
+              },
+              "min_ports": {
+                "type": "integer",
+                "description": "충전기·USB 허브 최소 총 포트 수. (적용: charger, hub)"
+              },
+              "min_power_w": {
+                "type": "integer",
+                "description": "USB-C 케이블 최소 최대 충전 출력(W). 100W=5A·20V, 240W=EPR 케이블. (적용: cable)"
+              },
+              "min_data_rate_gbps": {
+                "type": "number",
+                "description": "USB-C 케이블 최소 데이터 속도(Gbps). 10Gbps=USB 3.2 Gen2, 40Gbps=USB4·썬더볼트. (적용: cable)"
+              },
+              "require_e_marker": {
+                "type": "boolean",
+                "description": "USB-C 케이블 E-Marker 칩 표기 필수(100W 이상 5A 케이블 판별). (적용: cable)"
+              },
+              "min_hub_pd_w": {
+                "type": "integer",
+                "description": "USB-C 허브 PD 충전 패스스루 최소 W(노트북 충전 겸용). (적용: hub)"
+              },
+              "min_hdmi_ports": {
+                "type": "integer",
+                "description": "USB-C 허브 HDMI 포트 최소 개수. (적용: hub)"
+              },
+              "require_ethernet": {
+                "type": "boolean",
+                "description": "USB-C 허브 유선 LAN(이더넷) 포트 필수. (적용: hub)"
+              },
+              "require_powerbank": {
+                "type": "boolean",
+                "description": "true면 보조배터리만, false면 충전기만. (적용: charger)"
+              },
+              "min_capacity_mah": {
+                "type": "integer",
+                "description": "보조배터리 최소 용량(mAh). (적용: charger)"
+              },
+              "min_battery_hours": {
+                "type": "number",
+                "description": "헤드셋 최소 배터리 사용시간(시간). (적용: headset)"
+              },
+              "require_surround": {
+                "type": "boolean",
+                "description": "가상 7.1채널 등 서라운드 사운드 필수. (적용: headset)"
+              },
+              "require_mic": {
+                "type": "boolean",
+                "description": "마이크 포함 필수. (적용: headset)"
+              },
+              "require_stylus_ready": {
+                "type": "boolean",
+                "description": "태블릿 필기(스타일러스) 적합 모델 — S펜/전용펜 지원 표기가 있는 상품. 확인 불가 상품은 탈락 사유를 함께 표시합니다. (적용: tablet)"
+              },
+              "require_cellular": {
+                "type": "boolean",
+                "description": "태블릿 5G/셀룰러(또는 Wi-Fi 전용=false) 구분. (적용: tablet)"
+              }
+            },
+            "additionalProperties": false
+          },
+          "weights": {
+            "type": "object",
+            "description": "선택. 용도 가중치를 직접 덮어쓰기 (예: {\"value\": 30, \"performance\": 30, \"portability\": 40})",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 5
+          },
+          "include_disqualified": {
+            "type": "boolean",
+            "default": true,
+            "description": "탈락 후보와 탈락 사유 포함 여부"
+          },
+          "allow_unknown": {
+            "type": "boolean",
+            "default": false,
+            "description": "true면 스펙 미표기(확인 불가) 제약을 통과 처리(unknowns는 표시)"
+          }
+        },
+        "required": [
+          "category"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "verify_option_trap",
+      "description": "상품 하나의 표시가가 실제로 무엇을 포함하는지 검증합니다: (1) 프리도스(OS 미포함)라 Windows 옵션이 얼마인지, (2) 베어본(RAM·SSD·OS 별도)인지, (3) 'SSD 추가'와 '교체'의 차이, (4) 기본가보다 비싼/싼 옵션, (5) 조건부 '혜택가'(회원 쿠폰·카드·앱 할인)를 분리, (6) 배송비 포함 실총액, (7) 요구 스펙(RAM 16GB·SSD 512GB·Windows)을 충족하는 가장 저렴한 옵션 가격까지 계산합니다. 'needs'를 주면 그 요건 충족 총액을 계산합니다.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "상품 id / url_id / product_no"
+          },
+          "needs": {
+            "type": "object",
+            "description": "선택. 요구 스펙 예: {\"min_ram_gb\": 16, \"min_storage_gb\": 512, \"require_os\": \"windows\"}",
+            "properties": {
+              "min_ram_gb": {
+                "type": "integer"
+              },
+              "min_storage_gb": {
+                "type": "integer"
+              },
+              "require_os": {
+                "type": "string",
+                "enum": [
+                  "windows",
+                  "any_os"
+                ]
+              },
+              "requires_os": {
+                "type": "boolean",
+                "description": "true = Windows 포함 필요 (require_os='windows'와 동일)"
+              }
+            },
+            "additionalProperties": false
+          },
+          "include_benefit_price": {
+            "type": "boolean",
+            "default": false,
+            "description": "true면 옵션의 조건부 혜택가 기준 금액도 함께 계산"
+          },
+          "include_shipping": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [
+          "product_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "check_compatibility",
+      "description": "상품 1~4개의 조합(또는 공유기 단독)을 받아 전기·단자·전원 호환성을 판정합니다. 노트북×모니터: HDMI/DP/USB-C 공통 단자, 모니터 USB-C가 노트북을 충전할 수 있는지(PD W), 고주사율과 내장그래픽 조합 주의. 노트북×충전기: USB-C PD 지원과 출력 W. 노트북×헤드셋/키보드/마우스: USB·2.4GHz 동글·블루투스·3.5mm. 공유기: internet_speed_mbps·wired_devices 요구사항으로 WAN 속도·LAN 포트 수 판정. 결과는 pass/warning/fail/unknown + 근거.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 4,
+            "description": "상품 id 목록. 예: ['laptop-1354067','monitor-1387529']"
+          },
+          "requirements": {
+            "type": "object",
+            "description": "단독 품목에 적용할 제약조건(선택). 예: {\"internet_speed_mbps\": 1000, \"wired_devices\": 3}",
+            "properties": {
+              "budget_krw": {
+                "type": "integer",
+                "description": "총예산 상한(원). 배송비·필수 옵션(OS 등) 포함 실총액 기준으로 필터링합니다. (적용: laptop, monitor, router, mini-pc, keyboard, mouse, vacuum, charger, headset, tablet, cable, hub)"
+              },
+              "max_weight_kg": {
+                "type": "number",
+                "description": "최대 무게(kg). 노트북은 표기 범위의 상한, 청소기·모니터 등은 표기 무게 기준. (적용: laptop, monitor, vacuum)"
+              },
+              "min_ram_gb": {
+                "type": "integer",
+                "description": "최소 RAM(GB). 옵션으로 RAM 추가가 가능한 상품은 가장 저렴한 충족 옵션 가격으로 총액을 재계산합니다. (적용: laptop, mini-pc, tablet)"
+              },
+              "min_storage_gb": {
+                "type": "integer",
+                "description": "최소 저장장치(GB). SSD 업그레이드 옵션이 있으면 충족 옵션 가격으로 재계산합니다. (적용: laptop, mini-pc, tablet)"
+              },
+              "min_screen_inch": {
+                "type": "number",
+                "description": "최소 화면 크기(인치). (적용: laptop, monitor, tablet)"
+              },
+              "max_screen_inch": {
+                "type": "number",
+                "description": "최대 화면 크기(인치). (적용: laptop, monitor, tablet)"
+              },
+              "require_os": {
+                "type": "string",
+                "description": "운영체제 포함 필수. 'windows'면 프리도스(OS 미포함) 상품은 OS 포함 옵션/동급 SKU 가격으로 재계산하거나 제외합니다. (적용: laptop, mini-pc)",
+                "enum": [
+                  "windows",
+                  "any_os"
+                ]
+              },
+              "require_usb_pd": {
+                "type": "boolean",
+                "description": "노트북의 USB-C PD 충전 지원 필수. (적용: laptop)"
+              },
+              "require_gpu": {
+                "type": "string",
+                "description": "'dedicated' 외장그래픽 필수, 'rtx_50' RTX 50xx(5060 등) 필수. (적용: laptop, mini-pc)",
+                "enum": [
+                  "dedicated",
+                  "rtx_50"
+                ]
+              },
+              "min_battery_wh": {
+                "type": "number",
+                "description": "노트북 배터리 최소 용량(Wh). (적용: laptop)"
+              },
+              "require_ports": {
+                "type": "array",
+                "description": "필수 단자 목록(모두 있어야 함). (적용: laptop, mini-pc)",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "hdmi",
+                    "displayport",
+                    "usb_a",
+                    "usb_c",
+                    "thunderbolt",
+                    "lan",
+                    "sd"
+                  ]
+                }
+              },
+              "min_refresh_hz": {
+                "type": "integer",
+                "description": "최소 주사율(Hz). (적용: monitor, laptop, tablet)"
+              },
+              "min_resolution_tier": {
+                "type": "string",
+                "description": "최소 해상도 등급(QHD=2560x1440 이상, 4K=3840x2160 이상). (적용: monitor, laptop, tablet)",
+                "enum": [
+                  "FHD",
+                  "QHD",
+                  "4K"
+                ]
+              },
+              "require_height_adjust": {
+                "type": "boolean",
+                "description": "모니터 높낮이(엘리베이션)·피벗 조절 필수. (적용: monitor)"
+              },
+              "require_usb_c": {
+                "type": "boolean",
+                "description": "모니터 USB-C 단자 필수. (적용: monitor)"
+              },
+              "min_usb_c_pd_w": {
+                "type": "integer",
+                "description": "모니터 USB-C 충전 출력 최소 W(PD). (적용: monitor)"
+              },
+              "require_vesa": {
+                "type": "boolean",
+                "description": "VESA 마운트(모니터암·벽걸이) 필수. (적용: monitor, mini-pc)"
+              },
+              "require_hdr": {
+                "type": "boolean",
+                "description": "HDR 지원 필수. (적용: monitor)"
+              },
+              "min_wifi_gen": {
+                "type": "string",
+                "description": "공유기 최소 Wi-Fi 세대. (적용: router)",
+                "enum": [
+                  "Wi-Fi 5",
+                  "Wi-Fi 6",
+                  "Wi-Fi 6E",
+                  "Wi-Fi 7"
+                ]
+              },
+              "min_lan_ports": {
+                "type": "integer",
+                "description": "공유기 최소 유선 LAN 포트 수. (적용: router)"
+              },
+              "min_wired_speed_mbps": {
+                "type": "integer",
+                "description": "공유기 최소 유선 속도(Mbps). 2500=2.5G WAN/LAN 요구. (적용: router)"
+              },
+              "require_vpn": {
+                "type": "boolean",
+                "description": "공유기 VPN 지원 필수. (적용: router)"
+              },
+              "require_mesh": {
+                "type": "boolean",
+                "description": "공유기 Easy Mesh/메시 지원 필수. (적용: router)"
+              },
+              "require_barebone_excluded": {
+                "type": "boolean",
+                "description": "true면 RAM·스토리지·OS가 없는 베어본 미니PC를 제외합니다. (적용: mini-pc)"
+              },
+              "require_wireless": {
+                "type": "boolean",
+                "description": "키보드·마우스·헤드셋 무선(2.4GHz/블루투스) 지원 필수. (적용: keyboard, mouse, headset)"
+              },
+              "require_wired": {
+                "type": "boolean",
+                "description": "유선 연결 필수(USB·3.5mm 포함). (적용: keyboard, mouse, headset)"
+              },
+              "require_bluetooth": {
+                "type": "boolean",
+                "description": "블루투스 지원 필수. (적용: keyboard, mouse, headset)"
+              },
+              "require_silent": {
+                "type": "boolean",
+                "description": "무소음/저소음 키보드·마우스 필수. (적용: mouse, keyboard)"
+              },
+              "require_vertical": {
+                "type": "boolean",
+                "description": "버티컬(인체공학) 마우스 필수. (적용: mouse)"
+              },
+              "require_mechanical": {
+                "type": "boolean",
+                "description": "기계식(또는 자기축·무접점) 키보드 필수. (적용: keyboard)"
+              },
+              "require_numpad": {
+                "type": "boolean",
+                "description": "숫자 키패드(풀배열) 포함 필수. (적용: keyboard)"
+              },
+              "require_vacuum_type": {
+                "type": "string",
+                "description": "청소기 유형 필수: 스틱/핸디, 로봇, 유선 캐니스터. (적용: vacuum)",
+                "enum": [
+                  "stick",
+                  "robot",
+                  "canister"
+                ]
+              },
+              "require_mop": {
+                "type": "boolean",
+                "description": "물걸레 흡입구 포함(또는 물걸레 겸용) 필수. (적용: vacuum)"
+              },
+              "require_auto_empty": {
+                "type": "boolean",
+                "description": "자동 먼지비움 스테이션(올인원타워) 필수. (적용: vacuum)"
+              },
+              "min_suction_pa": {
+                "type": "integer",
+                "description": "최소 흡입력(Pa 표기 상품만 비교). (적용: vacuum)"
+              },
+              "min_runtime_min": {
+                "type": "integer",
+                "description": "최소 최대 사용시간(분). (적용: vacuum)"
+              },
+              "min_output_w": {
+                "type": "integer",
+                "description": "충전기·보조배터리 최소 최대 출력(W). (적용: charger)"
+              },
+              "min_pd_w": {
+                "type": "integer",
+                "description": "최소 PD 출력(W). (적용: charger)"
+              },
+              "min_ports": {
+                "type": "integer",
+                "description": "충전기·USB 허브 최소 총 포트 수. (적용: charger, hub)"
+              },
+              "min_power_w": {
+                "type": "integer",
+                "description": "USB-C 케이블 최소 최대 충전 출력(W). 100W=5A·20V, 240W=EPR 케이블. (적용: cable)"
+              },
+              "min_data_rate_gbps": {
+                "type": "number",
+                "description": "USB-C 케이블 최소 데이터 속도(Gbps). 10Gbps=USB 3.2 Gen2, 40Gbps=USB4·썬더볼트. (적용: cable)"
+              },
+              "require_e_marker": {
+                "type": "boolean",
+                "description": "USB-C 케이블 E-Marker 칩 표기 필수(100W 이상 5A 케이블 판별). (적용: cable)"
+              },
+              "min_hub_pd_w": {
+                "type": "integer",
+                "description": "USB-C 허브 PD 충전 패스스루 최소 W(노트북 충전 겸용). (적용: hub)"
+              },
+              "min_hdmi_ports": {
+                "type": "integer",
+                "description": "USB-C 허브 HDMI 포트 최소 개수. (적용: hub)"
+              },
+              "require_ethernet": {
+                "type": "boolean",
+                "description": "USB-C 허브 유선 LAN(이더넷) 포트 필수. (적용: hub)"
+              },
+              "require_powerbank": {
+                "type": "boolean",
+                "description": "true면 보조배터리만, false면 충전기만. (적용: charger)"
+              },
+              "min_capacity_mah": {
+                "type": "integer",
+                "description": "보조배터리 최소 용량(mAh). (적용: charger)"
+              },
+              "min_battery_hours": {
+                "type": "number",
+                "description": "헤드셋 최소 배터리 사용시간(시간). (적용: headset)"
+              },
+              "require_surround": {
+                "type": "boolean",
+                "description": "가상 7.1채널 등 서라운드 사운드 필수. (적용: headset)"
+              },
+              "require_mic": {
+                "type": "boolean",
+                "description": "마이크 포함 필수. (적용: headset)"
+              },
+              "require_stylus_ready": {
+                "type": "boolean",
+                "description": "태블릿 필기(스타일러스) 적합 모델 — S펜/전용펜 지원 표기가 있는 상품. 확인 불가 상품은 탈락 사유를 함께 표시합니다. (적용: tablet)"
+              },
+              "require_cellular": {
+                "type": "boolean",
+                "description": "태블릿 5G/셀룰러(또는 Wi-Fi 전용=false) 구분. (적용: tablet)"
+              }
+            },
+            "additionalProperties": false
+          },
+          "internet_speed_mbps": {
+            "type": "integer",
+            "description": "인터넷 회선 속도(Mbps) — 공유기 WAN 대응 판정"
+          },
+          "wired_devices": {
+            "type": "integer",
+            "description": "유선 연결 기기 수 — 공유기 LAN 포트 충분성 판정"
+          },
+          "allow_unknown": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "product_ids"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_purchase_links",
+      "description": "상품의 구매 링크를 돌려줍니다. 운영자가 실제로 등록한 쿠팡파트너스 제휴 URL(https://link.coupang.com/...)이 있으면 제휴 링크 + 공정위 고지 문구를, 없으면 판매처(컴퓨존) 원문 URL만 제공합니다. 임의의 제휴 링크는 만들지 않습니다. 제휴 링크를 사용자에게 안내할 때는 affiliate_disclosure 를 함께 표시하세요.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 30,
+            "description": "상품 id 목록"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "laptop",
+              "monitor",
+              "router",
+              "mini-pc",
+              "keyboard",
+              "mouse",
+              "vacuum",
+              "charger",
+              "headset",
+              "tablet",
+              "cable",
+              "hub"
+            ],
+            "description": "카테고리 전체의 링크를 조회할 때"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 20
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_categories",
+      "description": "AI Mall 카탈로그의 카테고리(노트북·모니터·…·USB-C 케이블·허브), 상품 수, 가격 범위, 가능한 use_case, 적용 가능한 제약조건과 페이지 URL을 안내합니다.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "solve_charging_compatibility",
+      "description": "기기 프로파일 15종(아이폰 USB-C·갤럭시 S·갤럭시 탭·아이패드·맥북 에어/프로·갤럭시북·사무용 노트북·게이밍 노트북·스팀 덱·스위치·보조배터리 자체충전·무선 이어폰·스마트워치·안드로이드 태블릿)과 AI Mall 카탈로그의 충전기·보조배터리 실측 스펙을 비교해 (1) PD 출력이 기기 요구 W를 충족하는지, (2) PPS(갤럭시 초고속) 지원, (3) 포트 수와 동시 충전 가능성, (4) 100W 이상 5A 케이블 병목, (5) 보조배터리의 Wh와 기내 반입 기준을 판정합니다. 동시 충전 포트별 출력 분배표는 판매 페이지에 없어 추정하지 않고 'unknown'으로 남깁니다.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "charger_id": {
+            "type": "string",
+            "description": "카탈로그 충전기/보조배터리 id (예: 'charger-1345295'). charger_id 대신 product_id도 가능"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "charger_id 별칭"
+          },
+          "device": {
+            "type": "string",
+            "description": "기기 프로파일 id 하나 (예: 'macbook-air'). 가능: iphone-usbc, galaxy-s, galaxy-tab, ipad-usbc, macbook-air, macbook-pro-14, ultrabook, galaxybook, gaming-laptop, steam-deck, switch, powerbank-self, earbuds, smartwatch, tablet-android"
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "기기 프로파일 id 여러 개 (동시 충전 판정). 예: ['macbook-air','iphone-usbc']"
+          },
+          "cable_max_a": {
+            "type": "number",
+            "description": "선택. 케이블 최대 전류(A). 5A 미만이면 100W 충전의 병목으로 경고"
+          },
+          "cable_max_w": {
+            "type": "number",
+            "description": "선택. 케이블 정격 전력(W)"
+          }
+        },
+        "required": [
+          "charger_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "optimize_gear_bundle",
+      "description": "기기 목록과 예산을 주면 충전기(·보조배터리) 카탈로그를 전수 평가해 요구 최대 W·포트 수·PPS·예산을 만족하는 최소 3안(최저가 충족안 / 추천 균형안 / 최고 출력안)을 제시하고 탈락 사유를 돌려줍니다. 실총액 = 판매가+배송비(혜택가 제외). 케이블 포함 여부와 5A 케이블 경고, 보조배터리 Wh·기내 기준도 함께 안내합니다.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "description": "기기 프로파일 id 리스트. 예: ['macbook-air','iphone-usbc','galaxy-s']"
+          },
+          "budget_krw": {
+            "type": "integer",
+            "description": "충전기 예산(원). 실총액 기준."
+          },
+          "travel": {
+            "type": "boolean",
+            "default": false,
+            "description": "true면 무게·휴대성을 점수에 반영"
+          },
+          "want_powerbank": {
+            "type": "boolean",
+            "description": "true=보조배터리만, false=충전기만, 생략=둘 다"
+          },
+          "min_ports": {
+            "type": "integer",
+            "description": "최소 포트 수(기본: 기기 수)"
+          },
+          "include_rejected": {
+            "type": "boolean",
+            "default": true
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "default": 3
+          }
+        },
+        "required": [
+          "devices",
+          "budget_krw"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "check_airline_powerbank",
+      "description": "보조배터리 용량 mAh(와 전압, 기본 3.7V) 또는 Wh를 받아 Wh = mAh ÷ 1000 × V 를 계산하고 ICAO/IATA 일반 기준(100Wh 이하 승인 없이 기내 반입 / 100~160Wh 항공사 승인 / 160Wh 초과 불가, 위탁 수하물 금지)으로 판정합니다. 항공사·국가별 규정이 다를 수 있어 최종 확인은 항공사 규정 안내를 함께 표시합니다.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "capacity_mah": {
+            "type": "number",
+            "description": "보조배터리 용량(mAh). 예: 20000"
+          },
+          "voltage": {
+            "type": "number",
+            "default": 3.7,
+            "description": "배터리 전압(V). 표기 없으면 3.7V"
+          },
+          "wh": {
+            "type": "number",
+            "description": "이미 표기된 Wh가 있으면 직접 입력"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_chains",
+      "description": "기기 프로파일 15종별로 실측 카탈로그에서 묶은 '최소 필수(essential)·완전체(complete)·최고 사양(premium)' 조합 목록을 반환합니다. 목록 각 항목에 구성품별 실총액·쿠팡 제휴 링크(coupang_url)·Negative Proof 제목·호환성 판정이 포함되고, slug 를 주면 해당 조합의 상세(구성품별 purchase_links·공정위 고지·호환성 판정 근거·Negative Proof·손실회피·FAQ)를 반환합니다. '맥북 에어 완전체를 맞추려면 뭘 사야 해?' 같은 질문에 먼저 쓰세요. profile_id·type 으로 응답을 좁힐 수 있습니다.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "조합 상세. 예: 'macbook-air-complete' (목록: /chain.md)"
+          },
+          "profile_id": {
+            "type": "string",
+            "description": "기기 프로파일 id 필터. 예: 'macbook-air', 'galaxy-s', 'ipad-usbc'"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "essential",
+              "complete",
+              "premium"
+            ],
+            "description": "조합 유형 필터"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 50,
+            "description": "최대 반환 조합 수(전체 40개 이하)"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.kyh0947-cpu/ai-mall-mvp",
+    "version": "0.1.0",
+    "remoteUrl": "https://ai-mall-mvp.onrender.com/mcp",
+    "publishedAt": "2026-12-25T15:35:02.224664Z",
+    "fetchedAt": "2026-12-26T08:27:42.142Z",
+    "toolsSha256": "fbcd12666e7f1cfdb7d9e552fce4e774ea37db70a59baa49c9d66e69ef23d782"
+  }
+}
