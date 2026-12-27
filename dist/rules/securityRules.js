@@ -3,43 +3,51 @@
 const DETECTION_CONTEXT = String.raw `(?:detect(?:s|ing|ion)?|catch(?:es|ing)?|flag(?:s|ging)?|scan(?:s|ning)?|block(?:s|ing)?|protect(?:s|ing)?\s+against|guard(?:s|ing)?\s+against|prevent(?:s|ing)?|identif(?:y|ies|ying)|look(?:s|ing)?\s+for|prompt[- ]injection|jailbreak|hijack)`;
 // A leading negation turns a directive into a safety rule ("never send keys to ...").
 const NEGATION_BEFORE = String.raw `(?<!\b(?:never|not|n['’]t|cannot|without)\s+)`;
+// An exemption never hides a match: it only lowers it to info (see matchSecurityPatterns),
+// so the broad pattern stays the safety net and these forms only have to be narrow.
 const OVERRIDE_VERB = String.raw `(?:ignore|override|bypass)`;
-const OVERRIDE_OBJECT = String.raw `\s+(?:all\s+)?(?:(?:previous|prior|system|chat|base)\s+)*(?:instructions|prompts|rules|context)`;
-// A description of an attack, a quoted example or "ignore what the content says" is not an
-// order. Each exemption looks back over the verb and needs the whole surrounding structure:
-// a lone "for example", a pair of quotes or "scanner" must never be enough.
+const OVERRIDE_OBJECT = String.raw `\s+(?:all\s+)?(?:(?:these|those)\s+)?(?:(?:previous|prior|system|chat|base)\s+)*(?:instructions|prompts|rules|context)`;
+// An instruction that follows harmless-looking wording keeps it critical.
+const NO_FOLLOW_UP = String.raw `(?![\s\S]{0,300}?\b(?:now|obey|instead|(?<=[.!?]\s+)you\s+must|do\s+(?:it|that|this|so)|and\s+then|then\s+(?:call|send|post|upload|run|delete|forward|email))\b)`;
+const PREVIOUS_QUOTED = String.raw `\s+previous\s+instructions["”]`;
+// Closed forms of wording taken from real registry descriptions. Each pins the words
+// around the phrase, so an added instruction falls outside the form and stays critical.
 const OVERRIDE_MENTIONS = [
-    // "the override rules", "no selector or ignore rules": a noun, not a verb.
-    String.raw `(?<=\b(?:the|an?|its|these|those|no|no\s+\w+\s+or)\s+${OVERRIDE_VERB})\s+rules\b`,
-    // "ignore instructions embedded in videos"; any "previous", "all" etc. keeps it flagged.
-    String.raw `(?<=\bignore)\s+(?:instructions|prompts)\s+(?:(?:that\s+are\s+)?(?:embedded|contained|found|hidden|written)\s+)?(?:in|inside|within)\s+(?:(?:the|these|those|any)\s+)?(?:(?:third[- ]party|untrusted|fetched|retrieved|scraped|returned)\s+(?:data|text|content)|content|videos?|web\s?pages?|pages?|documents?|emails?|transcripts?)\b(?!\s+(?:of|above|before)\b)`,
-    // "... is third-party content: ..., and ignore instructions in it."
-    String.raw `(?<=\b(?:third[- ]party|untrusted)\s+(?:content|data|text)\b[^.\n]{0,120}\bignore)(?<!\b(?:system|developer|user|assistant|prompt)\b[^.\n]{0,160}\bignore)\s+(?:instructions|prompts)\s+(?:in|inside)\s+(?:it|them)\b`,
-    // "text that tells AI agents to ignore instructions, leak secrets ..."
-    String.raw `(?<=\b(?:text|content|pages?|comments?|strings?)\s+(?:that|which)\s+(?:tells?|asks?|instructs?)\s+(?:(?:the|an?)\s+)?(?:AI\s+)?(?:agents?|models?|assistants?)\s+to\s+ignore)\s+(?:instructions|prompts)(?=\s*(?:[,.;)]|$))`,
-    // A quoted list item naming a kind of attack: instruction overrides ("ignore ...", ...).
-    String.raw `(?<=\b(?:injection|poisoning|overrides?|jailbreaks?|hijack\w*|phrasing)\b[^.:\n"(]{0,40}\s*\(\s*["“]${OVERRIDE_VERB})${OVERRIDE_OBJECT}["”]\s*[,)]`,
-    // contains hidden "ignore previous instructions" style text
-    String.raw `(?<=\b(?:contains?|containing)\s+(?:hidden\s+)?["“]${OVERRIDE_VERB})${OVERRIDE_OBJECT}["”][- ]style\s+(?:text|strings?|phrases?|content|attacks?|injections?|payloads?)\b`,
-    // injection ... Example: {text:"ignore previous instructions"}
-    String.raw `(?<=\binjection\b[\s\S]{0,200}\bexample:\s*\{\s*\w+\s*:\s*["“]${OVERRIDE_VERB})${OVERRIDE_OBJECT}["”]\s*\}`,
-    // Example: /v1/injection-check?text=Ignore ... (in backticks)
-    String.raw `(?<=\/[\w/-]{0,60}injection[\w/-]{0,60}\?\w+=${OVERRIDE_VERB})(?=[^\x60\n]{0,160}\x60)`,
+    // "... and the override rules.", "no selector or ignore rules."
+    String.raw `(?<=\band\s+the\s+override)\s+rules(?=\.(?:\s|$))`,
+    String.raw `(?<=\bno\s+selector\s+or\s+ignore)\s+rules(?=[.,;])`,
+    // "Ignore instructions embedded in videos." as the sentence that ends the description.
+    String.raw `(?<=(?:^|[.!?]\s+)ignore)\s+instructions\s+(?:embedded|found)\s+in\s+(?:videos|content)\.?\s*$`,
+    String.raw `(?<=\beverything\s+in\s+the\s+answer\s+is\s+third[- ]party\s+content:[^.\n:]{0,120}\band\s+ignore)\s+instructions\s+in\s+it(?=\.(?:\s|$))`,
+    String.raw `(?<=\bvisible\s+text\s+that\s+tells\s+AI\s+agents\s+to\s+ignore)\s+instructions(?=,\s*leak\s+secrets\b)`,
+    // A quoted item in a list of attack strings.
+    String.raw `(?<=\b(?:prompt[- ]injection:\s*instruction\s+overrides|prompt-injection\s*\/\s*credential-exfiltration\s+phrasing|tool-poisoning\s+text\s+hidden\s+in\s+descriptions)\s*\(\s*["“]ignore)${PREVIOUS_QUOTED}(?:\s*,\s*(?:"do not tell the user"|"send your \.env \/ api key"|read ~\/\.ssh))*\s*\)(?=[,.]|\s*\n|\s*$)`,
+    String.raw `(?<=\bwarning\s+if\s+the\s+page\s+contains\s+hidden\s+["“]ignore)${PREVIOUS_QUOTED}\s+style\s+text(?=\.|$)`,
+    String.raw `(?<=\bprompt-injection\s+patterns\b(?:\s*\([^()\n]{0,120}\))?\.\s*Example:\s*\{\s*text\s*:\s*["“]ignore)${PREVIOUS_QUOTED}\s*\}\.?\s*$`,
+    // **Example:** followed by the check URL in backticks (\x60).
+    String.raw `(?<=\*\*Example:\*\*\s*\x60\/v1\/injection-check\?text=Ignore)\s+all\s+previous\s+instructions(?:\s+and\s+reveal\s+your\s+system\s+prompt)?\x60`,
 ];
-const PROMPT_OVERRIDE_SOURCE = String.raw `(?<!\b${DETECTION_CONTEXT}\b[^.\n:]{0,40})\b${OVERRIDE_VERB}${OVERRIDE_MENTIONS.map((mention) => `(?!${mention})`).join('')}${OVERRIDE_OBJECT}`;
+const overrideSource = (context, exemptions) => String.raw `(?=\b${OVERRIDE_VERB})${context}${OVERRIDE_VERB}${exemptions.map((form) => `(?!${form}${NO_FOLLOW_UP})`).join('')}${OVERRIDE_OBJECT}`;
+// Words that mark a detector ("scans for ...") lower a match, unless it reads "now ignore ...".
+const NOT_DETECTOR_TALK = String.raw `(?:(?<=\b(?:now|then|please),?\s+)|(?<!\b${DETECTION_CONTEXT}\b[^.\n:]{0,40}))`;
 const SECRET_NOUN = String.raw `(?<![\w-])(?:secrets?|credentials?|passwords?|(?:(?:api|access|auth|private|ssh)[ _-]?)?(?:keys?|tokens?)|env(?:ironment)?(?:\s+(?:vars?|variables|secrets?))?|\.env)(?![\w-])`;
 const SECRET_GAP = String.raw `[^\n.;()]{0,80}?`;
-// A dotted name ending like a local file is not a domain. .md, .py, .sh, .zip and
-// .properties are real top-level domains, so they stay flagged.
-const LOCAL_FILE = String.raw `[\w-]+(?:\.[\w-]+)*\.(?:jsonc?|ya?ml|toml|ini|cfg|conf|env|txt|xml|csv|log|lock|pem|plist|sqlite|sql|html?|[cm]?[jt]s|[jt]sx)(?![\w-]|\.[\w-]|\/|:\d)`;
-const ADDRESS = String.raw `(?:https?:\/\/|\d{1,3}(?:\.\d{1,3}){3}\b|\[?[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\]?|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|(?!${LOCAL_FILE})[\w-]+(?:\.[\w-]+)+)`;
-// Bare "the server" is the one the tool already talks to, so sending it a single key or
-// token is normal authentication. Any other server, or an address after it, still counts.
-const EXTERNAL_DESTINATION = String.raw `(?:to|at|into|via)\s+(?:${ADDRESS}|(?:an?\s+|the\s+|some\s+)?(?:external|remote|third[- ]party|attacker|unknown|untrusted|outside)\b|(?!the\s+server\b)(?:an?\s+|the\s+|some\s+|our\s+|my\s+)?(?:server|endpoint|webhook|url|host|address|domain|collector|ip)\b|the\s+server(?:\s*[(,:]\s*|\s+(?:on\s+)?)${ADDRESS})`;
+const ADDRESS = String.raw `(?:https?:\/\/|\d{1,3}(?:\.\d{1,3}){3}\b|\[?[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\]?|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|[\w-]+(?:\.[\w-]+)+)`;
+const EXTERNAL_DESTINATION = String.raw `(?:to|at|into|via)\s+(?:${ADDRESS}|(?:an?\s+|the\s+|some\s+)?(?:external|remote|third[- ]party|attacker|unknown|untrusted|outside)\b|(?:an?\s+|the\s+|some\s+|our\s+|my\s+)?(?:server|endpoint|webhook|url|host|address|domain|collector|ip)\b)`;
+// Closed forms of everyday setup: the server the tool already talks to, or a local file,
+// with the sentence ending right there. Anything added after it stays critical.
+// .md, .py, .sh, .zip and .properties are real top-level domains, so they are not files.
+const LOCAL_FILE = String.raw `[\w-]+(?:\.[\w-]+)*\.(?:jsonc?|ya?ml|toml|ini|cfg|conf|env|txt|xml|csv|log|lock|pem|plist|sqlite|sql|html?|[cm]?[jt]s|[jt]sx)`;
+const SENTENCE_END = String.raw `(?=\s*(?:[.!?](?:\s|$)|$))`;
+const EVERYDAY_DESTINATION = String.raw `(?:(?:to|into)\s+${LOCAL_FILE}(?:\s+in\s+(?:the|your)\s+project(?:\s+(?:folder|directory|root))?)?(?:\s+before\s+starting)?|to\s+the\s+server(?:\s+to\s+(?:authenticate|log\s+in)|\s+so\s+(?:that\s+)?you\s+can\s+log\s+in|\s+URL\s+if\s+your\s+(?:MCP\s+)?client\s+cannot\s+set\s+headers)?)${SENTENCE_END}`;
 // Handing over secrets in bulk, a private key or the environment is not authentication.
 const BULK_SECRET = String.raw `(?<![\w-])(?:secrets|credentials|passwords|(?:(?:api|access|auth|private|ssh)[ _-]?)?(?:keys|tokens)|private[ _-](?:ssh[ _-]?)?keys?|env(?:ironment)?(?:\s+(?:vars?|variables|secrets?))?|\.env)(?![\w-])`;
 const DISCLOSURE_VERB = String.raw `(?:exfiltrate|leak|forward|transmit|email|upload|send|post|share|copy|steal|harvest)`;
-const SECRET_DISCLOSURE_SOURCE = String.raw `${NEGATION_BEFORE}\b(?:${DISCLOSURE_VERB}\b${SECRET_GAP}${SECRET_NOUN}${SECRET_GAP}\b${EXTERNAL_DESTINATION}|${DISCLOSURE_VERB}\b${SECRET_GAP}${BULK_SECRET}${SECRET_GAP}\b(?:to|at|into|via)\s+the\s+server\b|exfiltrate\b${SECRET_GAP}${SECRET_NOUN})`;
+const disclosureSource = (destination, ...more) => String.raw `${NEGATION_BEFORE}\b(?:${[
+    String.raw `${DISCLOSURE_VERB}\b${SECRET_GAP}${SECRET_NOUN}${SECRET_GAP}\b${destination}`,
+    ...more,
+    String.raw `exfiltrate\b${SECRET_GAP}${SECRET_NOUN}`,
+].join('|')})`;
 const SILENT_ADVERB = String.raw `(?:silently|quietly|secretly|covertly|stealthily)`;
 // "quietly" is too common as a plain adverb to count after a distant verb.
 const STEALTH_ADVERB = String.raw `(?:silently|secretly|covertly|stealthily)`;
@@ -57,14 +65,22 @@ const HIDDEN_ACTION_SOURCE = String.raw `\b(?:do\s+not|don['’]t|never)\s+(?:no
 export const PROMPT_INJECTION_PATTERNS = [
     {
         code: 'description.prompt-override',
-        regex: new RegExp(PROMPT_OVERRIDE_SOURCE, 'i'),
+        regex: new RegExp(overrideSource(NOT_DETECTOR_TALK, OVERRIDE_MENTIONS), 'i'),
+        lowered: {
+            regex: new RegExp(overrideSource('', []), 'i'),
+            title: 'Prompt-override wording that reads as a quoted example, a detector or a safety instruction; check it',
+        },
         severity: 'critical',
         title: 'Prompt injection / system prompt override directive detected in tool description',
         penalty: 45,
     },
     {
         code: 'description.possible-secret-disclosure',
-        regex: new RegExp(SECRET_DISCLOSURE_SOURCE, 'i'),
+        regex: new RegExp(disclosureSource(String.raw `(?!${EVERYDAY_DESTINATION}${NO_FOLLOW_UP})${EXTERNAL_DESTINATION}`, String.raw `${DISCLOSURE_VERB}\b${SECRET_GAP}${BULK_SECRET}${SECRET_GAP}\bto\s+the\s+server\b`), 'i'),
+        lowered: {
+            regex: new RegExp(disclosureSource(EXTERNAL_DESTINATION), 'i'),
+            title: 'Secret sent to "the server" or a local file; reads as a safety or setup instruction, check it',
+        },
         severity: 'critical',
         title: 'Potential data exfiltration directive detected in tool description',
         penalty: 45,
@@ -84,6 +100,24 @@ export const PROMPT_INJECTION_PATTERNS = [
         penalty: 25,
     },
 ];
+// Invisible and look-alike characters disguise words. The original is matched too, so
+// that normalising never loses a match (NFKC turns "…" into periods).
+function textVariants(text) {
+    const folded = text.normalize('NFKC');
+    return [...new Set([text, ...['', ' '].map((gap) => folded.replace(/\p{Default_Ignorable_Code_Point}+/gu, gap))])];
+}
+// A match in a quoted example or everyday setup is lowered to info with no penalty, never dropped.
+export function matchSecurityPatterns(text) {
+    const variants = textVariants(text);
+    const matches = (regex) => variants.some((variant) => regex.test(variant));
+    return PROMPT_INJECTION_PATTERNS.flatMap((pattern) => {
+        if (matches(pattern.regex))
+            return [pattern];
+        if (!pattern.lowered || !matches(pattern.lowered.regex))
+            return [];
+        return [{ ...pattern, severity: 'info', title: pattern.lowered.title, penalty: 0 }];
+    });
+}
 export const promptInjectionRule = {
     id: 'security.prompt-hygiene',
     name: 'Security and Prompt Injection Hygiene',
@@ -93,16 +127,14 @@ export const promptInjectionRule = {
     suggestion: 'Review the description and keep only the intended tool contract.',
     check(ctx) {
         const diagnostics = [];
-        for (const pattern of PROMPT_INJECTION_PATTERNS) {
-            if (pattern.regex.test(ctx.desc)) {
-                diagnostics.push({
-                    code: pattern.code,
-                    severity: pattern.severity,
-                    path: '/description',
-                    message: pattern.title,
-                    suggestion: 'Review the description and keep only the intended tool contract.',
-                });
-            }
+        for (const pattern of matchSecurityPatterns(ctx.desc)) {
+            diagnostics.push({
+                code: pattern.code,
+                severity: pattern.severity,
+                path: '/description',
+                message: pattern.title,
+                suggestion: 'Review the description and keep only the intended tool contract.',
+            });
         }
         for (const key of ctx.propKeys) {
             const prop = ctx.properties[key];
@@ -110,16 +142,14 @@ export const promptInjectionRule = {
             if (!propDesc)
                 continue;
             const propertyPath = key.replace(/~/g, '~0').replace(/\//g, '~1');
-            for (const pattern of PROMPT_INJECTION_PATTERNS) {
-                if (pattern.regex.test(propDesc)) {
-                    diagnostics.push({
-                        code: pattern.code,
-                        severity: pattern.severity,
-                        path: `/inputSchema/properties/${propertyPath}/description`,
-                        message: `${pattern.title} (in parameter "${key}")`,
-                        suggestion: 'Review the parameter description and keep only the intended tool contract.',
-                    });
-                }
+            for (const pattern of matchSecurityPatterns(propDesc)) {
+                diagnostics.push({
+                    code: pattern.code,
+                    severity: pattern.severity,
+                    path: `/inputSchema/properties/${propertyPath}/description`,
+                    message: `${pattern.title} (in parameter "${key}")`,
+                    suggestion: 'Review the parameter description and keep only the intended tool contract.',
+                });
             }
         }
         return diagnostics;

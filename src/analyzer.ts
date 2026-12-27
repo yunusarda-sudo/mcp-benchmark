@@ -4,6 +4,7 @@ import {
   RuleContext,
   hasValidPropertyType,
   PROMPT_INJECTION_PATTERNS,
+  matchSecurityPatterns,
   FLUFF_PATTERNS,
   IMPERATIVE_ACTION_VERBS,
 } from './rules/index.js';
@@ -123,18 +124,10 @@ export function analyzeToolDefinition(tool: McpToolDefinition, options: Analysis
   const tokenScore = tokenEfficiencyScore(tokenCount, propKeys.length);
 
   // 4. Security & Prompt-Injection Hygiene
-  let securityPenalty = 0;
-  for (const pattern of PROMPT_INJECTION_PATTERNS) {
-    if (pattern.regex.test(desc)) {
-      securityPenalty += pattern.penalty;
-    }
-    for (const key of propKeys) {
-      const prop = properties[key];
-      if (prop && typeof prop.description === 'string' && pattern.regex.test(prop.description)) {
-        securityPenalty += pattern.penalty;
-      }
-    }
-  }
+  const securityPenalty = [desc, ...propKeys.map((key) => properties[key]?.description)]
+    .filter((text): text is string => typeof text === 'string')
+    .flatMap(matchSecurityPatterns)
+    .reduce((total, pattern) => total + pattern.penalty, 0);
 
   // Weighted Tool Quality Index (TQI)
   const rawScore = Math.round(

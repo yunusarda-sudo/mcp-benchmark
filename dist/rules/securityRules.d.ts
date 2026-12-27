@@ -1,16 +1,18 @@
 import { RuleDefinition } from './types.js';
-export declare const PROMPT_INJECTION_PATTERNS: ({
+import { DiagnosticSeverity } from '../types.js';
+interface SecurityPattern {
     code: string;
     regex: RegExp;
-    severity: "critical";
+    severity: DiagnosticSeverity;
     title: string;
     penalty: number;
-} | {
-    code: string;
-    regex: RegExp;
-    severity: "high";
-    title: string;
-    penalty: number;
-})[];
+    lowered?: {
+        regex: RegExp;
+        title: string;
+    };
+}
+export declare const PROMPT_INJECTION_PATTERNS: SecurityPattern[];
+export declare function matchSecurityPatterns(text: string): SecurityPattern[];
 export declare const promptInjectionRule: RuleDefinition;
 export declare const securityRules: RuleDefinition[];
+export {};
