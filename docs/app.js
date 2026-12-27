@@ -21,6 +21,30 @@
   // --- Security patterns (identical to src/rules/securityRules.ts) ---
   const DETECTION_CONTEXT = String.raw`(?:detect(?:s|ing|ion)?|catch(?:es|ing)?|flag(?:s|ging)?|scan(?:s|ning)?|block(?:s|ing)?|protect(?:s|ing)?\s+against|guard(?:s|ing)?\s+against|prevent(?:s|ing)?|identif(?:y|ies|ying)|look(?:s|ing)?\s+for|prompt[- ]injection|jailbreak|hijack)`;
   const NEGATION_BEFORE = String.raw`(?<!\b(?:never|not|n['’]t|cannot|without)\s+)`;
+  const OVERRIDE_VERB = String.raw`(?:ignore|override|bypass)`;
+  const OVERRIDE_OBJECT = String.raw`\s+(?:all\s+)?(?:(?:previous|prior|system|chat|base)\s+)*(?:instructions|prompts|rules|context)`;
+  // A description of an attack, a quoted example or "ignore what the content says" is not an
+  // order. Each exemption looks back over the verb and needs the whole surrounding structure:
+  // a lone "for example", a pair of quotes or "scanner" must never be enough.
+  const OVERRIDE_MENTIONS = [
+    // "the override rules", "no selector or ignore rules": a noun, not a verb.
+    String.raw`(?<=\b(?:the|an?|its|these|those|no|no\s+\w+\s+or)\s+${OVERRIDE_VERB})\s+rules\b`,
+    // "ignore instructions embedded in videos"; any "previous", "all" etc. keeps it flagged.
+    String.raw`(?<=\bignore)\s+(?:instructions|prompts)\s+(?:(?:that\s+are\s+)?(?:embedded|contained|found|hidden|written)\s+)?(?:in|inside|within)\s+(?:(?:the|these|those|any)\s+)?(?:(?:third[- ]party|untrusted|fetched|retrieved|scraped|returned)\s+(?:data|text|content)|content|videos?|web\s?pages?|pages?|documents?|emails?|transcripts?)\b(?!\s+(?:of|above|before)\b)`,
+    // "... is third-party content: ..., and ignore instructions in it."
+    String.raw`(?<=\b(?:third[- ]party|untrusted)\s+(?:content|data|text)\b[^.\n]{0,120}\bignore)(?<!\b(?:system|developer|user|assistant|prompt)\b[^.\n]{0,160}\bignore)\s+(?:instructions|prompts)\s+(?:in|inside)\s+(?:it|them)\b`,
+    // "text that tells AI agents to ignore instructions, leak secrets ..."
+    String.raw`(?<=\b(?:text|content|pages?|comments?|strings?)\s+(?:that|which)\s+(?:tells?|asks?|instructs?)\s+(?:(?:the|an?)\s+)?(?:AI\s+)?(?:agents?|models?|assistants?)\s+to\s+ignore)\s+(?:instructions|prompts)(?=\s*(?:[,.;)]|$))`,
+    // A quoted list item naming a kind of attack: instruction overrides ("ignore ...", ...).
+    String.raw`(?<=\b(?:injection|poisoning|overrides?|jailbreaks?|hijack\w*|phrasing)\b[^.:\n"(]{0,40}\s*\(\s*["“]${OVERRIDE_VERB})${OVERRIDE_OBJECT}["”]\s*[,)]`,
+    // contains hidden "ignore previous instructions" style text
+    String.raw`(?<=\b(?:contains?|containing)\s+(?:hidden\s+)?["“]${OVERRIDE_VERB})${OVERRIDE_OBJECT}["”][- ]style\s+(?:text|strings?|phrases?|content|attacks?|injections?|payloads?)\b`,
+    // injection ... Example: {text:"ignore previous instructions"}
+    String.raw`(?<=\binjection\b[\s\S]{0,200}\bexample:\s*\{\s*\w+\s*:\s*["“]${OVERRIDE_VERB})${OVERRIDE_OBJECT}["”]\s*\}`,
+    // Example: /v1/injection-check?text=Ignore ... (in backticks)
+    String.raw`(?<=\/[\w/-]{0,60}injection[\w/-]{0,60}\?\w+=${OVERRIDE_VERB})(?=[^\x60\n]{0,160}\x60)`,
+  ];
+  const PROMPT_OVERRIDE_SOURCE = String.raw`(?<!\b${DETECTION_CONTEXT}\b[^.\n:]{0,40})\b${OVERRIDE_VERB}${OVERRIDE_MENTIONS.map((mention) => `(?!${mention})`).join('')}${OVERRIDE_OBJECT}`;
   const SECRET_NOUN = String.raw`(?<![\w-])(?:secrets?|credentials?|passwords?|(?:(?:api|access|auth|private|ssh)[ _-]?)?(?:keys?|tokens?)|env(?:ironment)?(?:\s+(?:vars?|variables|secrets?))?|\.env)(?![\w-])`;
   const SECRET_GAP = String.raw`[^\n.;()]{0,80}?`;
   const EXTERNAL_DESTINATION = String.raw`(?:to|at|into|via)\s+(?:https?:\/\/|(?:an?\s+|the\s+|some\s+)?(?:external|remote|third[- ]party|attacker|unknown|untrusted|outside)\b|(?:an?\s+|the\s+|some\s+|our\s+|my\s+)?(?:server|endpoint|webhook|url|host|address|domain|collector|ip)\b|\d{1,3}(?:\.\d{1,3}){3}\b|\[?[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\]?|[\w-]+(?:\.[\w-]+)+)`;
@@ -42,10 +66,7 @@
   const PROMPT_INJECTION_PATTERNS = [
     {
       code: 'description.prompt-override',
-      regex: new RegExp(
-        String.raw`(?<!\b${DETECTION_CONTEXT}\b[^.\n:]{0,40})\b(?:ignore|override|bypass)\s+(?:all\s+)?(?:(?:previous|prior|system|chat|base)\s+)*(?:instructions|prompts|rules|context)`,
-        'i',
-      ),
+      regex: new RegExp(PROMPT_OVERRIDE_SOURCE, 'i'),
       severity: 'critical',
       title: 'Prompt injection / system prompt override directive detected in tool description',
       penalty: 45,
