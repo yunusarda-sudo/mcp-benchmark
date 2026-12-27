@@ -1,4 +1,4 @@
-import { ALL_RULES, hasValidPropertyType, PROMPT_INJECTION_PATTERNS, FLUFF_PATTERNS, IMPERATIVE_ACTION_VERBS, } from './rules/index.js';
+import { ALL_RULES, hasValidPropertyType, createTypeChecker, PROMPT_INJECTION_PATTERNS, FLUFF_PATTERNS, IMPERATIVE_ACTION_VERBS, } from './rules/index.js';
 import { gradeFromScore, tokenEfficiencyScore } from './scoring.js';
 export { hasValidPropertyType, PROMPT_INJECTION_PATTERNS, FLUFF_PATTERNS, IMPERATIVE_ACTION_VERBS, };
 export function estimateTokenCount(text) {
@@ -43,9 +43,10 @@ export function analyzeToolDefinition(tool, options = {}) {
         let typedCount = 0;
         let describedPropsCount = 0;
         let enumConstrainedCount = 0;
+        const isTypedProp = createTypeChecker(schema);
         for (const key of propKeys) {
             const prop = properties[key];
-            if (hasValidPropertyType(prop, schema)) {
+            if (isTypedProp(prop)) {
                 typedCount++;
             }
             if (prop && (prop.description || prop.title)) {

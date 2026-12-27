@@ -123,7 +123,7 @@ const ref = (name) => ({ $ref: `#/$defs/${name}` });
 const engines = [{ analyzeToolDefinition }, web];
 
 test('local $ref, enum and const give a parameter its type, in both engines', () => {
-  const $defs = { S: { type: 'string' }, 'a/b~c': { type: 'string' }, Chain: ref('S'), U: { anyOf: [ref('S'), { type: 'null' }] } };
+  const $defs = { S: { type: 'string' }, 'My Type': { type: 'string' }, 'a/b~c': { type: 'string' }, Chain: ref('S'), U: { anyOf: [ref('S'), { type: 'null' }] } };
   const typed = [
     ref('S'),
     { $ref: '#/definitions/Old' },
@@ -136,9 +136,12 @@ test('local $ref, enum and const give a parameter its type, in both engines', ()
     { allOf: [ref('S')] },
     { allOf: [{ minLength: 1 }, { type: 'string' }] },
     { enum: ['a', 1, null] },
+    { anyOf: [{ type: 'string' }, { const: null }] },
+    { oneOf: [{ type: 'string' }, { enum: [null] }] },
+    { $ref: '#/$defs/My%20Type' },
+    { $ref: '#/%24defs/S' },
     { const: 0 },
     { const: false },
-    { const: null },
     { oneOf: [{ const: 'a' }, { const: 'b' }] },
   ];
   for (const engine of engines) {
@@ -169,6 +172,12 @@ test('broken, circular and remote $refs stay reported, in both engines', () => {
     { type: 'str', enum: ['a'] },
     { enum: [] },
     { enum: 'a' },
+    { const: null },
+    { enum: [null] },
+    { anyOf: [{ const: null }, { type: 'null' }] },
+    { $ref: '#/$defs/%' },
+    { $ref: '#/$defs/%ED%A0%80' },
+    { $ref: '#' },
   ];
   for (const engine of engines) {
     for (const prop of reported) assert.deepEqual(typeCodes(engine, prop, $defs), untyped, JSON.stringify(prop));
@@ -176,13 +185,64 @@ test('broken, circular and remote $refs stay reported, in both engines', () => {
 });
 
 test('hostile $ref graphs are bounded, in both engines', () => {
-  const branching = { L60: { type: 'string' } };
-  for (let i = 0; i < 60; i += 1) branching[`L${i}`] = { anyOf: [ref(`L${i + 1}`), ref(`L${i + 1}`)] };
+  const branching = { L30: { type: 'string' } };
+  for (let i = 0; i < 30; i += 1) branching[`L${i}`] = { anyOf: [ref(`L${i + 1}`), ref(`L${i + 1}`)] };
   const chain = { L100000: { type: 'string' } };
   for (let i = 0; i < 100000; i += 1) chain[`L${i}`] = ref(`L${i + 1}`);
   for (const engine of engines) {
     assert.deepEqual(typeCodes(engine, ref('L0'), branching), []);
     assert.deepEqual(typeCodes(engine, ref('L0'), chain), untyped);
+  }
+});
+
+// 900 refs, each target wrapped in `wrap` nested allOf: bounding refs alone overflows the stack.
+const wrappedChain = (wrap) => {
+  const defs = { d900: { type: 'string' } };
+  for (let i = 0; i < 900; i += 1) {
+    let node = ref(`d${i + 1}`);
+    for (let w = 0; w < wrap; w += 1) node = { allOf: [node] };
+    defs[`d${i}`] = node;
+  }
+  return defs;
+};
+
+test('a deep ref chain of nested allOf is reported without overflowing, in both engines', () => {
+  for (const wrap of [1, 20, 60]) {
+    for (const engine of engines) assert.deepEqual(typeCodes(engine, ref('d0'), wrappedChain(wrap)), untyped, `wrap ${wrap}`);
+  }
+});
+
+test('many parameters on one large or long $ref target stay fast, in both engines', () => {
+  const wide = { Wide: { anyOf: Array.from({ length: 4000 }, () => ({ type: 'string' })) } };
+  const long = { d998: { type: 'string' } };
+  for (let i = 0; i < 998; i += 1) long[`d${i}`] = ref(`d${i + 1}`);
+  const shapes = {
+    wide: [wide, () => ref('Wide')],
+    aliases: [wide, (i) => ({ $ref: `#/$defs/${'Wide'.replace(/./g, (c, at) => ((i >> at) & 1 ? `%${c.charCodeAt(0).toString(16)}` : c))}` })],
+    long: [long, () => ref('d0')],
+    spread: [long, (i) => ref(`d${i % 998}`)],
+  };
+  for (const [name, [$defs, param]] of Object.entries(shapes)) {
+    const properties = Object.fromEntries(Array.from({ length: 4000 }, (_, i) => [`p${i}`, param(i)]));
+    for (const engine of engines) {
+      const started = performance.now();
+      engine.analyzeToolDefinition({ name: 'lookup_record', description: 'Look up one record.', inputSchema: { type: 'object', properties, $defs } });
+      const elapsed = performance.now() - started;
+      assert.ok(elapsed < 4000, `${name}: ${Math.round(elapsed)} ms`);
+    }
+  }
+});
+
+test('the type verdict does not depend on parameter order, in both engines', () => {
+  const $defs = { d200: { type: 'string' }, A: { allOf: [ref('B'), { type: 'string' }] }, B: ref('A') };
+  for (let i = 0; i < 200; i += 1) $defs[`d${i}`] = ref(`d${i + 1}`);
+  const entries = [['far', ref('d0')], ['near', ref('d190')], ['a', ref('A')], ['b', ref('B')]];
+  const lacking = (engine, ordered) => engine
+    .analyzeToolDefinition({ name: 'lookup_record', description: 'Look up one record.', inputSchema: { type: 'object', properties: Object.fromEntries(ordered), $defs } })
+    .diagnostics.find((d) => d.code === 'schema.parameter-types')?.message;
+  for (const engine of engines) {
+    assert.match(lacking(engine, entries), /^1 /);
+    assert.equal(lacking(engine, [...entries].reverse()), lacking(engine, entries));
   }
 });
 

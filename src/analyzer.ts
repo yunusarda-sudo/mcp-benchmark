@@ -3,6 +3,7 @@ import {
   ALL_RULES,
   RuleContext,
   hasValidPropertyType,
+  createTypeChecker,
   PROMPT_INJECTION_PATTERNS,
   FLUFF_PATTERNS,
   IMPERATIVE_ACTION_VERBS,
@@ -64,9 +65,10 @@ export function analyzeToolDefinition(tool: McpToolDefinition, options: Analysis
     let describedPropsCount = 0;
     let enumConstrainedCount = 0;
 
+    const isTypedProp = createTypeChecker(schema);
     for (const key of propKeys) {
       const prop = properties[key];
-      if (hasValidPropertyType(prop, schema)) {
+      if (isTypedProp(prop)) {
         typedCount++;
       }
       if (prop && (prop.description || prop.title)) {

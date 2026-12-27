@@ -1,15 +1,28 @@
+// A ref, anyOf, oneOf or allOf costs one level; anything deeper is reported untyped. Real schemas need
+// a handful, and 64 levels (about 256 frames) stay far inside the thousands a browser's stack holds.
+const MAX_DEPTH = 64;
 function isNullBranch(branch) {
-    const types = [branch?.type].flat();
-    return types.length === 1 && types[0] === 'null';
+    if (branch?.type !== undefined) {
+        const types = [branch.type].flat();
+        return types.length === 1 && types[0] === 'null';
+    }
+    if (branch?.const === null)
+        return true;
+    return Array.isArray(branch?.enum) && branch.enum.length > 0 && branch.enum.every((value) => value === null);
 }
-// Caps recursion through distinct refs; each is evaluated once, so branching refs cost no more.
-const MAX_REFS = 1000;
 // Follows a same-document JSON pointer through own properties only.
 function resolveLocalRef(ref, root) {
     if (!ref.startsWith('#/'))
         return undefined;
+    let pointer;
+    try {
+        pointer = decodeURIComponent(ref.slice(2));
+    }
+    catch {
+        return undefined; // malformed percent escape: the ref does not resolve
+    }
     let node = root;
-    for (const token of ref.slice(2).split('/')) {
+    for (const token of pointer.split('/')) {
         const key = token.replace(/~1/g, '/').replace(/~0/g, '~');
         if (!node || typeof node !== 'object' || !Object.hasOwn(node, key))
             return undefined;
@@ -17,22 +30,23 @@ function resolveLocalRef(ref, root) {
     }
     return node;
 }
-function hasTypedRef(ref, root, refs) {
-    let typed = refs.get(ref);
-    if (typed === undefined && refs.size < MAX_REFS) {
-        refs.set(ref, false); // met again while still open: circular
-        typed = isTyped(resolveLocalRef(ref, root), root, refs);
-        refs.set(ref, typed);
+function hasTypedRef(ref, context, depth) {
+    const target = resolveLocalRef(ref, context.root);
+    const known = (context.memo[depth] ??= new Map());
+    let typed = known.get(target);
+    if (typed === undefined) {
+        typed = isTyped(target, context, depth + 1);
+        known.set(target, typed);
     }
-    return typed === true;
+    return typed;
 }
 // A null branch only makes a value nullable; the other branches carry its type.
-function hasValidBranches(branches, root, refs) {
+function hasValidBranches(branches, context, depth) {
     const typed = branches.filter((branch) => !isNullBranch(branch));
-    return typed.length > 0 && typed.every((branch) => isTyped(branch, root, refs));
+    return typed.length > 0 && typed.every((branch) => isTyped(branch, context, depth + 1));
 }
-function isTyped(prop, root, refs) {
-    if (!prop || typeof prop !== 'object')
+function isTyped(prop, context, depth) {
+    if (depth > MAX_DEPTH || !prop || typeof prop !== 'object')
         return false;
     if (prop.type && ['string', 'number', 'integer', 'boolean', 'array', 'object'].includes(prop.type)) {
         return true;
@@ -40,27 +54,33 @@ function isTyped(prop, root, refs) {
     if (Array.isArray(prop.type) && prop.type.length > 0) {
         return prop.type.every((t) => ['string', 'number', 'integer', 'boolean', 'array', 'object', 'null'].includes(t));
     }
-    if (prop.type === undefined && typeof prop.$ref === 'string' && hasTypedRef(prop.$ref, root, refs)) {
+    if (prop.type === undefined && typeof prop.$ref === 'string' && hasTypedRef(prop.$ref, context, depth)) {
         return true;
     }
     if (Array.isArray(prop.oneOf) && prop.oneOf.length > 0) {
-        return hasValidBranches(prop.oneOf, root, refs);
+        return hasValidBranches(prop.oneOf, context, depth);
     }
     if (Array.isArray(prop.anyOf) && prop.anyOf.length > 0) {
-        return hasValidBranches(prop.anyOf, root, refs);
+        return hasValidBranches(prop.anyOf, context, depth);
     }
     // Every allOf member applies, so one typed member is enough.
-    if (Array.isArray(prop.allOf) && prop.allOf.some((member) => isTyped(member, root, refs))) {
+    if (Array.isArray(prop.allOf) && prop.allOf.some((member) => isTyped(member, context, depth + 1))) {
         return true;
     }
     if (prop.type !== undefined || prop.$ref !== undefined)
         return false;
-    // Without a type, the listed values carry their own.
-    return (Array.isArray(prop.enum) && prop.enum.length > 0) || prop.const !== undefined;
+    // Without a type, the listed values carry their own; null alone is not one.
+    if (Array.isArray(prop.enum) && prop.enum.some((value) => value !== null))
+        return true;
+    return prop.const !== undefined && prop.const !== null;
 }
-/** `root` is the tool's inputSchema, needed to follow local `$ref`s. */
+/** `root` is the tool's inputSchema, needed to follow local `$ref`s. Reuse one checker per tool. */
+export function createTypeChecker(root) {
+    const context = { root, memo: [] };
+    return (prop) => isTyped(prop, context, 0);
+}
 export function hasValidPropertyType(prop, root) {
-    return isTyped(prop, root, new Map());
+    return createTypeChecker(root)(prop);
 }
 export const rootTypeRule = {
     id: 'schema.root-type',
@@ -130,10 +150,11 @@ export const propertyDetailsRule = {
         const diagnostics = [];
         let typedCount = 0;
         let describedPropsCount = 0;
+        const isTypedProp = createTypeChecker(ctx.tool.inputSchema);
         for (const key of ctx.propKeys) {
             const prop = ctx.properties[key];
             const propertyPath = key.replace(/~/g, '~0').replace(/\//g, '~1');
-            if (hasValidPropertyType(prop, ctx.tool.inputSchema))
+            if (isTypedProp(prop))
                 typedCount++;
             if (prop && (prop.description || prop.title))
                 describedPropsCount++;
@@ -213,7 +234,7 @@ export const propertyDetailsRule = {
                 for (const nKey of nestedKeys) {
                     const nestedProp = prop.properties[nKey];
                     const nestedPath = `${propertyPath}/properties/${nKey.replace(/~/g, '~0').replace(/\//g, '~1')}`;
-                    if (!hasValidPropertyType(nestedProp, ctx.tool.inputSchema)) {
+                    if (!isTypedProp(nestedProp)) {
                         diagnostics.push({
                             code: 'schema.nested-parameter-types',
                             severity: 'warning',
