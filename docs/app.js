@@ -133,14 +133,20 @@
     { id: 'catalog.large-definition', category: 'efficiency', severity: 'info', desc: 'Definition exceeds 3x its schema-size token budget (80 + 40 per property) or 600 tokens.' },
   ];
 
+  // A {"type": "null"} branch only makes a value nullable; the other branches carry its type.
+  function hasValidBranches(branches) {
+    const typed = branches.filter((branch) => branch?.type !== 'null');
+    return typed.length > 0 && typed.every(hasValidPropertyType);
+  }
+
   function hasValidPropertyType(prop) {
     if (!prop || typeof prop !== 'object') return false;
     if (prop.type && ['string', 'number', 'integer', 'boolean', 'array', 'object'].includes(prop.type)) return true;
     if (Array.isArray(prop.type) && prop.type.length > 0) {
       return prop.type.every(t => ['string', 'number', 'integer', 'boolean', 'array', 'object', 'null'].includes(t));
     }
-    if (Array.isArray(prop.oneOf) && prop.oneOf.length > 0) return prop.oneOf.every(hasValidPropertyType);
-    if (Array.isArray(prop.anyOf) && prop.anyOf.length > 0) return prop.anyOf.every(hasValidPropertyType);
+    if (Array.isArray(prop.oneOf) && prop.oneOf.length > 0) return hasValidBranches(prop.oneOf);
+    if (Array.isArray(prop.anyOf) && prop.anyOf.length > 0) return hasValidBranches(prop.anyOf);
     return false;
   }
 

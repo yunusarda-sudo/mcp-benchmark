@@ -73,6 +73,38 @@ test('web engine honours the englishStyle option like the CLI', () => {
   assert.deepEqual(plain(browser), cli);
 });
 
+test('a null branch in anyOf/oneOf does not make a parameter untyped, in both engines', () => {
+  const audit = (engine, prop) => {
+    const report = engine.analyzeToolDefinition({
+      name: 'lookup',
+      description: 'Look up one record by its identifier.',
+      inputSchema: {
+        type: 'object',
+        properties: { value: prop, box: { type: 'object', description: 'Wrapper.', properties: { value: prop } } },
+      },
+    });
+    return {
+      codes: plain(report.diagnostics.map((d) => d.code).filter((c) => /parameter-types$/.test(c))),
+      strictness: report.metrics.schemaStrictness,
+    };
+  };
+  const string = { type: 'string' };
+  const nil = { type: 'null' };
+  const described = (prop) => ({ ...prop, description: 'An identifier.' });
+  const typed = audit({ analyzeToolDefinition }, described(string));
+  assert.deepEqual(typed.codes, []);
+  for (const engine of [{ analyzeToolDefinition }, web]) {
+    for (const key of ['anyOf', 'oneOf']) {
+      assert.deepEqual(audit(engine, described({ [key]: [string, nil] })), typed, `${key}: nullable string`);
+      for (const branches of [[nil, {}], [nil], [string, {}]]) {
+        const result = audit(engine, described({ [key]: branches }));
+        assert.deepEqual(result.codes, ['schema.nested-parameter-types', 'schema.parameter-types'], `${key}: ${JSON.stringify(branches)}`);
+        assert.ok(result.strictness < typed.strictness, `${key}: ${JSON.stringify(branches)} scores lower`);
+      }
+    }
+  }
+});
+
 test('web security patterns are the same expressions as the CLI patterns', () => {
   const cliPatterns = PROMPT_INJECTION_PATTERNS.map((p) => [p.code, p.regex.source, p.regex.flags, p.penalty, p.severity]);
   const webPatterns = [...web.PROMPT_INJECTION_PATTERNS].map((p) => [p.code, p.regex.source, p.regex.flags, p.penalty, p.severity]);

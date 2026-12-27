@@ -1,6 +1,12 @@
 import { RuleDefinition, RuleContext } from './types.js';
 import { ToolDiagnostic } from '../types.js';
 
+// A {"type": "null"} branch only makes a value nullable; the other branches carry its type.
+function hasValidBranches(branches: any[]): boolean {
+  const typed = branches.filter((branch) => branch?.type !== 'null');
+  return typed.length > 0 && typed.every(hasValidPropertyType);
+}
+
 export function hasValidPropertyType(prop: any): boolean {
   if (!prop || typeof prop !== 'object') return false;
   if (prop.type && ['string', 'number', 'integer', 'boolean', 'array', 'object'].includes(prop.type)) {
@@ -10,10 +16,10 @@ export function hasValidPropertyType(prop: any): boolean {
     return prop.type.every((t: any) => ['string', 'number', 'integer', 'boolean', 'array', 'object', 'null'].includes(t));
   }
   if (Array.isArray(prop.oneOf) && prop.oneOf.length > 0) {
-    return prop.oneOf.every(hasValidPropertyType);
+    return hasValidBranches(prop.oneOf);
   }
   if (Array.isArray(prop.anyOf) && prop.anyOf.length > 0) {
-    return prop.anyOf.every(hasValidPropertyType);
+    return hasValidBranches(prop.anyOf);
   }
   return false;
 }
