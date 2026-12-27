@@ -482,6 +482,8 @@ async function run() {
     const baseline = options.baseline === undefined ? undefined : readToolFile(options.baseline);
     const results = [];
     let comparison;
+    const failedServers = [];
+    const quoteNames = (names) => names.map(name => `"${name}"`).join(', ');
     const benchmark = (name, tools) => {
         if (baseline)
             comparison = compareToolCatalogs(baseline, tools, analysis);
@@ -503,10 +505,20 @@ async function run() {
         for (const server of loaded) {
             if (server.error) {
                 console.error(`⚠️ Could not load server "${server.serverName}": ${server.error}`);
+                failedServers.push(server.serverName);
             }
             else {
                 benchmark(server.serverName, server.tools);
             }
+        }
+        if (results.length === 0) {
+            // Thrown before any report, badge or comment is written; --json consumers still get valid JSON.
+            if (options.json)
+                console.log('[]');
+            const reason = loaded.length === 0
+                ? 'the config lists no servers'
+                : `all ${loaded.length} server(s) failed to load: ${quoteNames(failedServers)}`;
+            throw new Error(`No server was benchmarked: ${reason}.`);
         }
     }
     else if (options.file !== undefined) {
@@ -576,6 +588,10 @@ async function run() {
     }
     if (process.env.GITHUB_STEP_SUMMARY) {
         fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown, 'utf-8');
+    }
+    if (failedServers.length && (options.failUnder !== null || options.failOn.length)) {
+        console.error(`CI Gate Failed: ${failedServers.length} server(s) could not be loaded and were not checked: ${quoteNames(failedServers)}.`);
+        process.exitCode = 1;
     }
     const minScore = Math.min(...results.map(result => result.overallTQI));
     if (options.failUnder !== null && minScore < options.failUnder) {

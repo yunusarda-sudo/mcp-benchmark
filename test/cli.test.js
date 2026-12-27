@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -156,4 +156,59 @@ test('baseline gate reports tool removal and new required inputs in HTML and JSO
   ]);
   assert.deepEqual(comparison.changedTools, [{ toolName: 'create_booking', fields: ['inputSchema'] }]);
   assert.match(readFileSync(html, 'utf8'), /create_booking now requires staffId/);
+});
+
+const broken = { command: process.execPath, args: ['does-not-exist.mjs'] };
+const working = { command: process.execPath, args: [fixture] };
+
+function writeConfig(dir, mcpServers) {
+  const file = path.join(dir, 'mcp.json');
+  writeFileSync(file, JSON.stringify({ mcpServers }));
+  return file;
+}
+
+test('--config fails and writes no result files when no server is benchmarked', (t) => {
+  const dir = workspace(t);
+  const outputs = ['report.html', 'report.sarif', 'badge.svg', 'comment.md', 'summary.md'].map(name => path.join(dir, name));
+  const [html, sarif, badge, comment, summary] = outputs;
+  for (const [servers, reason] of [[{ broken }, /all 1 server\(s\) failed to load: "broken"/], [{}, /config lists no servers/]]) {
+    const result = run([
+      '-c', writeConfig(dir, servers), '--baseline', sample, '--html', html, '--sarif', sarif,
+      '--badge', badge, '--pr-comment', comment, '--cost',
+    ], { env: { ...process.env, GITHUB_STEP_SUMMARY: summary } });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Error: No server was benchmarked/);
+    assert.match(result.stderr, reason);
+    assert.equal(result.stdout, '');
+    assert.deepEqual(outputs.filter(file => existsSync(file)), []);
+  }
+});
+
+test('--config --json prints an empty list when no server is benchmarked', (t) => {
+  const dir = workspace(t);
+  for (const servers of [{ broken }, {}]) {
+    const result = run(['-c', writeConfig(dir, servers), '--json']);
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), []);
+  }
+});
+
+test('a gate fails when any configured server could not be loaded', (t) => {
+  const dir = workspace(t);
+  const config = writeConfig(dir, { working, broken });
+  const baseline = path.join(dir, 'baseline.json');
+  writeFileSync(baseline, '[]');
+
+  for (const gate of [['--fail-under', '0'], ['--fail-on', 'critical'], ['--baseline', baseline, '--fail-on', 'breaking']]) {
+    const result = run(['-c', config, '--json', ...gate]);
+    assert.equal(result.status, 1, `${gate}: ${result.stderr}`);
+    assert.match(result.stderr, /CI Gate Failed: 1 server\(s\) could not be loaded and were not checked: "broken"/);
+    const output = JSON.parse(result.stdout);
+    assert.equal((output.benchmark ?? output)[0].serverName, 'working');
+  }
+
+  const ungated = run(['-c', config, '--json']);
+  assert.equal(ungated.status, 0, ungated.stderr);
+  assert.match(ungated.stderr, /Could not load server "broken"/);
+  assert.equal(JSON.parse(ungated.stdout).length, 1);
 });

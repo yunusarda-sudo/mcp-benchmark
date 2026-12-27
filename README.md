@@ -196,7 +196,7 @@ The results table is also appended to the job summary. Inputs (all optional; giv
 | `--cmd <command>` | Start a local MCP server over stdio and benchmark its `tools/list`. |
 | `-u, --url <endpoint>` | Connect to a remote MCP server over Streamable HTTP. Falls back to legacy HTTP+SSE if the endpoint rejects it. |
 | `-H, --header <Name: value>` | HTTP header for `--url`. Repeatable. |
-| `-c, --config <path>` | Benchmark every server in a client config (`claude_desktop_config.json`, `mcp.json`). |
+| `-c, --config <path>` | Benchmark every server in a client config (`claude_desktop_config.json`, `mcp.json`). Exits with code 1 if no server can be benchmarked, or if one fails to load while `--fail-under` or `--fail-on` is set. |
 | `--fix` / `--write [path]` | Apply mechanical fixes to `--file`. `--write` saves them (default: overwrite `--file`). |
 | `--fail-under <score>` | Exit with code 1 if any server's TQI is below the score. |
 | `--baseline <path>` | Compare against a baseline catalog: removed tools, newly required inputs, new findings. |
