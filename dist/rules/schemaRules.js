@@ -31,7 +31,10 @@ function resolveLocalRef(ref, root) {
     return node;
 }
 function hasTypedRef(ref, context, depth) {
-    const target = resolveLocalRef(ref, context.root);
+    // Decoding and walking a pointer costs more than the memo lookup, so each ref string is resolved once.
+    if (!context.targets.has(ref))
+        context.targets.set(ref, resolveLocalRef(ref, context.root));
+    const target = context.targets.get(ref);
     const known = (context.memo[depth] ??= new Map());
     let typed = known.get(target);
     if (typed === undefined) {
@@ -76,7 +79,7 @@ function isTyped(prop, context, depth) {
 }
 /** `root` is the tool's inputSchema, needed to follow local `$ref`s. Reuse one checker per tool. */
 export function createTypeChecker(root) {
-    const context = { root, memo: [] };
+    const context = { root, targets: new Map(), memo: [] };
     return (prop) => isTyped(prop, context, 0);
 }
 export function hasValidPropertyType(prop, root) {

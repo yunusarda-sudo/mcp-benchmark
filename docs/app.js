@@ -167,7 +167,9 @@
   // memo[depth] holds the verdict per ref target. A verdict depends only on the target and the depth, so
   // it never depends on which parameter asked first; cycles simply run into the depth limit.
   function hasTypedRef(ref, context, depth) {
-    const target = resolveLocalRef(ref, context.root);
+    // Decoding and walking a pointer costs more than the memo lookup, so each ref string is resolved once.
+    if (!context.targets.has(ref)) context.targets.set(ref, resolveLocalRef(ref, context.root));
+    const target = context.targets.get(ref);
     const known = (context.memo[depth] ??= new Map());
     let typed = known.get(target);
     if (typed === undefined) {
@@ -212,7 +214,7 @@
 
   // `root` is the tool's inputSchema, needed to follow local `$ref`s. Reuse one checker per tool.
   function createTypeChecker(root) {
-    const context = { root, memo: [] };
+    const context = { root, targets: new Map(), memo: [] };
     return (prop) => isTyped(prop, context, 0);
   }
 

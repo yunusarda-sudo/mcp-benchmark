@@ -216,15 +216,20 @@ test('many parameters on one large or long $ref target stay fast, in both engine
   const wide = { Wide: { anyOf: Array.from({ length: 4000 }, () => ({ type: 'string' })) } };
   const long = { d998: { type: 'string' } };
   for (let i = 0; i < 998; i += 1) long[`d${i}`] = ref(`d${i + 1}`);
+  const clique = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`C${i}`, { allOf: Array.from({ length: 300 }, (_, j) => ref(`C${j}`)) }]));
   const shapes = {
+    clique: [clique, (i) => ref(`C${i % 300}`)],
     wide: [wide, () => ref('Wide')],
     aliases: [wide, (i) => ({ $ref: `#/$defs/${'Wide'.replace(/./g, (c, at) => ((i >> at) & 1 ? `%${c.charCodeAt(0).toString(16)}` : c))}` })],
     long: [long, () => ref('d0')],
     spread: [long, (i) => ref(`d${i % 998}`)],
   };
+  // Timed outside a vm context, where global lookups are many times slower than in a browser.
+  const page = {};
+  new Function('window', fs.readFileSync(path.join(root, 'docs', 'app.js'), 'utf8'))(page);
   for (const [name, [$defs, param]] of Object.entries(shapes)) {
     const properties = Object.fromEntries(Array.from({ length: 4000 }, (_, i) => [`p${i}`, param(i)]));
-    for (const engine of engines) {
+    for (const engine of [{ analyzeToolDefinition }, page.McpBenchmark]) {
       const started = performance.now();
       engine.analyzeToolDefinition({ name: 'lookup_record', description: 'Look up one record.', inputSchema: { type: 'object', properties, $defs } });
       const elapsed = performance.now() - started;
