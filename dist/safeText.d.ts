@@ -9,12 +9,21 @@ export declare function inertJson(value: unknown): string;
 export declare function redactUrl(url: string): string;
 /** Header values as sent, and without a leading scheme such as `Bearer` or `Basic`. */
 export declare function headerSecrets(headers?: Record<string, unknown>): string[];
-export declare function commandSecrets(words: string[]): string[];
-/** A command line as it may be shown or written. Without credential arguments it is returned unchanged. */
-export declare function maskCommand(command: string): string;
 /** The forms a secret may be echoed in: as given, URL-encoded, decoded, and line by line. */
 export declare function secretForms(secrets: unknown[]): string[];
 export declare function maskSecrets(text: string, forms: string[]): string;
+/**
+ * The secrets in a command line, to remove from errors and server stderr. Best effort: it knows URLs,
+ * `-H`/`--header` values and arguments named like credentials, and will miss a secret given any other way.
+ * This is why the command is shown with `displayCommand`, which does not rely on it.
+ */
+export declare function commandSecrets(words: string[]): string[];
+/**
+ * The part of a command line that is safe to show: the executable and the script or package it runs.
+ * Anything else may carry a credential, so it is left out and marked with `…`. A command with
+ * nothing to leave out is returned as typed.
+ */
+export declare function displayCommand(command: string, words: string[]): string;
 /**
  * Removes credentials from an error that quotes them, or that a server filled with the request.
  * `secrets` are header, environment or argument values that the server was given.

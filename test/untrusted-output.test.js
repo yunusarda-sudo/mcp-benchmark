@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -314,28 +314,101 @@ test('a JSON-RPC error from a stdio server is masked too', async (t) => {
   assert.ok(!fromCommand.stderr.includes(token), fromCommand.stderr);
 });
 
-test('credential arguments of --cmd are masked in the shown name', async (t) => {
-  const { dir, file, run } = workspace(t);
-  const fixture = path.resolve('fixtures/raw-mcp-server.mjs');
-  const pages = JSON.stringify([{ tools: [{ name: 'read_record', inputSchema: { type: 'object' } }] }]);
-  const base = `"${process.execPath}" "${fixture}" '${pages}'`;
-  const value = randomUUID();
-  const out = (name) => path.join(dir, name);
+// Each row is run for real: the launcher is a script of that name that serves one tool and ignores its arguments.
+// `shown` is the expected name (null: the command as typed). `masked`: the secret is also removed from errors.
+// Built here, so the source holds no connection string with a password in it.
+const databaseUrl = Object.assign(new URL('postgres://db.example/app'), { username: 'user', password: 'SECRET' }).href;
 
-  const secret = await run(
-    ['--cmd', `${base} --api-key ${value} --auth-token="${value}" DB_PASSWORD='${value}'`, '--html', out('r.html'), '--sarif', out('r.sarif')],
-    { GITHUB_STEP_SUMMARY: out('summary.md') }
-  );
-  assert.equal(secret.status, 0, secret.stderr);
-  for (const text of [secret.stdout, secret.stderr, ...['r.html', 'r.sarif', 'summary.md'].map((name) => readFileSync(out(name), 'utf8'))]) {
-    assert.ok(!text.includes(value), text.slice(0, 500));
+const commands = [
+  { launcher: 'node', args: 'build/index.js', shown: null },
+  { launcher: 'npx', args: '@scope/server', shown: null },
+  { launcher: 'python3', args: '-m pkg', shown: null },
+  { launcher: 'uvx', args: 'pkg', shown: null },
+  { launcher: 'docker', args: 'run mcp/fetch', shown: null },
+  { launcher: 'npx', args: '-y @scope/server --api-key SECRET', shown: 'npx @scope/server …', masked: true },
+  { launcher: 'npx', args: 'mcp-remote https://h.example/mcp?k=SECRET', shown: 'npx mcp-remote …', masked: true },
+  { launcher: 'npx', args: 'mcp-remote --header "Authorization: Bearer SECRET"', shown: 'npx mcp-remote …', masked: true },
+  { launcher: 'python3', args: '-m pkg --passwd=SECRET', shown: 'python3 -m pkg …', masked: true },
+  { launcher: 'docker', args: 'run -i --rm -e TOKEN=SECRET mcp/fetch', shown: 'docker run …', masked: true },
+  { launcher: 'node', args: '--max-old-space-size=4096 server.js', shown: 'node server.js …' },
+  { launcher: 'server', args: databaseUrl, shown: 'server …', masked: true },
+  { launcher: 'server', args: '--url=redis://:SECRET@cache.example', shown: 'server …', masked: true },
+  { launcher: 'server', args: 'run.js --pwd SECRET', shown: 'server run.js …', masked: true },
+  { launcher: 'server', args: '--cookie=SECRET', shown: 'server …', masked: true },
+  { launcher: 'server', args: '--credential SECRET', shown: 'server …', masked: true },
+  { launcher: 'server', args: '--bearer SECRET', shown: 'server …', masked: true },
+  { launcher: 'server', args: '-H "Cookie: SECRET"', shown: 'server …', masked: true },
+  { launcher: 'env', args: 'DB_PASSWD=SECRET node x.js', shown: 'env …', masked: true },
+  // Not recognised as a secret, so only hidden from the name.
+  { launcher: 'server', args: '--pat SECRET', shown: 'server …' },
+  { launcher: 'server', args: 'user:SECRET@db.example', shown: 'server …' },
+  { launcher: 'server', args: '"my dir/SECRET.js"', shown: 'server …' },
+  { launcher: 'sh', args: '-c "tool --token SECRET"', shown: 'sh …' },
+];
+
+const posixOnly = { skip: process.platform === 'win32' && 'uses shell scripts as launchers' };
+
+test('--cmd is named by its launcher and script, and nothing that may hold a secret', posixOnly, async (t) => {
+  const { dir, file, run } = workspace(t);
+  const pages = JSON.stringify([{ tools: [{ name: 'read_record', inputSchema: {} }] }]);
+  const fixture = path.resolve('fixtures/raw-mcp-server.mjs');
+  const out = (name) => path.join(dir, name);
+  const baseline = file('empty.json', []);
+  const reports = ['r.html', 'r.sarif', 'b.svg', 'pr.md', 'summary.md'];
+
+  for (const { launcher, args, shown } of commands) {
+    const secret = randomUUID();
+    const executable = file(launcher, `#!/bin/sh\nexec "${process.execPath}" "${fixture}" '${pages}'\n`);
+    chmodSync(executable, 0o755);
+    const command = `${executable} ${args.replaceAll('SECRET', secret)}`;
+    const result = await run(
+      ['--cmd', command, '--baseline', baseline, '--html', out('r.html'), '--sarif', out('r.sarif'),
+        '--badge', out('b.svg'), '--pr-comment', out('pr.md')],
+      { GITHUB_STEP_SUMMARY: out('summary.md') }
+    );
+    assert.equal(result.status, 0, `${args}: ${result.stderr}`);
+    for (const text of [result.stdout, result.stderr, ...reports.map((name) => readFileSync(out(name), 'utf8'))]) {
+      assert.ok(!text.includes(secret), `${args}: ${text.slice(0, 400)}`);
+    }
+    const json = await run(['--cmd', command, '--json']);
+    const expected = shown ?? command;
+    assert.equal(JSON.parse(json.stdout)[0].serverName, expected, args);
+    const sarif = JSON.parse(readFileSync(out('r.sarif'), 'utf8')).runs[0].results[0].locations[0];
+    assert.equal(sarif.physicalLocation.artifactLocation.uri, expected, args);
+    rmSync(out('summary.md'));
+  }
+});
+
+test('secrets in --cmd arguments are removed from errors and server stderr', async (t) => {
+  const { file, run } = workspace(t);
+  // Echoes its arguments the way a failing server does, on stderr and in a JSON-RPC error.
+  const server = file('echo.mjs', `
+    import { createInterface } from 'node:readline';
+    const echoed = process.argv.slice(2).join(' ');
+    process.stderr.write('started with ' + echoed + '\\n');
+    createInterface({ input: process.stdin }).on('line', (line) => {
+      const { id } = JSON.parse(line);
+      console.log(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: 'rejected ' + echoed } }));
+    });
+  `);
+  const base = `"${process.execPath}" "${server}"`;
+
+  for (const { args } of commands.filter(({ masked }) => masked)) {
+    const secret = randomUUID();
+    const { status, stderr } = await run(['--cmd', `${base} ${args.replaceAll('SECRET', secret)}`]);
+    assert.equal(status, 1, args);
+    assert.match(stderr, /started with[^\n]*\*\*\*/, args);
+    assert.match(stderr, /Error: [^\n]*rejected[^\n]*\*\*\*/, args);
+    assert.ok(!stderr.includes(secret), `${args}: ${stderr}`);
   }
 
-  const json = await run(['--cmd', `${base} --api-key ${value} --auth-token="${value}" DB_PASSWORD='${value}'`, '--json']);
-  assert.equal(JSON.parse(json.stdout)[0].serverName, `${base} --api-key *** --auth-token=*** DB_PASSWORD=***`);
-
-  const plain = `${base}  --port 8080 --name="a b" MODE=debug`;
-  assert.equal(JSON.parse((await run(['--cmd', plain, '--json'])).stdout)[0].serverName, plain);
+  // A leading assignment makes the command unrunnable, and the error quotes it.
+  const secret = randomUUID();
+  for (const command of [`API_KEY=${secret} node x.js`, `DATABASE=postgres://u:${secret}@h/db node x.js`]) {
+    const { status, stdout, stderr } = await run(['--cmd', command]);
+    assert.equal(status, 1);
+    assert.ok(!`${stdout}${stderr}`.includes(secret), stderr);
+  }
 });
 
 test('a chatty stdio server does not block, keeps its last words and prints a bounded amount', async (t) => {

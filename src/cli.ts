@@ -13,11 +13,11 @@ import { generateSvgBadge } from './badge.js';
 import { assertToolDefinition, isRecord } from './toolDefinition.js';
 import {
   commandSecrets,
+  displayCommand,
   errorText,
   escapeText,
   headerSecrets,
   inertJson,
-  maskCommand,
   redactError,
   redactUrl,
 } from './safeText.js';
@@ -490,6 +490,7 @@ async function run() {
   let comparison: CatalogComparison | undefined;
   const failedServers: string[] = [];
   const quoteNames = (names: string[]) => names.map(name => `"${escapeText(name)}"`).join(', ');
+  const shownCommand = options.cmd === undefined ? undefined : displayCommand(options.cmd, splitCommand(options.cmd));
   const benchmark = (name: string, tools: McpToolDefinition[]) => {
     if (baseline) comparison = compareToolCatalogs(baseline, tools, analysis);
     results.push(benchmarkServerTools(name, tools, analysis));
@@ -502,7 +503,7 @@ async function run() {
     const tools = await fetchToolsFromStdioServer(command, cmdArgs).catch((error: unknown) => {
       throw new Error(redactError(errorMessage(error), undefined, commandSecrets([command, ...cmdArgs])));
     });
-    benchmark(maskCommand(options.cmd), tools);
+    benchmark(shownCommand!, tools);
   } else if (options.url !== undefined) {
     const { fetchToolsFromRemoteServer } = await import('./liveClient.js');
     const { url } = options;
@@ -571,7 +572,7 @@ async function run() {
   }
   if (options.sarif !== undefined) {
     const resolvedSarifPath = path.resolve(options.sarif);
-    const sourceUri = options.file || (options.cmd && maskCommand(options.cmd))
+    const sourceUri = options.file || shownCommand
       || (options.url && redactUrl(options.url)) || options.config || 'bundled-datasets';
     fs.writeFileSync(resolvedSarifPath, generateSarifReport(results, sourceUri), 'utf-8');
     console.error(`🛡️ SARIF report written to ${escapeText(resolvedSarifPath)}`);
