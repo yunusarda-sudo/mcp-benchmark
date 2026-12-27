@@ -29,6 +29,8 @@ test('docs/styles.css is committed, non-empty compiled Tailwind output', () => {
   assert.equal(/@tailwind|@apply/.test(css), false, 'styles.css holds uncompiled directives');
   assert.ok(css.includes('--tw-'), 'missing Tailwind preflight');
   assert.ok(css.includes('.sr-only'), 'missing a utility that only the content scan emits');
+  // input.css has its own `.hidden,[hidden]` rule, so match the bare utility exactly.
+  assert.ok(css.includes('.hidden{display:none}'), 'missing .hidden: the content scan found nothing');
 });
 
 test('docs/styles.css includes the custom site rules and reduced-motion block', () => {
