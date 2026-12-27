@@ -200,7 +200,7 @@ The results table is also appended to the job summary. Inputs (all optional; giv
 | `--fix` / `--write [path]` | Apply mechanical fixes to `--file`. `--write` saves them (default: overwrite `--file`). |
 | `--fail-under <score>` | Exit with code 1 if any server's TQI is below the score. |
 | `--baseline <path>` | Compare against a baseline catalog: removed tools, newly required inputs, new findings. With `--config`, the config must list one server. |
-| `--fail-on <level>` | Exit with code 1 on `critical`, `high` or `breaking`. Repeatable. With `--baseline`, only new findings count. |
+| `--fail-on <level>` | Exit with code 1 on `critical`, `high` or `breaking`. Repeatable. With `--baseline`, only new findings count. With this or `--fail-under`, a source that has no tools also fails. |
 | `--english-style` | Turn on the advisory English wording check. |
 | `--json` / `-m, --markdown` | Output format (Markdown is the default). |
 | `--html [path]` | Write a standalone HTML report (default `mcp-benchmark-report.html`). |

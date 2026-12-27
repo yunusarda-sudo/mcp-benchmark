@@ -233,3 +233,30 @@ test('--baseline rejects a config with several servers before contacting any of 
   assert.equal(single.status, 0, single.stderr);
   assert.ok(JSON.parse(single.stdout).comparison.removedTools.length > 0);
 });
+
+test('a gate fails on a source with no tools, which otherwise only warns', (t) => {
+  const dir = workspace(t);
+  const file = path.join(dir, 'empty.json');
+  writeFileSync(file, '[]');
+  const empty = { command: process.execPath, args: [rawFixture, emptyPages] };
+  const sources = [
+    [['-f', file], 'empty'],
+    [['--cmd', `"${process.execPath}" "${rawFixture}" '${emptyPages}'`], 'raw-mcp-server'],
+    [['-c', writeConfig(dir, { working, hollow: empty })], '"hollow"'],
+  ];
+
+  for (const [source, name] of sources) {
+    for (const gate of [['--fail-under', '0'], ['--fail-on', 'critical']]) {
+      const result = run([...source, '--json', ...gate]);
+      assert.equal(result.status, 1, `${source} ${gate}: ${result.stderr}`);
+      assert.match(result.stderr, /CI Gate Failed: 1 server\(s\) returned no tools/);
+      assert.ok(result.stderr.includes(name), result.stderr);
+      assert.ok(JSON.parse(result.stdout).some(server => server.toolsAnalyzed === 0));
+    }
+    const ungated = run([...source, '--json']);
+    assert.equal(ungated.status, 0, ungated.stderr);
+    assert.match(ungated.stderr, /returned no tools/);
+    assert.doesNotMatch(ungated.stderr, /CI Gate Failed/);
+    assert.ok(JSON.parse(ungated.stdout).some(server => server.toolsAnalyzed === 0));
+  }
+});

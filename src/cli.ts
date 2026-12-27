@@ -583,9 +583,21 @@ async function run() {
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown, 'utf-8');
   }
 
-  if (failedServers.length && (options.failUnder !== null || options.failOn.length)) {
+  const gated = options.failUnder !== null || options.failOn.length > 0;
+  if (failedServers.length && gated) {
     console.error(`CI Gate Failed: ${failedServers.length} server(s) could not be loaded and were not checked: ${quoteNames(failedServers)}.`);
     process.exitCode = 1;
+  }
+
+  const emptyServers = results.filter(result => result.toolsAnalyzed === 0).map(result => result.serverName);
+  if (emptyServers.length) {
+    const summary = `${emptyServers.length} server(s) returned no tools: ${quoteNames(emptyServers)}.`;
+    if (gated) {
+      console.error(`CI Gate Failed: ${summary}`);
+      process.exitCode = 1;
+    } else {
+      console.error(`⚠️ ${summary}`);
+    }
   }
 
   const minScore = Math.min(...results.map(result => result.overallTQI));
