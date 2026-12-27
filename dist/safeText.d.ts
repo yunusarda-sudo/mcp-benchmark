@@ -19,9 +19,9 @@ export declare function maskSecrets(text: string, forms: string[]): string;
  */
 export declare function commandSecrets(words: string[]): string[];
 /**
- * The part of a command line that is safe to show: the executable and the script or package it runs.
- * Anything else may carry a credential, so it is left out and marked with `…`. A command with
- * nothing to leave out is returned as typed.
+ * The part of a command line that is safe to show: the executable and, for a known launcher, the
+ * script or package it runs. Anything else may carry a credential, so it is left out and marked
+ * with `…`. A command with nothing to leave out is returned as typed.
  */
 export declare function displayCommand(command: string, words: string[]): string;
 /**

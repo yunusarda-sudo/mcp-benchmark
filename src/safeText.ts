@@ -7,10 +7,23 @@ export const MIN_SECRET_LENGTH = 6;
 /** The `##` of a log command for GitHub Actions (`##[`) or Azure Pipelines (`##vso[`). */
 const LOG_COMMAND = /##(?=(?:vso)?\[)/gi;
 const SECRET_NAME = /key|token|secret|password|passwd|pwd|auth|credential|bearer|cookie/i;
-/** Flags that take no value, by launcher. After any other flag the next word may be its value. */
-const VALUELESS_FLAGS: Record<string, string[]> = {
-  docker: ['-i', '-t', '-it', '--interactive', '--init', '--rm'],
-  npx: ['-y', '--yes', '-q', '--quiet'],
+/**
+ * Programs whose first argument names what they run. `subcommand` comes before that name (and may be
+ * left out if `optional`); `flags` take no value, while after any other flag the next word may be one.
+ */
+const LAUNCHERS: Record<string, { subcommand?: string; optional?: boolean; flags?: string[] }> = {
+  node: {},
+  python: {},
+  uvx: {},
+  bunx: {},
+  npx: { flags: ['-y', '--yes', '-q', '--quiet'] },
+  bun: { subcommand: 'run', optional: true },
+  deno: { subcommand: 'run', optional: true },
+  uv: { subcommand: 'run' },
+  pnpm: { subcommand: 'dlx' },
+  yarn: { subcommand: 'dlx' },
+  docker: { subcommand: 'run', flags: ['-i', '-t', '-it', '--interactive', '--init', '--rm'] },
+  podman: { subcommand: 'run', flags: ['-i', '-t', '-it', '--interactive', '--init', '--rm'] },
 };
 
 function unicodeEscape(char: string): string {
@@ -104,12 +117,14 @@ function urlSecrets(url: string): string[] {
 export function commandSecrets(words: string[]): string[] {
   return words.flatMap((word, index) => {
     const previous = words[index - 1] ?? '';
-    const assigned = /^([^=\s]+)=(.*)/s.exec(word);
-    const [name, value] = assigned ? [assigned[1], assigned[2]] : [previous.startsWith('-') ? previous : '', word];
+    const [, name = '', value = ''] = /^([^=\s]+)=(.*)/s.exec(word) ?? [];
+    // Read both ways: padded base64 after a flag also looks like an assignment.
+    const flagged = previous.startsWith('-') && !previous.includes('=') && SECRET_NAME.test(previous);
     const header = previous === '-H' || previous === '--header' ? word : name === '--header' ? value : '';
     const colon = header.indexOf(':');
     const url = /[a-z][a-z0-9+.-]*:\/\/.*/is.exec(word)?.[0];
     return [
+      ...(flagged ? [word] : []),
       ...(SECRET_NAME.test(name) ? [value] : []),
       ...(colon > 0 ? headerSecrets({ header: header.slice(colon + 1).trim() }) : []),
       ...(url ? urlSecrets(url) : []),
@@ -117,10 +132,20 @@ export function commandSecrets(words: string[]): string[] {
   });
 }
 
+/** A word that can name a script or package: no URL, assignment, sentence or `user@host`. */
+function isName(word: string): boolean {
+  if (/:\/\/|=|\s|:[^/\\]*@/.test(word)) return false;
+  // An `@` may only open an npm scope or start a version.
+  const bare = word
+    .replace(/^@[\w.-]+\//, '')
+    .replace(/@(?:[~^]?v?\d+(?:\.\d+){0,2}(?:[-+][\w.-]+)?|latest|next|beta|alpha|canary)$/i, '');
+  return !bare.includes('@');
+}
+
 /**
- * The part of a command line that is safe to show: the executable and the script or package it runs.
- * Anything else may carry a credential, so it is left out and marked with `…`. A command with
- * nothing to leave out is returned as typed.
+ * The part of a command line that is safe to show: the executable and, for a known launcher, the
+ * script or package it runs. Anything else may carry a credential, so it is left out and marked
+ * with `…`. A command with nothing to leave out is returned as typed.
  */
 export function displayCommand(command: string, words: string[]): string {
   const start = words.findIndex(word => !/^[A-Za-z_]\w*=/.test(word));
@@ -128,22 +153,24 @@ export function displayCommand(command: string, words: string[]): string {
   if (executable === undefined || /:\/\/|=/.test(executable)) return '…';
 
   const base = executable.split(/[\\/]/).pop()!;
-  const launcher = base.toLowerCase().replace(/\.(exe|cmd)$/, '');
+  const launcher = base.toLowerCase().replace(/\.(exe|cmd)$/, '').replace(/^python[\d.]+$/, 'python');
   const shown = [base];
-  let subcommand = launcher === 'docker' ? 'run' : undefined;
-  for (const word of words.slice(start + 1)) {
-    if (word === '-m' && /^python[\d.]*$/.test(launcher)) {
-      shown.push(word);
-    } else if (word.startsWith('-')) {
-      // A flag with its value attached, or with none, is skipped; after another one nothing is certain.
-      if (!word.includes('=') && !VALUELESS_FLAGS[launcher]?.includes(word)) break;
-    } else if (word === subcommand) {
-      shown.push(word);
-      subcommand = undefined;
-    } else {
-      // No URL, assignment, sentence or `user:password@host`.
-      if (!/:\/\/|=|\s|:[^/\\]*@/.test(word)) shown.push(word);
-      break;
+  if (Object.hasOwn(LAUNCHERS, launcher)) {
+    const { subcommand, optional, flags } = LAUNCHERS[launcher];
+    let expected = subcommand;
+    for (const word of words.slice(start + 1)) {
+      if (word === '-m' && launcher === 'python') {
+        shown.push(word);
+      } else if (word.startsWith('-')) {
+        // A flag with its value attached, or with none, is skipped; after another one nothing is certain.
+        if (!word.includes('=') && !flags?.includes(word)) break;
+      } else if (word === expected) {
+        shown.push(word);
+        expected = undefined;
+      } else {
+        if ((!expected || optional) && isName(word)) shown.push(word);
+        break;
+      }
     }
   }
   return shown.length === words.length ? command : `${shown.join(' ')} …`;
