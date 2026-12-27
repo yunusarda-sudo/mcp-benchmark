@@ -1,10 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-/**
- * Loads and audits all MCP servers defined in a client configuration file
- * (e.g., claude_desktop_config.json, mcp.json).
- */
-export async function loadToolsFromConfig(configPath) {
+/** The server entries of a client configuration file, without contacting any of them. */
+export function readConfigServers(configPath) {
     const resolved = path.resolve(configPath);
     let parsed;
     try {
@@ -19,6 +16,14 @@ export async function loadToolsFromConfig(configPath) {
     if (!servers || typeof servers !== 'object' || Array.isArray(servers)) {
         throw new Error(`Invalid MCP configuration at ${resolved}: expected "mcpServers" or "servers" object.`);
     }
+    return servers;
+}
+/**
+ * Loads and audits all MCP servers defined in a client configuration file
+ * (e.g., claude_desktop_config.json, mcp.json).
+ */
+export async function loadToolsFromConfig(configPath) {
+    const servers = readConfigServers(configPath);
     const results = [];
     for (const [serverName, entry] of Object.entries(servers)) {
         if (!entry || typeof entry !== 'object') {

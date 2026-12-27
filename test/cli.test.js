@@ -196,15 +196,12 @@ test('--config --json prints an empty list when no server is benchmarked', (t) =
 test('a gate fails when any configured server could not be loaded', (t) => {
   const dir = workspace(t);
   const config = writeConfig(dir, { working, broken });
-  const baseline = path.join(dir, 'baseline.json');
-  writeFileSync(baseline, '[]');
 
-  for (const gate of [['--fail-under', '0'], ['--fail-on', 'critical'], ['--baseline', baseline, '--fail-on', 'breaking']]) {
+  for (const gate of [['--fail-under', '0'], ['--fail-on', 'critical']]) {
     const result = run(['-c', config, '--json', ...gate]);
     assert.equal(result.status, 1, `${gate}: ${result.stderr}`);
     assert.match(result.stderr, /CI Gate Failed: 1 server\(s\) could not be loaded and were not checked: "broken"/);
-    const output = JSON.parse(result.stdout);
-    assert.equal((output.benchmark ?? output)[0].serverName, 'working');
+    assert.equal(JSON.parse(result.stdout)[0].serverName, 'working');
   }
 
   const ungated = run(['-c', config, '--json']);
@@ -220,4 +217,19 @@ test('a tool definition nested too deeply to serialize is named in a one-line er
   const result = run(['-f', file]);
   assert.equal(result.status, 1);
   assert.equal(result.stderr, 'Error: Tool 1 is too deeply nested to analyze.\n');
+});
+
+test('--baseline rejects a config with several servers before contacting any of them', (t) => {
+  const dir = workspace(t);
+  const marker = path.join(dir, 'started');
+  const spy = { command: process.execPath, args: ['-e', `require('fs').writeFileSync(${JSON.stringify(marker)}, '')`] };
+  const result = run(['-c', writeConfig(dir, { first: spy, second: spy }), '--baseline', sample, '--fail-on', 'critical']);
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, 'Error: --baseline compares one catalog, but the config lists 2 servers. Use a config with one server.\n');
+  assert.equal(existsSync(marker), false);
+
+  const single = run(['-c', writeConfig(dir, { working }), '--baseline', sample, '--json']);
+  assert.equal(single.status, 0, single.stderr);
+  assert.ok(JSON.parse(single.stdout).comparison.removedTools.length > 0);
 });

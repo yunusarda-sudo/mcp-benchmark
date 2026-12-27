@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { McpConfigFile, McpToolDefinition } from './types.js';
+import { McpConfigFile, McpServerConfigEntry, McpToolDefinition } from './types.js';
 
 export interface LoadedServerResult {
   serverName: string;
@@ -8,11 +8,8 @@ export interface LoadedServerResult {
   error?: string;
 }
 
-/**
- * Loads and audits all MCP servers defined in a client configuration file
- * (e.g., claude_desktop_config.json, mcp.json).
- */
-export async function loadToolsFromConfig(configPath: string): Promise<LoadedServerResult[]> {
+/** The server entries of a client configuration file, without contacting any of them. */
+export function readConfigServers(configPath: string): Record<string, McpServerConfigEntry> {
   const resolved = path.resolve(configPath);
   let parsed: McpConfigFile;
 
@@ -28,6 +25,15 @@ export async function loadToolsFromConfig(configPath: string): Promise<LoadedSer
   if (!servers || typeof servers !== 'object' || Array.isArray(servers)) {
     throw new Error(`Invalid MCP configuration at ${resolved}: expected "mcpServers" or "servers" object.`);
   }
+  return servers;
+}
+
+/**
+ * Loads and audits all MCP servers defined in a client configuration file
+ * (e.g., claude_desktop_config.json, mcp.json).
+ */
+export async function loadToolsFromConfig(configPath: string): Promise<LoadedServerResult[]> {
+  const servers = readConfigServers(configPath);
 
   const results: LoadedServerResult[] = [];
 

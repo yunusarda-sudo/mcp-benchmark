@@ -8,7 +8,7 @@ import { compareToolCatalogs } from './compare.js';
 import { generateHtmlReport } from './htmlReport.js';
 import { fixToolCatalog } from './fixer.js';
 import { generateSarifReport } from './sarif.js';
-import { loadToolsFromConfig } from './configLoader.js';
+import { loadToolsFromConfig, readConfigServers } from './configLoader.js';
 import { generateSvgBadge } from './badge.js';
 import { assertToolDefinition, isRecord } from './toolDefinition.js';
 import { estimateTokenEconomics, formatTokenEconomicsMarkdown } from './costEstimator.js';
@@ -480,6 +480,11 @@ async function run() {
         benchmark(options.url, await fetchToolsFromRemoteServer(options.url, options.headers));
     }
     else if (options.config !== undefined) {
+        // Each server would overwrite the comparison, leaving the gates to check only the last one.
+        const serverCount = baseline ? Object.keys(readConfigServers(options.config)).length : 0;
+        if (serverCount > 1) {
+            throw new Error(`--baseline compares one catalog, but the config lists ${serverCount} servers. Use a config with one server.`);
+        }
         const loaded = await loadToolsFromConfig(options.config);
         for (const server of loaded) {
             if (server.error) {
