@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { redactError } from './safeText.js';
 import { McpConfigFile, McpServerConfigEntry, McpToolDefinition } from './types.js';
 
 export interface LoadedServerResult {
@@ -58,7 +59,7 @@ export async function loadToolsFromConfig(configPath: string): Promise<LoadedSer
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      results.push({ serverName, tools: [], error: message });
+      results.push({ serverName, tools: [], error: entry.url ? redactError(message, entry.url) : message });
     }
   }
 

@@ -11,6 +11,7 @@ import { generateSarifReport } from './sarif.js';
 import { loadToolsFromConfig, readConfigServers } from './configLoader.js';
 import { generateSvgBadge } from './badge.js';
 import { assertToolDefinition, isRecord } from './toolDefinition.js';
+import { errorText, escapeText, inertJson, redactError, redactUrl } from './safeText.js';
 import { estimateTokenEconomics, formatTokenEconomicsMarkdown } from './costEstimator.js';
 import { formatPrComment } from './prComment.js';
 import { getAllRules } from './rules/index.js';
@@ -155,11 +156,10 @@ const DATASETS = {
     ],
 };
 function markdownText(value) {
-    return value
+    return escapeText(value.replace(/\r?\n|\r/g, ' '))
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
-        .replace(/\r?\n|\r/g, ' ')
         .replace(/[\\|`*_\[\]]/g, '\\$&');
 }
 function formatComparison(comparison) {
@@ -433,9 +433,9 @@ async function run() {
             repository,
             tools,
         });
-        console.error(`✅ Server registered at ${registeredPath}`);
+        console.error(`✅ Server registered at ${escapeText(registeredPath)}`);
         const bench = benchmarkServerTools(serverName, tools, analysis);
-        console.log(`\n🏆 Benchmark Result for ${serverName}: Grade ${bench.grade} (${bench.overallTQI}/100 TQI)`);
+        console.log(`\n🏆 Benchmark Result for ${escapeText(serverName)}: Grade ${bench.grade} (${bench.overallTQI}/100 TQI)`);
         console.log(`   Tokens: ${bench.totalTokens} (${bench.averageTokensPerTool} tok/tool)`);
         console.log(`   Strictness: ${bench.averageSchemaStrictness}% · Density: ${bench.averageSemanticDensity}% · Efficiency: ${bench.averageTokenEfficiency}%`);
         updateReadmeLeaderboard();
@@ -447,14 +447,14 @@ async function run() {
         if (options.write) {
             const targetPath = options.write === '__DEFAULT__' ? path.resolve(options.file) : path.resolve(options.write);
             fs.writeFileSync(targetPath, JSON.stringify({ tools: fixedTools }, null, 2), 'utf-8');
-            console.error(`✨ Fixed ${changes.length} issue(s) across ${fixedTools.length} tool(s). Saved to ${targetPath}`);
+            console.error(`✨ Fixed ${changes.length} issue(s) across ${fixedTools.length} tool(s). Saved to ${escapeText(targetPath)}`);
         }
         else {
             console.error(`✨ Fixed ${changes.length} issue(s) across ${fixedTools.length} tool(s). (Pass --write to save)`);
         }
         if (changes.length > 0) {
             for (const change of changes) {
-                console.error(`  - [${change.toolName}] ${change.action}: ${change.detail}`);
+                console.error(`  - [${escapeText(change.toolName)}] ${change.action}: ${escapeText(change.detail)}`);
             }
         }
     }
@@ -462,7 +462,7 @@ async function run() {
     const results = [];
     let comparison;
     const failedServers = [];
-    const quoteNames = (names) => names.map(name => `"${name}"`).join(', ');
+    const quoteNames = (names) => names.map(name => `"${escapeText(name)}"`).join(', ');
     const benchmark = (name, tools) => {
         if (baseline)
             comparison = compareToolCatalogs(baseline, tools, analysis);
@@ -477,7 +477,11 @@ async function run() {
     }
     else if (options.url !== undefined) {
         const { fetchToolsFromRemoteServer } = await import('./liveClient.js');
-        benchmark(options.url, await fetchToolsFromRemoteServer(options.url, options.headers));
+        const { url } = options;
+        const tools = await fetchToolsFromRemoteServer(url, options.headers).catch((error) => {
+            throw new Error(redactError(error instanceof Error ? error.message : String(error), url));
+        });
+        benchmark(redactUrl(url), tools);
     }
     else if (options.config !== undefined) {
         // Each server would overwrite the comparison, leaving the gates to check only the last one.
@@ -488,7 +492,7 @@ async function run() {
         const loaded = await loadToolsFromConfig(options.config);
         for (const server of loaded) {
             if (server.error) {
-                console.error(`⚠️ Could not load server "${server.serverName}": ${server.error}`);
+                console.error(`⚠️ Could not load server "${escapeText(server.serverName)}": ${errorText(server.error)}`);
                 failedServers.push(server.serverName);
             }
             else {
@@ -512,9 +516,12 @@ async function run() {
     else if (options.ecosystem) {
         const registryDir = options['registry-dir'] ? path.resolve(options['registry-dir']) : PACKAGE_REGISTRY_DIR;
         if (!options['registry-dir'] && !fs.existsSync(registryDir)) {
-            throw new Error('The npm package does not include the registry data that --ecosystem needs. Download it and pass its path:\n' +
+            // Printed here: the top-level handler puts every error on one line.
+            console.error('Error: The npm package does not include the registry data that --ecosystem needs. Download it and pass its path:\n' +
                 '  git clone --depth 1 https://github.com/yunusarda-sudo/mcp-benchmark.git\n' +
                 '  mcp-benchmark --ecosystem --registry-dir mcp-benchmark/registry/servers');
+            process.exitCode = 1;
+            return;
         }
         const { servers } = loadRegistry(registryDir);
         if (Object.keys(servers).length === 0)
@@ -530,7 +537,7 @@ async function run() {
     }
     const markdown = (comparison ? formatComparison(comparison) : '') + formatMarkdownLeaderboard(results);
     if (options.json) {
-        console.log(JSON.stringify(comparison ? { comparison, benchmark: results } : results, null, 2));
+        console.log(inertJson(comparison ? { comparison, benchmark: results } : results));
     }
     else {
         console.log(markdown);
@@ -538,20 +545,20 @@ async function run() {
     if (options.html !== undefined) {
         const resolvedHtmlPath = path.resolve(options.html);
         fs.writeFileSync(resolvedHtmlPath, generateHtmlReport(results, comparison), 'utf-8');
-        console.error(`📄 HTML report written to ${resolvedHtmlPath}`);
+        console.error(`📄 HTML report written to ${escapeText(resolvedHtmlPath)}`);
     }
     if (options.sarif !== undefined) {
         const resolvedSarifPath = path.resolve(options.sarif);
-        const sourceUri = options.file || options.cmd || options.url || options.config || 'bundled-datasets';
+        const sourceUri = options.file || options.cmd || (options.url && redactUrl(options.url)) || options.config || 'bundled-datasets';
         fs.writeFileSync(resolvedSarifPath, generateSarifReport(results, sourceUri), 'utf-8');
-        console.error(`🛡️ SARIF report written to ${resolvedSarifPath}`);
+        console.error(`🛡️ SARIF report written to ${escapeText(resolvedSarifPath)}`);
     }
     if (options.badge !== undefined) {
         const resolvedBadgePath = path.resolve(options.badge);
         const avgScore = results.length > 0 ? Math.round(results.reduce((sum, r) => sum + r.overallTQI, 0) / results.length) : 0;
         const grade = gradeFromScore(avgScore);
         fs.writeFileSync(resolvedBadgePath, generateSvgBadge(avgScore, grade), 'utf-8');
-        console.error(`🛡️ SVG quality badge written to ${resolvedBadgePath}`);
+        console.error(`🛡️ SVG quality badge written to ${escapeText(resolvedBadgePath)}`);
     }
     if (options.cost) {
         const totalTokens = results.reduce((acc, r) => acc + r.totalTokens, 0);
@@ -568,7 +575,7 @@ async function run() {
         const candidateBenchmark = results[0] ?? benchmarkServerTools('candidate', [], analysis);
         const prCommentMd = formatPrComment(comparison, candidateBenchmark, baselineBenchmark);
         fs.writeFileSync(resolvedPrCommentPath, prCommentMd, 'utf-8');
-        console.error(`💬 GitHub PR comment written to ${resolvedPrCommentPath}`);
+        console.error(`💬 GitHub PR comment written to ${escapeText(resolvedPrCommentPath)}`);
     }
     if (process.env.GITHUB_STEP_SUMMARY) {
         fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown, 'utf-8');
@@ -614,6 +621,7 @@ try {
     await run();
 }
 catch (error) {
-    console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
+    // Messages quote server replies, file contents and names, so none is printed as it is.
+    console.error(`Error: ${errorText(error instanceof Error ? error.message : String(error))}`);
     process.exitCode = 1;
 }

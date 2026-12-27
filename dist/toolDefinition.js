@@ -1,11 +1,12 @@
+import { escapeText } from './safeText.js';
 export function isRecord(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 const MAX_NAME_IN_ERROR = 64;
-/** A tool name is untrusted: quote it, cap it and escape control and bidi characters before it reaches a terminal. */
+/** A tool name is untrusted: it is quoted, capped and made inert before it reaches a terminal. */
 function quoteName(name) {
     const short = name.length > MAX_NAME_IN_ERROR ? `${name.slice(0, MAX_NAME_IN_ERROR)}…` : name;
-    return JSON.stringify(short).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, char => char.split('').map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''));
+    return escapeText(JSON.stringify(short));
 }
 /**
  * Checks what the analyzer needs from a tool read from a file or a live server.

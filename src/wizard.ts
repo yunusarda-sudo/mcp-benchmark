@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { McpConfigFile } from './types.js';
+import { escapeText } from './safeText.js';
 
 export interface DiscoveredConfig {
   source: string;
@@ -79,13 +80,13 @@ To benchmark an MCP server, specify:
   let out = `✨ Discovered ${configs.length} MCP configuration file(s) on your machine:\n\n`;
   for (const cfg of configs) {
     out += `📁 **${cfg.source}**\n`;
-    out += `   Path: \`${cfg.path}\`\n`;
-    out += `   Configured servers (${cfg.serversCount}): ${cfg.serverNames.map(s => `\`${s}\``).join(', ') || 'None'}\n\n`;
+    out += `   Path: \`${escapeText(cfg.path)}\`\n`;
+    out += `   Configured servers (${cfg.serversCount}): ${cfg.serverNames.map(s => `\`${escapeText(s)}\``).join(', ') || 'None'}\n\n`;
   }
 
   out += `Run benchmark on any discovered config:\n`;
   for (const cfg of configs) {
-    out += `  mcp-benchmark --config "${cfg.path}"\n`;
+    out += `  mcp-benchmark --config "${escapeText(cfg.path)}"\n`;
   }
   return out;
 }

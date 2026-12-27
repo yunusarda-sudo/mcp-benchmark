@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { McpToolDefinition, ServerBenchmarkResult } from './types.js';
 import { benchmarkServerTools } from './analyzer.js';
+import { errorText, escapeText } from './safeText.js';
 
 /** Provenance of tools fetched live from a remote server listed in the MCP Registry. */
 export interface RegistrySource {
@@ -70,7 +71,7 @@ export function loadRegistry(registryDir?: string): {
     try {
       entry = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')) as RegistryServerEntry;
     } catch (error) {
-      console.error(`⚠️ Skipping ${file}: invalid JSON (${error instanceof Error ? error.message : String(error)})`);
+      console.error(`⚠️ Skipping ${escapeText(file)}: invalid JSON (${errorText(error instanceof Error ? error.message : String(error))})`);
       continue;
     }
     // Entries without provenance are not trusted data and are never ranked.
@@ -78,7 +79,7 @@ export function loadRegistry(registryDir?: string): {
       servers[entry.name] = entry.tools;
       metadata[entry.name] = entry;
     } else {
-      console.error(`⚠️ Skipping ${file}: missing name, tools, or source provenance`);
+      console.error(`⚠️ Skipping ${escapeText(file)}: missing name, tools, or source provenance`);
     }
   }
 
@@ -105,8 +106,7 @@ export function benchmarkRegistry(registryDir?: string): ServerBenchmarkResult[]
 
 /** Escapes untrusted text for a GitHub Markdown table cell (no HTML, links, or pipes). */
 export function escapeMarkdownCell(value: string): string {
-  return value
-    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+  return escapeText(value.replace(/[\u0000-\u001f\u007f]/g, ' '))
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')

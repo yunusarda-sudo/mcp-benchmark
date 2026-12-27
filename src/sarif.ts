@@ -1,6 +1,12 @@
 import { VERSION } from './version.js';
 import { DiagnosticSeverity, ServerBenchmarkResult } from './types.js';
 import { getRuleById } from './rules/index.js';
+import { escapeText } from './safeText.js';
+
+/** SARIF messages render `[text](url)` as a link, so untrusted text may not form one. */
+function sarifText(text: string): string {
+  return escapeText(text).replace(/\]\(/g, '] (');
+}
 
 function severityToSarifLevel(severity: DiagnosticSeverity): 'error' | 'warning' | 'note' {
   switch (severity) {
@@ -51,11 +57,11 @@ export function generateSarifReport(
           rulesMap.set(diag.code, {
             id: diag.code,
             name: (ruleDef?.name || diag.code).replace(/[.-]/g, '_'),
-            shortDescription: { text: ruleDef?.name || diag.message },
-            fullDescription: { text: ruleDef?.description || diag.message },
+            shortDescription: { text: ruleDef?.name || sarifText(diag.message) },
+            fullDescription: { text: ruleDef?.description || sarifText(diag.message) },
             help: {
-              text: diag.suggestion,
-              markdown: `**Recommendation:** ${diag.suggestion}`,
+              text: sarifText(diag.suggestion),
+              markdown: `**Recommendation:** ${sarifText(diag.suggestion)}`,
             },
             helpUri: 'https://github.com/yunusarda-sudo/mcp-benchmark#rules',
           });
@@ -65,18 +71,18 @@ export function generateSarifReport(
           ruleId: diag.code,
           level: severityToSarifLevel(diag.severity),
           message: {
-            text: `[${tool.toolName}] ${diag.message}. Suggestion: ${diag.suggestion}`,
+            text: sarifText(`[${tool.toolName}] ${diag.message}. Suggestion: ${diag.suggestion}`),
           },
           locations: [
             {
               physicalLocation: {
                 artifactLocation: {
-                  uri: sourceUri,
+                  uri: escapeText(sourceUri),
                 },
               },
               logicalLocations: [
                 {
-                  name: `${server.serverName}/${tool.toolName}${diag.path ? ' ' + diag.path : ''}`,
+                  name: sarifText(`${server.serverName}/${tool.toolName}${diag.path ? ' ' + diag.path : ''}`),
                   kind: 'function',
                 },
               ],

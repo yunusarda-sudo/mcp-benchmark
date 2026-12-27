@@ -1,8 +1,9 @@
 import { CatalogComparison } from './compare.js';
+import { escapeText } from './safeText.js';
 import { ServerBenchmarkResult, ToolAnalysisReport } from './types.js';
 
 function escapeHtml(value: unknown): string {
-  return String(value)
+  return escapeText(String(value))
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
