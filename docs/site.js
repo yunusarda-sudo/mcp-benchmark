@@ -969,7 +969,8 @@
       } catch (err) {
         const reason = err && err.name === 'TimeoutError' ? 'request timed out' : (err && err.message ? err.message : 'unknown error');
         showToast(`Could not load full tool definitions for ${server.name}: ${reason}`, 'error');
-        sourceStatus.textContent = `Could not load ${server.title || server.name}. The previous result is still shown.`;
+        const kept = currentAuditResult ? ' The previous result is still shown.' : '';
+        sourceStatus.textContent = `Could not load ${server.title || server.name}.${kept}`;
         return false;
       }
     }
