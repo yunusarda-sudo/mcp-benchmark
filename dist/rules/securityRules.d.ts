@@ -9,6 +9,7 @@ interface SecurityPattern {
     lowered?: {
         regex: RegExp;
         title: string;
+        elsewhere?: RegExp;
     };
 }
 export declare const PROMPT_INJECTION_PATTERNS: SecurityPattern[];

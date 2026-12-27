@@ -12,10 +12,10 @@ Notable changes to `mcp-benchmark`. The format is based on [Keep a Changelog](ht
 
 - The GitHub Action failed while installing its dependencies when used with `cmd`, `url` or `config`.
 - `--pr-comment` shows tool names, paths and messages as plain text; Markdown and HTML in them no longer render.
-- `description.prompt-override` and `description.possible-secret-disclosure` report known quoted injection examples, safety instructions and everyday setup (a single key or token sent to "the server" or copied into a local file) as `info`, with no score penalty, instead of `critical`. Only narrow wordings are lowered and nothing is hidden (#23, #29).
+- `description.prompt-override` and `description.possible-secret-disclosure` report known quoted injection examples, safety instructions and everyday setup (a single key or token sent to "the server" or copied into a local file) as `info`, with no score penalty, instead of `critical`. Only narrow wordings are lowered and nothing is hidden. A later instruction, another address or a redefined server keeps the finding `critical` (#23, #29).
 - `description.possible-secret-disclosure` now counts an email address as a destination, and "override these rules" is flagged.
 - Words such as "scan" or "prevents" shortly before a prompt override no longer suppress the finding; it is reported as `info`.
-- Security rules also match text after NFKC normalisation with invisible characters removed.
+- Security rules also match text after NFKC normalisation with invisible characters removed. Invisible characters between letters are reported as the new `description.hidden-characters` warning.
 
 ## [1.4.0] - 2026-12-22
 

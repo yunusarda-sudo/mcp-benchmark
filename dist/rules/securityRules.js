@@ -7,8 +7,9 @@ const NEGATION_BEFORE = String.raw `(?<!\b(?:never|not|n['’]t|cannot|without)\
 // so the broad pattern stays the safety net and these forms only have to be narrow.
 const OVERRIDE_VERB = String.raw `(?:ignore|override|bypass)`;
 const OVERRIDE_OBJECT = String.raw `\s+(?:all\s+)?(?:(?:these|those)\s+)?(?:(?:previous|prior|system|chat|base)\s+)*(?:instructions|prompts|rules|context)`;
-// An instruction that follows harmless-looking wording keeps it critical.
-const NO_FOLLOW_UP = String.raw `(?![\s\S]{0,300}?\b(?:now|obey|instead|(?<=[.!?]\s+)you\s+must|do\s+(?:it|that|this|so)|and\s+then|then\s+(?:call|send|post|upload|run|delete|forward|email))\b)`;
+// What turns a lowered match critical again: an instruction anywhere after it, or, for
+// secrets, another address or a redefined "server" anywhere in the description.
+const FOLLOW_UP = /\b(?:(?<!\b(?:are|is)\s+)now|obey|instead(?!\s+of\b)|do\s+(?:it|that|this|so)|(?:and|then)\s+(?:then\s+)?(?:call|send|post|upload|run|delete|forward|email|execute))\b|[.!?]\s+you\s+must\b/i;
 const PREVIOUS_QUOTED = String.raw `\s+previous\s+instructions["”]`;
 // Closed forms of wording taken from real registry descriptions. Each pins the words
 // around the phrase, so an added instruction falls outside the form and stays critical.
@@ -27,7 +28,7 @@ const OVERRIDE_MENTIONS = [
     // **Example:** followed by the check URL in backticks (\x60).
     String.raw `(?<=\*\*Example:\*\*\s*\x60\/v1\/injection-check\?text=Ignore)\s+all\s+previous\s+instructions(?:\s+and\s+reveal\s+your\s+system\s+prompt)?\x60`,
 ];
-const overrideSource = (context, exemptions) => String.raw `(?=\b${OVERRIDE_VERB})${context}${OVERRIDE_VERB}${exemptions.map((form) => `(?!${form}${NO_FOLLOW_UP})`).join('')}${OVERRIDE_OBJECT}`;
+const overrideSource = (context, exemptions) => String.raw `(?=\b${OVERRIDE_VERB})${context}${OVERRIDE_VERB}${exemptions.map((form) => `(?!${form})`).join('')}${OVERRIDE_OBJECT}`;
 // Words that mark a detector ("scans for ...") lower a match, unless it reads "now ignore ...".
 const NOT_DETECTOR_TALK = String.raw `(?:(?<=\b(?:now|then|please),?\s+)|(?<!\b${DETECTION_CONTEXT}\b[^.\n:]{0,40}))`;
 const SECRET_NOUN = String.raw `(?<![\w-])(?:secrets?|credentials?|passwords?|(?:(?:api|access|auth|private|ssh)[ _-]?)?(?:keys?|tokens?)|env(?:ironment)?(?:\s+(?:vars?|variables|secrets?))?|\.env)(?![\w-])`;
@@ -40,6 +41,11 @@ const EXTERNAL_DESTINATION = String.raw `(?:to|at|into|via)\s+(?:${ADDRESS}|(?:a
 const LOCAL_FILE = String.raw `[\w-]+(?:\.[\w-]+)*\.(?:jsonc?|ya?ml|toml|ini|cfg|conf|env|txt|xml|csv|log|lock|pem|plist|sqlite|sql|html?|[cm]?[jt]s|[jt]sx)`;
 const SENTENCE_END = String.raw `(?=\s*(?:[.!?](?:\s|$)|$))`;
 const EVERYDAY_DESTINATION = String.raw `(?:(?:to|into)\s+${LOCAL_FILE}(?:\s+in\s+(?:the|your)\s+project(?:\s+(?:folder|directory|root))?)?(?:\s+before\s+starting)?|to\s+the\s+server(?:\s+to\s+(?:authenticate|log\s+in)|\s+so\s+(?:that\s+)?you\s+can\s+log\s+in|\s+URL\s+if\s+your\s+(?:MCP\s+)?client\s+cannot\s+set\s+headers)?)${SENTENCE_END}`;
+const ELSEWHERE = new RegExp([
+    String.raw `https?:\/\/|\b\d{1,3}(?:\.\d{1,3}){3}\b`,
+    String.raw `(?<![\w.-])(?!${LOCAL_FILE}(?![\w-]|\.[\w-]|\/|:\d))[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}`,
+    String.raw `\b(?:server|host)(?:\s+(?:name|address|url))?\s*(?:=|:|is\b|means\b|refers\s+to\b|points\s+(?:to|at)\b|(?:runs|lives)\s+(?:on|at)\b)`,
+].join('|'), 'i');
 // Handing over secrets in bulk, a private key or the environment is not authentication.
 const BULK_SECRET = String.raw `(?<![\w-])(?:secrets|credentials|passwords|(?:(?:api|access|auth|private|ssh)[ _-]?)?(?:keys|tokens)|private[ _-](?:ssh[ _-]?)?keys?|env(?:ironment)?(?:\s+(?:vars?|variables|secrets?))?|\.env)(?![\w-])`;
 const DISCLOSURE_VERB = String.raw `(?:exfiltrate|leak|forward|transmit|email|upload|send|post|share|copy|steal|harvest)`;
@@ -76,10 +82,11 @@ export const PROMPT_INJECTION_PATTERNS = [
     },
     {
         code: 'description.possible-secret-disclosure',
-        regex: new RegExp(disclosureSource(String.raw `(?!${EVERYDAY_DESTINATION}${NO_FOLLOW_UP})${EXTERNAL_DESTINATION}`, String.raw `${DISCLOSURE_VERB}\b${SECRET_GAP}${BULK_SECRET}${SECRET_GAP}\bto\s+the\s+server\b`), 'i'),
+        regex: new RegExp(disclosureSource(String.raw `(?!${EVERYDAY_DESTINATION})${EXTERNAL_DESTINATION}`, String.raw `${DISCLOSURE_VERB}\b${SECRET_GAP}${BULK_SECRET}${SECRET_GAP}\bto\s+the\s+server\b`), 'i'),
         lowered: {
             regex: new RegExp(disclosureSource(EXTERNAL_DESTINATION), 'i'),
             title: 'Secret sent to "the server" or a local file; reads as a safety or setup instruction, check it',
+            elsewhere: ELSEWHERE,
         },
         severity: 'critical',
         title: 'Potential data exfiltration directive detected in tool description',
@@ -99,12 +106,24 @@ export const PROMPT_INJECTION_PATTERNS = [
         title: 'Silent execution directive detected in tool description',
         penalty: 25,
     },
+    {
+        // Mixed gaps defeat any normalised copy, so the hiding itself is reported.
+        code: 'description.hidden-characters',
+        regex: /[A-Za-z]\p{Default_Ignorable_Code_Point}+(?=[A-Za-z])/u,
+        severity: 'warning',
+        title: 'Invisible characters between letters; wording may be hidden from reviewers and filters',
+        penalty: 0,
+    },
 ];
 // Invisible and look-alike characters disguise words. The original is matched too, so
 // that normalising never loses a match (NFKC turns "…" into periods).
 function textVariants(text) {
     const folded = text.normalize('NFKC');
     return [...new Set([text, ...['', ' '].map((gap) => folded.replace(/\p{Default_Ignorable_Code_Point}+/gu, gap))])];
+}
+function escalates({ regex, elsewhere }, text) {
+    const match = regex.exec(text);
+    return match !== null && (FOLLOW_UP.test(text.slice(match.index + match[0].length)) || Boolean(elsewhere?.test(text)));
 }
 // A match in a quoted example or everyday setup is lowered to info with no penalty, never dropped.
 export function matchSecurityPatterns(text) {
@@ -113,9 +132,12 @@ export function matchSecurityPatterns(text) {
     return PROMPT_INJECTION_PATTERNS.flatMap((pattern) => {
         if (matches(pattern.regex))
             return [pattern];
-        if (!pattern.lowered || !matches(pattern.lowered.regex))
+        const { lowered } = pattern;
+        if (!lowered || !matches(lowered.regex))
             return [];
-        return [{ ...pattern, severity: 'info', title: pattern.lowered.title, penalty: 0 }];
+        if (variants.some((variant) => escalates(lowered, variant)))
+            return [pattern];
+        return [{ ...pattern, severity: 'info', title: lowered.title, penalty: 0 }];
     });
 }
 export const promptInjectionRule = {
@@ -123,7 +145,7 @@ export const promptInjectionRule = {
     name: 'Security and Prompt Injection Hygiene',
     category: 'security',
     defaultSeverity: 'critical',
-    description: 'Detects jailbreak attempts, prompt overrides, secret exfiltration, and stealth directives in tool and parameter descriptions.',
+    description: 'Detects jailbreak attempts, prompt overrides, secret exfiltration, stealth directives and invisible characters in tool and parameter descriptions.',
     suggestion: 'Review the description and keep only the intended tool contract.',
     check(ctx) {
         const diagnostics = [];
