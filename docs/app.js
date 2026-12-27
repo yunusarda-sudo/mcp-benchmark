@@ -168,6 +168,43 @@
     });
   }
 
+  const MAX_SCHEMA_DEPTH = 64;
+  // Keywords holding a map of named schemas, and keywords holding a schema or a list of them.
+  const SCHEMA_MAPS = ['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas', 'dependencies'];
+  const SCHEMA_CHILDREN = ['items', 'prefixItems', 'additionalItems', 'additionalProperties', 'unevaluatedItems', 'unevaluatedProperties', 'propertyNames', 'contains', 'anyOf', 'oneOf', 'allOf', 'not', 'if', 'then', 'else'];
+
+  // Every description in an input schema with its JSON pointer. A shared JavaScript object counts
+  // at each location, as in its JSON; a cycle stops at its ancestor. The repeat budget only
+  // matters for hand-built object graphs, never for parsed JSON.
+  function schemaDescriptions(schema) {
+    const found = [];
+    const seen = new Set();
+    let repeats = 10_000;
+    const queue = [{ node: schema, path: '/inputSchema', name: '', depth: 0, above: [] }];
+    for (const { node, path, name, depth, above } of queue) {
+      if (!node || typeof node !== 'object' || depth > MAX_SCHEMA_DEPTH) continue;
+      if (seen.has(node) && (above.includes(node) || repeats-- <= 0)) continue;
+      seen.add(node);
+      const inside = [...above, node];
+      if (Array.isArray(node)) {
+        node.forEach((child, index) => queue.push({ node: child, path: `${path}/${index}`, name, depth, above: inside }));
+        continue;
+      }
+      const object = node;
+      if (typeof object.description === 'string') found.push({ path: `${path}/description`, name, text: object.description });
+      for (const keyword of SCHEMA_MAPS) {
+        for (const [key, child] of Object.entries(object[keyword] ?? {})) {
+          const pointer = `${path}/${keyword}/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`;
+          queue.push({ node: child, path: pointer, name: name ? `${name}.${key}` : key, depth: depth + 1, above: inside });
+        }
+      }
+      for (const keyword of SCHEMA_CHILDREN) {
+        queue.push({ node: object[keyword], path: `${path}/${keyword}`, name, depth: depth + 1, above: inside });
+      }
+    }
+    return found;
+  }
+
   // --- Scoring (identical to src/scoring.ts) ---
   const GRADE_THRESHOLDS = [['A+', 95], ['A', 88], ['B', 78], ['C', 65], ['D', 50]];
   const LARGE_DEFINITION_TOKENS = 600;
@@ -377,16 +414,13 @@
     }
   }
 
-  function checkSecurity(desc, properties, propKeys, report) {
+  function checkSecurity(desc, schema, report) {
     for (const pattern of matchSecurityPatterns(desc)) {
       report(pattern.code, pattern.severity, '/description', pattern.title, 'Review the description and keep only the intended tool contract.');
     }
-    for (const key of propKeys) {
-      const prop = properties[key];
-      const propDesc = typeof prop?.description === 'string' ? prop.description : '';
-      if (!propDesc) continue;
-      for (const pattern of matchSecurityPatterns(propDesc)) {
-        report(pattern.code, pattern.severity, `/inputSchema/properties/${escapePointer(key)}/description`, `${pattern.title} (in parameter "${key}")`, 'Review the parameter description and keep only the intended tool contract.');
+    for (const { path, name, text } of schemaDescriptions(schema)) {
+      for (const pattern of matchSecurityPatterns(text)) {
+        report(pattern.code, pattern.severity, path, name ? `${pattern.title} (in parameter "${name}")` : pattern.title, 'Review the parameter description and keep only the intended tool contract.');
       }
     }
   }
@@ -424,8 +458,8 @@
     return score;
   }
 
-  function securityPenaltyFor(desc, properties, propKeys) {
-    const texts = [desc, ...propKeys.map((key) => properties[key]?.description).filter((text) => typeof text === 'string')];
+  function securityPenaltyFor(desc, schema) {
+    const texts = [desc, ...schemaDescriptions(schema).map((location) => location.text)];
     return texts.flatMap(matchSecurityPatterns).reduce((total, pattern) => total + pattern.penalty, 0);
   }
 
@@ -448,7 +482,7 @@
     checkPropertyDetails(properties, propKeys, report);
     checkOutputSchema(tool, report);
     checkDescription(desc, options, report);
-    checkSecurity(desc, properties, propKeys, report);
+    checkSecurity(desc, schema, report);
     if (isLargeDefinition(tokenCount, propKeys.length)) {
       report('catalog.large-definition', 'info', '', `Heavy context token footprint (${tokenCount} tokens)`, 'Review long descriptions and redundant schema metadata.');
     }
@@ -457,7 +491,7 @@
     const semanticScore = semanticDensity(desc);
     const tokenScore = tokenEfficiencyScore(tokenCount, propKeys.length);
     const rawScore = Math.round(schemaScore * 0.40 + semanticScore * 0.35 + tokenScore * 0.25);
-    const overallScore = Math.max(0, rawScore - securityPenaltyFor(desc, properties, propKeys));
+    const overallScore = Math.max(0, rawScore - securityPenaltyFor(desc, schema));
 
     return {
       toolName: tool.name,

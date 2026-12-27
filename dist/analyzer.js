@@ -1,4 +1,4 @@
-import { ALL_RULES, hasValidPropertyType, PROMPT_INJECTION_PATTERNS, matchSecurityPatterns, FLUFF_PATTERNS, IMPERATIVE_ACTION_VERBS, } from './rules/index.js';
+import { ALL_RULES, hasValidPropertyType, PROMPT_INJECTION_PATTERNS, matchSecurityPatterns, schemaDescriptions, FLUFF_PATTERNS, IMPERATIVE_ACTION_VERBS, } from './rules/index.js';
 import { gradeFromScore, tokenEfficiencyScore } from './scoring.js';
 export { hasValidPropertyType, PROMPT_INJECTION_PATTERNS, FLUFF_PATTERNS, IMPERATIVE_ACTION_VERBS, };
 export function estimateTokenCount(text) {
@@ -99,8 +99,7 @@ export function analyzeToolDefinition(tool, options = {}) {
     // 3. Context Token Footprint Efficiency (0 - 100)
     const tokenScore = tokenEfficiencyScore(tokenCount, propKeys.length);
     // 4. Security & Prompt-Injection Hygiene
-    const securityPenalty = [desc, ...propKeys.map((key) => properties[key]?.description)]
-        .filter((text) => typeof text === 'string')
+    const securityPenalty = [desc, ...schemaDescriptions(schema).map((location) => location.text)]
         .flatMap(matchSecurityPatterns)
         .reduce((total, pattern) => total + pattern.penalty, 0);
     // Weighted Tool Quality Index (TQI)

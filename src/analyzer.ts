@@ -5,6 +5,7 @@ import {
   hasValidPropertyType,
   PROMPT_INJECTION_PATTERNS,
   matchSecurityPatterns,
+  schemaDescriptions,
   FLUFF_PATTERNS,
   IMPERATIVE_ACTION_VERBS,
 } from './rules/index.js';
@@ -124,8 +125,7 @@ export function analyzeToolDefinition(tool: McpToolDefinition, options: Analysis
   const tokenScore = tokenEfficiencyScore(tokenCount, propKeys.length);
 
   // 4. Security & Prompt-Injection Hygiene
-  const securityPenalty = [desc, ...propKeys.map((key) => properties[key]?.description)]
-    .filter((text): text is string => typeof text === 'string')
+  const securityPenalty = [desc, ...schemaDescriptions(schema).map((location) => location.text)]
     .flatMap(matchSecurityPatterns)
     .reduce((total, pattern) => total + pattern.penalty, 0);
 

@@ -14,6 +14,11 @@ interface SecurityPattern {
 }
 export declare const PROMPT_INJECTION_PATTERNS: SecurityPattern[];
 export declare function matchSecurityPatterns(text: string): SecurityPattern[];
+export declare function schemaDescriptions(schema: unknown): {
+    path: string;
+    name: string;
+    text: string;
+}[];
 export declare const promptInjectionRule: RuleDefinition;
 export declare const securityRules: RuleDefinition[];
 export {};

@@ -16,6 +16,7 @@ Notable changes to `mcp-benchmark`. The format is based on [Keep a Changelog](ht
 - `description.possible-secret-disclosure` now counts an email address as a destination, and "override these rules" is flagged.
 - Words such as "scan" or "prevents" shortly before a prompt override no longer suppress the finding; it is reported as `info`.
 - Security rules also match text after NFKC normalisation with invisible characters removed. Invisible characters between letters are reported as the new `description.hidden-characters` warning.
+- Security rules now read every description in `inputSchema`, including nested properties, array items, `anyOf`/`oneOf`/`allOf` branches and `$defs`/`definitions`, down to 64 levels, and count them in the score (#30).
 
 ## [1.4.0] - 2026-12-22
 

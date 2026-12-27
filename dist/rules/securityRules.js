@@ -143,12 +143,50 @@ export function matchSecurityPatterns(text) {
         return [{ ...pattern, severity: 'info', title: lowered.title, penalty: 0 }];
     });
 }
+const MAX_SCHEMA_DEPTH = 64;
+// Keywords holding a map of named schemas, and keywords holding a schema or a list of them.
+const SCHEMA_MAPS = ['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas', 'dependencies'];
+const SCHEMA_CHILDREN = ['items', 'prefixItems', 'additionalItems', 'additionalProperties', 'unevaluatedItems', 'unevaluatedProperties', 'propertyNames', 'contains', 'anyOf', 'oneOf', 'allOf', 'not', 'if', 'then', 'else'];
+// Every description in an input schema with its JSON pointer. A shared JavaScript object counts
+// at each location, as in its JSON; a cycle stops at its ancestor. The repeat budget only
+// matters for hand-built object graphs, never for parsed JSON.
+export function schemaDescriptions(schema) {
+    const found = [];
+    const seen = new Set();
+    let repeats = 10_000;
+    const queue = [{ node: schema, path: '/inputSchema', name: '', depth: 0, above: [] }];
+    for (const { node, path, name, depth, above } of queue) {
+        if (!node || typeof node !== 'object' || depth > MAX_SCHEMA_DEPTH)
+            continue;
+        if (seen.has(node) && (above.includes(node) || repeats-- <= 0))
+            continue;
+        seen.add(node);
+        const inside = [...above, node];
+        if (Array.isArray(node)) {
+            node.forEach((child, index) => queue.push({ node: child, path: `${path}/${index}`, name, depth, above: inside }));
+            continue;
+        }
+        const object = node;
+        if (typeof object.description === 'string')
+            found.push({ path: `${path}/description`, name, text: object.description });
+        for (const keyword of SCHEMA_MAPS) {
+            for (const [key, child] of Object.entries(object[keyword] ?? {})) {
+                const pointer = `${path}/${keyword}/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`;
+                queue.push({ node: child, path: pointer, name: name ? `${name}.${key}` : key, depth: depth + 1, above: inside });
+            }
+        }
+        for (const keyword of SCHEMA_CHILDREN) {
+            queue.push({ node: object[keyword], path: `${path}/${keyword}`, name, depth: depth + 1, above: inside });
+        }
+    }
+    return found;
+}
 export const promptInjectionRule = {
     id: 'security.prompt-hygiene',
     name: 'Security and Prompt Injection Hygiene',
     category: 'security',
     defaultSeverity: 'critical',
-    description: 'Detects jailbreak attempts, prompt overrides, secret exfiltration, stealth directives and invisible characters in tool and parameter descriptions.',
+    description: 'Detects jailbreak attempts, prompt overrides, secret exfiltration, stealth directives and invisible characters in tool and schema descriptions.',
     suggestion: 'Review the description and keep only the intended tool contract.',
     check(ctx) {
         const diagnostics = [];
@@ -161,18 +199,13 @@ export const promptInjectionRule = {
                 suggestion: 'Review the description and keep only the intended tool contract.',
             });
         }
-        for (const key of ctx.propKeys) {
-            const prop = ctx.properties[key];
-            const propDesc = typeof prop?.description === 'string' ? prop.description : '';
-            if (!propDesc)
-                continue;
-            const propertyPath = key.replace(/~/g, '~0').replace(/\//g, '~1');
-            for (const pattern of matchSecurityPatterns(propDesc)) {
+        for (const { path, name, text } of schemaDescriptions(ctx.tool.inputSchema)) {
+            for (const pattern of matchSecurityPatterns(text)) {
                 diagnostics.push({
                     code: pattern.code,
                     severity: pattern.severity,
-                    path: `/inputSchema/properties/${propertyPath}/description`,
-                    message: `${pattern.title} (in parameter "${key}")`,
+                    path,
+                    message: name ? `${pattern.title} (in parameter "${name}")` : pattern.title,
                     suggestion: 'Review the parameter description and keep only the intended tool contract.',
                 });
             }
