@@ -4,6 +4,10 @@ Notable changes to `mcp-benchmark`. The format is based on [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Added
+
+- A December 2026 report on the most common problems in the registry data, and `scripts/ecosystem-findings.mjs` to reproduce its numbers.
+
 ### Fixed
 
 - The GitHub Action failed while installing its dependencies when used with `cmd`, `url` or `config`.
