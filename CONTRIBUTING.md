@@ -11,7 +11,7 @@ Whether you want to **list your MCP server on the leaderboard**, **author a new 
 The leaderboard ranks tool definitions fetched live from remote servers in the [official MCP Registry](https://registry.modelcontextprotocol.io). Nothing on it is hand-written or generated.
 
 ### Option A: Publish to the MCP Registry (recommended)
-Publish your server to the [MCP Registry](https://github.com/modelcontextprotocol/registry) with an auth-free `streamable-http` remote over HTTPS. The weekly sync (`npm run sync-registry`, see [`scripts/sync-registry.mjs`](scripts/sync-registry.mjs)) runs `initialize` → `tools/list` against it and opens a pull request that adds `registry/servers/<slug>.json` with a `source` provenance block:
+Publish your server to the [MCP Registry](https://github.com/modelcontextprotocol/registry) with an auth-free `streamable-http` remote over HTTPS. The automated sync (`npm run sync-registry`, see [`scripts/sync-registry.mjs`](scripts/sync-registry.mjs)) runs daily at 02:00 UTC. It runs `initialize` → `tools/list` against the server. When registry data changes, the workflow attempts to push the updates directly to `main`. If that push is rejected, it opens or updates a pull request. The synced entries in `registry/servers/<slug>.json` include a `source` provenance block:
 
 ```json
 "source": {
