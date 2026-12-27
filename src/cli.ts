@@ -250,7 +250,7 @@ Options:
   --cost                 Estimate context window token consumption and financial cost
   --pr-comment [path]    Write a formatted GitHub PR comment markdown summary (default: mcp-pr-comment.md)
   --rules, --list-rules  List all available linter and benchmark quality rules
-  --discover             Scan local machine for MCP client configs (Claude, Cursor, VS Code)
+  --discover             Scan local machine for MCP client configs (Claude Desktop, Claude Code, Cursor, VS Code, Windsurf)
   --submit <path>        Add a manual MCP server entry to registry/servers (marked as manual)
   --update-leaderboard   Recompute and refresh the README.md Leaderboard from registry
   --name <name>          Custom name when submitting a server (used with --submit)

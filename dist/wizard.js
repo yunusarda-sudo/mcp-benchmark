@@ -4,7 +4,7 @@ import os from 'node:os';
 export function findLocalMcpConfigs(cwd = process.cwd()) {
     const candidates = [];
     // 1. Current working directory & parent directories
-    const localNames = ['mcp.json', 'claude_desktop_config.json', '.cursor/mcp.json', '.vscode/mcp.json'];
+    const localNames = ['mcp.json', '.mcp.json', 'claude_desktop_config.json', '.cursor/mcp.json', '.vscode/mcp.json'];
     for (const name of localNames) {
         const p = path.resolve(cwd, name);
         if (fs.existsSync(p)) {
@@ -29,10 +29,16 @@ export function findLocalMcpConfigs(cwd = process.cwd()) {
         if (fs.existsSync(linuxClaude))
             candidates.push({ source: 'Claude Desktop (Linux)', path: linuxClaude });
     }
-    // 3. User home .mcp or .claude or Cursor
+    // 3. User-level MCP client configs
     const homeMcp = path.join(home, '.mcp.json');
     if (fs.existsSync(homeMcp))
         candidates.push({ source: 'User Home (~/.mcp.json)', path: homeMcp });
+    const homeClaude = path.join(home, '.claude.json');
+    if (fs.existsSync(homeClaude))
+        candidates.push({ source: 'Claude Code (~/.claude.json)', path: homeClaude });
+    const homeWindsurf = path.join(home, '.codeium', 'windsurf', 'mcp_config.json');
+    if (fs.existsSync(homeWindsurf))
+        candidates.push({ source: 'Windsurf (~/.codeium/windsurf/mcp_config.json)', path: homeWindsurf });
     const homeCursor = path.join(home, '.cursor', 'mcp.json');
     if (fs.existsSync(homeCursor))
         candidates.push({ source: 'Cursor Global (~/.cursor/mcp.json)', path: homeCursor });
