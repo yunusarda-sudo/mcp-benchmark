@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-18734_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-19227_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -267,16 +267,16 @@ A scheduled workflow syncs servers from the [official MCP Registry](https://regi
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-12-26 | [**XSI-AI x402 tools \(jobs search + compliance checks\)**](https://github.com/xsi-hq/xsi-agent-tools) · `io.github.xsi-hq/xsi-agent-tools` | `B` | 87 | 4 | [json](registry/servers/io-github-xsi-hq-xsi-agent-tools.json) |
-| 2026-12-26 | **Pluribotica** · `io.github.multivac88/pluribotica` | `B` | 82 | 172 | [json](registry/servers/io-github-multivac88-pluribotica.json) |
-| 2026-12-26 | **INQRYPTA Sovereign PQC Handoff** · `com.inqrypta/sovereign-handoff` | `A` | 91 | 3 | [json](registry/servers/com-inqrypta-sovereign-handoff.json) |
-| 2026-12-26 | [**Cellarion Wine Registry**](https://github.com/jagduvi1/Cellarion) · `app.cellarion/wine-registry` | `B` | 86 | 6 | [json](registry/servers/app-cellarion-wine-registry.json) |
-| 2026-12-26 | [**Motion3D MCP Server**](https://github.com/maomyu/motion3d-mcp) · `io.github.maomyu/motion3d-mcp` | `A+` | 95 | 12 | [json](registry/servers/io-github-maomyu-motion3d-mcp.json) |
-| 2026-12-26 | [**app.sallim/korea-realty**](https://github.com/sallim-app/korea-realty) | `B` | 80 | 57 | [json](registry/servers/app-sallim-korea-realty.json) |
-| 2026-12-26 | [**SOS Inventory MCP by usefulapi**](https://github.com/m190/usefulapi-mcp) · `io.usefulapi/sos-inventory` | `A+` | 95 | 20 | [json](registry/servers/io-usefulapi-sos-inventory.json) |
-| 2026-12-26 | **DXB FIX** · `com.dxbfix/services` | `A` | 94 | 2 | [json](registry/servers/com-dxbfix-services.json) |
-| 2026-12-26 | [**SmarterForm**](https://github.com/nicolasborrazas/smarterform-mcp) · `io.github.nicolasborrazas/smarterform` | `B` | 83 | 2 | [json](registry/servers/io-github-nicolasborrazas-smarterform.json) |
-| 2026-12-26 | **知育特許事務所の知財データベース** · `com.chizai-media/ip-db` | `A` | 90 | 7 | [json](registry/servers/com-chizai-media-ip-db.json) |
+| 2026-12-27 | **Grand Angle** · `fr.grandangle/voyages` | `A+` | 95 | 9 | [json](registry/servers/fr-grandangle-voyages.json) |
+| 2026-12-27 | **FootballOddsAPI** · `com.footballoddsapi/odds` | `B` | 86 | 12 | [json](registry/servers/com-footballoddsapi-odds.json) |
+| 2026-12-27 | [**TxGuard**](https://github.com/idioma/txguard) · `dev.workers.aiutino-sfida.txguard/txguard` | `A+` | 95 | 21 | [json](registry/servers/dev-workers-aiutino-sfida-txguard-txguard.json) |
+| 2026-12-27 | **BLOUP: sports betting chances and parlay calculator** · `com.bloupodds/sports-betting-odds` | `A+` | 97 | 7 | [json](registry/servers/com-bloupodds-sports-betting-odds.json) |
+| 2026-12-27 | **Seed API Hub** · `dev.workers.seed-ai-agent.seed-api-hub/seed-api-hub` | `B` | 86 | 31 | [json](registry/servers/dev-workers-seed-ai-agent-seed-api-hub-seed-api-hub.json) |
+| 2026-12-27 | **Psí hotel Chýně** · `cz.psihotelchyne/dog-hotel` | `B` | 87 | 5 | [json](registry/servers/cz-psihotelchyne-dog-hotel.json) |
+| 2026-12-27 | [**A-A-RON ENGRAVED free tools**](https://github.com/AgentAM/a-a-ron-engraved-ai-connector) · `ca.a-a-ron-engraved.tools/ai-connector` | `A` | 88 | 15 | [json](registry/servers/ca-a-a-ron-engraved-tools-ai-connector.json) |
+| 2026-12-27 | [**io.github.Savirinc/unfragile**](https://github.com/Savirinc/unfragile-mcp-server) | `A` | 94 | 4 | [json](registry/servers/io-github-savirinc-unfragile.json) |
+| 2026-12-27 | [**Refy**](https://github.com/viniciuscoimbra/refy-design) · `design.refy/refy` | `B` | 86 | 9 | [json](registry/servers/design-refy-refy.json) |
+| 2026-12-27 | [**Property Meld MCP by usefulapi**](https://github.com/m190/usefulapi-mcp) · `io.usefulapi/property-meld` | `A+` | 98 | 4 | [json](registry/servers/io-usefulapi-property-meld.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top synced servers
@@ -302,8 +302,8 @@ A scheduled workflow syncs servers from the [official MCP Registry](https://regi
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**18734 servers · 224632 tools · last sync 2026-12-26.**
-Last run: 106581 registry entries scanned, 68833 auth-free remote candidates, 1069 returned tools, 416 required authentication, 15 failed (probe cap reached).
+**19227 servers · 230875 tools · last sync 2026-12-27.**
+Last run: 107754 registry entries scanned, 69692 auth-free remote candidates, 1057 returned tools, 433 required authentication, 10 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 

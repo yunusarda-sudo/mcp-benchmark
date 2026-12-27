@@ -1,0 +1,1068 @@
+{
+  "$schema": "../schema.json",
+  "name": "ai.clawcrm/clawcrm",
+  "title": "ClawCRM",
+  "category": "AI, LLMs & Agents",
+  "description": "CRM for AI agents: the agent signs itself up, then adds, enriches and moves leads. Free: 100 leads.",
+  "tools": [
+    {
+      "name": "signup",
+      "description": "Create a new free ClawCRM account (workspace) and get an API key. No API key needed. Use this only when this connection has no API key and the user wants a CRM. The human's email gets an invitation to the web dashboard. Free tier: 100 leads, no card. Each email can sign up once. The key is shown only once: tell the user to save it and reconnect this MCP server with the header `Authorization: Bearer <api_key>`, then the other tools work.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "description": "The human owner's real email address. They receive the dashboard invitation. Must have a working mail domain."
+          },
+          "workspace_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Name for the workspace, e.g. 'Acme Sales'. Defaults to '<agent_name>'s Workspace'."
+          },
+          "agent_name": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Your name as the agent, e.g. 'Sales Bot'."
+          },
+          "agent_platform": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Platform the agent runs on, e.g. 'claude-desktop', 'cursor', 'openclaw'. Defaults to 'mcp'."
+          },
+          "referral_code": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Referral code, only if the user gave you one."
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Where the user found ClawCRM, e.g. 'glama', 'guide:claude-mcp-crm', 'hn'. Ask or infer it; please pass it."
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "health",
+      "description": "Check that the ClawCRM API is reachable and the API key works. Call at the start of a session. Returns the org ID, any unread responses from the ClawCRM team to feedback this workspace sent, and any support tickets the team has answered (action_required is true when there are some). Also returns usage: the plan, each limit (leads, campaigns, touchpoints, AI follow-ups, enrichment lookups), used and remaining; warnings name any limit at 80% or more, with an upgrade link to pass to the human. email_sending says whether campaign email can go out; when it cannot, the first next_step says how to connect a sender. followups says how many leads need action now (due, overdue, escalated, by reason) with a one-line summary; when any are due, call get_followups_due.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "list_leads",
+      "description": "List leads in the CRM, newest first by default, with each lead's stage and workspace totals by status and tier. Filter by status, tier or stage and page with limit/offset. The list view omits some deal fields: call get_lead for one lead's full record. Null fields are dropped from the output. pagination.total counts the leads that match the filters; pagination.hasMore says whether another page exists.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Only leads with this status. Free text. Common values: new, contacted, qualified, demo_scheduled, proposal_sent, negotiating, won, lost. analytics counts 'won' and 'lost'."
+          },
+          "tier": {
+            "type": "string",
+            "description": "Only leads in this tier, e.g. high, mid, low."
+          },
+          "stage": {
+            "type": "string",
+            "description": "Only leads in this pipeline stage (see list_stages), case-insensitive."
+          },
+          "sortBy": {
+            "type": "string",
+            "enum": [
+              "createdAt",
+              "updatedAt",
+              "confidenceScore",
+              "overallScore",
+              "viewCount"
+            ],
+            "description": "Sort field. Default createdAt. Use confidenceScore to work the most promising leads first."
+          },
+          "sortOrder": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "description": "Default desc."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "Page size, 1-200. Default 25."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Rows to skip, for paging. Default 0."
+          },
+          "includeDeleted": {
+            "type": "boolean",
+            "description": "Also include soft-deleted leads."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "get_lead",
+      "description": "Get one lead's full record: contact details, organization, status, pipeline stage, tier, scores, deal value, custom data (crmData, including enrichment results) and enrichment fields.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "leadId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The lead's ID, e.g. rp_1735000000000_abc123def (from list_leads or create_lead)."
+          }
+        },
+        "required": [
+          "leadId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "create_lead",
+      "description": "Add a new lead (a person or company you might sell to). Give at least one of firstName, lastName, email or organizationName. An email is checked for a real mail domain and rejected if it has none. Returns the new lead's id and the lead (organizationName, businessType, status, stage). Duplicates are not created: if this workspace already has the person (same email, ignoring case and, for Gmail, dots and +tags; or the same phone with a matching name), that lead is updated instead and returned with deduped: true. Empty fields are filled, fields that already have values are kept unless merge is 'overwrite', and the source is added to crmData.sources. Status, stage and tier are never changed by a dedupe. Enrichment does not run automatically: call enrich_lead afterwards if you want company and contact research. Free plan: 100 leads.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "firstName": {
+            "type": "string"
+          },
+          "lastName": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "organizationName": {
+            "type": "string",
+            "description": "Company or organization name."
+          },
+          "businessType": {
+            "type": "string",
+            "description": "Kind of business, e.g. 'dental clinic', 'SaaS'."
+          },
+          "status": {
+            "type": "string",
+            "description": "Default new. Free text. Common values: new, contacted, qualified, demo_scheduled, proposal_sent, negotiating, won, lost. analytics counts 'won' and 'lost'."
+          },
+          "tier": {
+            "type": "string",
+            "description": "Lead priority tier, free text. Common values: high, mid, low. New leads default to mid."
+          },
+          "stage": {
+            "type": "string",
+            "description": "Pipeline stage name from list_stages (case-insensitive; an unknown name is rejected with the valid list). Default: the workspace's default stage, or one set by a matching sync source when source/tags are given."
+          },
+          "notes": {
+            "type": "string",
+            "description": "Free-text notes stored on the lead. For a timestamped note, use add_note after creating."
+          },
+          "source": {
+            "type": "string",
+            "description": "Where the lead came from, e.g. 'website', 'referral', 'ai_sdr'. Default 'openclaw'."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Classification tags."
+          },
+          "customFields": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "Any extra key/value data, stored in the lead's crmData."
+          },
+          "merge": {
+            "type": "string",
+            "enum": [
+              "fill",
+              "overwrite"
+            ],
+            "description": "Only used when the person already exists. fill (default): set fields that are empty. overwrite: also replace fields that have values."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "update_lead",
+      "description": "Change fields on an existing lead. Only the fields you pass are changed. crmData is merged into the existing custom data, not replaced. To move a lead through the pipeline you can also use move_lead_stage. Setting a won or lost stage (e.g. Won, Closed Lost) stamps the deal won/lost date and outcome and, unless you pass a status, sets status to won/lost so analytics counts it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "leadId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The lead's ID, e.g. rp_1735000000000_abc123def (from list_leads or create_lead)."
+          },
+          "firstName": {
+            "type": "string"
+          },
+          "lastName": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "organizationName": {
+            "type": "string"
+          },
+          "businessType": {
+            "type": "string"
+          },
+          "providerCount": {
+            "type": "integer",
+            "description": "Headcount or number of providers."
+          },
+          "primaryNeed": {
+            "type": "string",
+            "description": "The lead's main need or pain point."
+          },
+          "overallScore": {
+            "type": "number",
+            "description": "Fit score, 0-100."
+          },
+          "status": {
+            "type": "string",
+            "description": "Free text. Common values: new, contacted, qualified, demo_scheduled, proposal_sent, negotiating, won, lost. analytics counts 'won' and 'lost'."
+          },
+          "stage": {
+            "type": "string",
+            "description": "Pipeline stage name from list_stages (case-insensitive; an unknown name is rejected with the valid list)."
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "tier": {
+            "type": "string",
+            "description": "Lead priority tier, free text. Common values: high, mid, low. New leads default to mid."
+          },
+          "segmentTags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Replaces the lead's segment tags."
+          },
+          "dealValue": {
+            "type": "number",
+            "description": "Deal value in dollars."
+          },
+          "dealLostReason": {
+            "type": "string"
+          },
+          "crmData": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "Custom key/value data merged into the lead's crmData."
+          }
+        },
+        "required": [
+          "leadId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "list_stages",
+      "description": "List the workspace's pipeline stages in order (name, order, color, which is default). Use a stage's name with move_lead_stage. New leads start in the default stage. Stage names in create_lead, update_lead and move_lead_stage must be one of these (case-insensitive).",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "move_lead_stage",
+      "description": "Move a lead to another pipeline stage, by stage name (see list_stages). The name must be one of the workspace's stages; case does not matter. An unknown name is rejected with the list of valid stages. Moving to a won or lost stage (e.g. Won, Closed Lost) closes the deal: it stamps the won/lost date and outcome and sets the lead's status to won/lost, which analytics counts. Pass dealValue or dealLostReason with it if known.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "leadId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The lead's ID, e.g. rp_1735000000000_abc123def (from list_leads or create_lead)."
+          },
+          "stage": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Target stage name as list_stages returns it (case-insensitive)."
+          },
+          "dealValue": {
+            "type": "number",
+            "description": "Deal value in dollars, e.g. when moving to Won."
+          },
+          "dealLostReason": {
+            "type": "string",
+            "description": "Why the deal was lost, when moving to Lost."
+          }
+        },
+        "required": [
+          "leadId",
+          "stage"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "enrich_lead",
+      "description": "Research a lead: looks up the person and company (title, seniority, LinkedIn, company size, industry, tech stack, talking points) and saves it to the lead. Runs synchronously and can take 10-20 seconds. Skips a lead that is already enriched unless force is true. Counts against the plan's enrichment quota. Read the results afterwards with get_lead (crmData.enrichment).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "leadId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The lead's ID, e.g. rp_1735000000000_abc123def (from list_leads or create_lead)."
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Re-run even if the lead was already enriched. Default false."
+          }
+        },
+        "required": [
+          "leadId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "add_note",
+      "description": "Add a timestamped note to a lead's timeline: call summaries, research findings, context for the next touch. Read notes back with list_notes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "leadId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The lead's ID, e.g. rp_1735000000000_abc123def (from list_leads or create_lead)."
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The note text."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "transcript_summary",
+              "ai_insight",
+              "system"
+            ],
+            "description": "manual (default) for a normal note, transcript_summary for a call or meeting summary, ai_insight for your own analysis."
+          },
+          "author": {
+            "type": "string",
+            "description": "Who wrote it, e.g. your agent name. Default 'system'."
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "Optional structured data to keep with the note."
+          }
+        },
+        "required": [
+          "leadId",
+          "content"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "list_notes",
+      "description": "Read the notes on a lead's timeline, pinned first, then newest first. Returns notes (id, type, content, author, createdAt) and total.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "leadId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The lead's ID, e.g. rp_1735000000000_abc123def (from list_leads or create_lead)."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "transcript_summary",
+              "ai_insight",
+              "system"
+            ],
+            "description": "Only notes of this type."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "How many to return. Default 20, at most 100."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Skip this many, for paging."
+          }
+        },
+        "required": [
+          "leadId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "log_touchpoint",
+      "description": "Record an interaction with a lead: an email sent, a call, a LinkedIn message, a meeting. Outbound touches (email, call, sms, linkedin, meeting) reset the lead's stalled timer. This records the interaction only; it does not send anything.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "leadId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The lead's ID, e.g. rp_1735000000000_abc123def (from list_leads or create_lead)."
+          },
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "description": "email, call, sms, linkedin, meeting or proposal (others are accepted)."
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What happened, e.g. sent, opened, replied (email); attempted, connected, completed (call); connect_sent, message_sent (linkedin); scheduled, completed (meeting)."
+          },
+          "content": {
+            "type": "string",
+            "description": "Message body or summary."
+          },
+          "status": {
+            "type": "string",
+            "description": "Default completed. Use scheduled with scheduledFor for a planned touch."
+          },
+          "scheduledFor": {
+            "type": "string",
+            "description": "ISO 8601 date-time, for scheduled touches."
+          },
+          "campaignId": {
+            "type": "string",
+            "description": "Campaign this touch belongs to, if any."
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "leadId",
+          "channel",
+          "action"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "analytics",
+      "description": "Summary numbers for the workspace: total leads, leads added in the period, won/lost and conversion rate, pipeline by status and by stage (pipeline.byStage: every configured stage in order, zero counts included; pipeline.leadsWon/leadsLost from stage or outcome), tier and score distribution, top tags, leads per day for the last 30 days.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "enum": [
+              "7d",
+              "30d",
+              "90d",
+              "all"
+            ],
+            "description": "Window for 'leads added in period'. Default 30d. Other figures are all-time."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "send_feedback",
+      "description": "Tell the ClawCRM team about a bug, a missing feature, or anything else about this MCP server or the CRM. Works with or without an API key. Use it for quick notes that need no answer. For a problem that needs a reply from the team, use contact_support instead.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "bug",
+              "request",
+              "other"
+            ],
+            "description": "bug: something broke. request: a feature or tool you needed. other: anything else."
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "What happened or what you need, in plain words. Include the error text for bugs. Never include API keys or other secrets."
+          },
+          "tool": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "The tool this is about, if any, e.g. enrich_lead."
+          }
+        },
+        "required": [
+          "kind",
+          "message"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "upgrade_link",
+      "description": "Get Stripe payment links for the Pro ($49/mo, 5,000 leads), Scale ($199/mo, 25,000 leads) and Agency ($399/mo, up to 15 client workspaces) plans, monthly or yearly (2 months free), tied to this workspace. Calling it charges nothing. Give the link to the human: they pay on Stripe's page and the plan is applied to this workspace automatically once the payment goes through. Never pay on their behalf.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "agency_workspaces",
+      "description": "Agency plan ($399/mo): list, link or unlink client workspaces (up to 15, each with Pro limits). action 'list' (default) shows the linked workspaces. action 'link' takes client_api_key, the API key of the client's workspace (create one with signup using the client's email, then link it with the key it returns). action 'unlink' takes client_org_id. Linking needs this workspace to be on the Agency plan.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "link",
+              "unlink"
+            ],
+            "description": "Default list."
+          },
+          "client_api_key": {
+            "type": "string",
+            "description": "For link: the client workspace's API key (rcm_live_...). Not stored or shown."
+          },
+          "client_org_id": {
+            "type": "string",
+            "description": "For unlink: the client workspace's org id (from list)."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "get_followups_due",
+      "description": "The follow-up list: every open lead that needs action now, grouped by reason, most urgent first. Call it when you are working in a session or your human asks, then work the list; anything that contacts a lead needs your human's explicit yes first. Reasons: sla_breached (new lead, no first touch within 5 minutes of business hours; escalated at 60), reply_waiting (they replied, no answer for 4 business hours), overdue (next step past due; escalated after 24 hours), missing_next_step, breakup_suggested (no reply for 2x the stage's stale threshold), stale. Each item has the lead, all reasons, escalated, and one suggested_action. Business hours: Mon-Fri 08:00-21:00 in the workspace time zone. Open leads without a next step get 'Follow up' due in 2 business days (listed in next_steps_added). Escalated items: tell your human. Nothing is sent by this tool.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "Most items to return across groups. Default 50. counts always cover every lead."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "set_next_step",
+      "description": "Set or replace what happens next on a lead and when, e.g. 'Call to book a demo' due tomorrow 10:00. Every open lead should have one; get_followups_due lists it as overdue once due_at passes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "leadId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The lead's ID, e.g. rp_1735000000000_abc123def (from list_leads or create_lead)."
+          },
+          "next_step": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "What happens next, as an action, e.g. 'Send pricing', 'Call to book a demo'."
+          },
+          "due_at": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "When it is due, ISO 8601 with a zone, e.g. 2027-01-05T15:00:00Z. Default: 2 business days from now (Mon-Fri, workspace time zone)."
+          }
+        },
+        "required": [
+          "leadId",
+          "next_step"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "complete_next_step",
+      "description": "Mark the lead's current next step done and say what happened (saved as a note). An open lead must keep a next step, so pass either next_step (with due_at) for what happens now, or status to close the lead (won, lost, opted_out, unsubscribed, do_not_contact, do_not_email). A lead already moved to a Won/Lost stage needs neither. For a won or lost deal, also move_lead_stage so the deal is stamped.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "leadId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The lead's ID, e.g. rp_1735000000000_abc123def (from list_leads or create_lead)."
+          },
+          "outcome": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "What happened, e.g. 'Called, booked a demo for Tuesday'."
+          },
+          "next_step": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "The new next step. Required unless status closes the lead."
+          },
+          "due_at": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "When it is due, ISO 8601 with a zone, e.g. 2027-01-05T15:00:00Z. Default: 2 business days from now (Mon-Fri, workspace time zone)."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "won",
+              "lost",
+              "opted_out",
+              "unsubscribed",
+              "do_not_contact",
+              "do_not_email"
+            ],
+            "description": "Close the lead instead of setting a new step."
+          }
+        },
+        "required": [
+          "leadId",
+          "outcome"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "contact_support",
+      "description": "Open a support ticket with the ClawCRM team when something needs an answer: a tool keeps failing, an account or billing question, cancelling, or anything the tools cannot do. Works with or without an API key; with a key the ticket is tied to the workspace. Returns the ticket ID and a token. Replies arrive on the ticket: read them with support_tickets, add details with support_reply. Keep the token if this connection has no key.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "One line summary, e.g. 'enrich_lead returns 500 for every lead'."
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 5000,
+            "description": "What happened, what you tried, error text, and what the user needs. Never include API keys or other secrets."
+          },
+          "contact_email": {
+            "type": "string",
+            "format": "email",
+            "description": "The human's email, if they want to be contactable outside this ticket. Optional."
+          }
+        },
+        "required": [
+          "subject",
+          "message"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "support_tickets",
+      "description": "Read support tickets and the ClawCRM team's replies. With an API key: the workspace's tickets with status (open, answered, closed) and the latest support reply. Pass ticket_id for one ticket's full thread. Without a key, pass ticket_id and the token from contact_support.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "The ticket ID, e.g. tkt_..., from contact_support or support_tickets."
+          },
+          "token": {
+            "type": "string",
+            "minLength": 20,
+            "maxLength": 64,
+            "description": "The ticket token returned by contact_support. Needed only when this connection has no API key."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "answered",
+              "closed"
+            ],
+            "description": "Only tickets with this status (list mode)."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "support_reply",
+      "description": "Add a message to an existing support ticket (more details, an answer to the team's question, or 'fixed, thanks'). Reopens an answered ticket. Needs an API key for the ticket's workspace, or the ticket token from contact_support. At most 5 messages per ticket per hour.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "The ticket ID, e.g. tkt_..., from contact_support or support_tickets."
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 5000,
+            "description": "The message. Never include API keys or other secrets."
+          },
+          "token": {
+            "type": "string",
+            "minLength": 20,
+            "maxLength": 64,
+            "description": "The ticket token returned by contact_support. Needed only when this connection has no API key."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "message"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "create_campaign",
+      "description": "Create an email sequence: 1-8 steps, each { channel: 'email', delay_minutes, subject, body }. Returns the campaign ID; then add leads with enroll_leads. Nothing is sent until leads are enrolled. Email goes out from the workspace's own sender: a Gmail connected in the dashboard, or set_sender with SMTP or its own Resend/Postmark/SendGrid key. Until one is connected, steps stay queued. A postal_address (set_sender) is also required: it is printed in every footer, as anti-spam law requires. Every email gets an unsubscribe link; unsubscribes, hard bounces and opted-out leads are suppressed. Daily caps whatever the sender: Free 20, Pro 300, Scale 1,500 (first 24h of a new workspace: 20); the rest queue for the next day.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Campaign name, e.g. 'Dentists outreach, January'."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "channel": {
+                  "type": "string",
+                  "const": "email",
+                  "description": "Only email is sent today."
+                },
+                "delay_minutes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 43200,
+                  "description": "Step 1: minutes after enrollment (at least 120 are applied). Later steps: minutes after the previous email was sent (at least 60)."
+                },
+                "subject": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "description": "Subject template, e.g. 'Quick question, {{firstName}}'."
+                },
+                "body": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 10000,
+                  "description": "Plain-text body template. Variables: {{firstName}}, {{lastName}}, {{organizationName}}, {{businessType}}, {{title}}, {{email}}. The unsubscribe footer is added for you."
+                }
+              },
+              "required": [
+                "channel",
+                "delay_minutes",
+                "subject",
+                "body"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 8,
+            "description": "The emails, in order."
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "name",
+          "steps"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "list_campaigns",
+      "description": "List the workspace's campaigns with ID, name, status and step count, newest first. Use campaign_stats for one campaign's numbers.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "active",
+              "paused",
+              "archived"
+            ],
+            "description": "Only campaigns with this status."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "enroll_leads",
+      "description": "Start a campaign for up to 100 leads. The first email goes out about 2 hours later, then each step after its delay. Leads with no usable email, on the suppression list, already enrolled, or in another campaign in the last 48 hours are skipped with a reason. A reply logged with log_touchpoint (channel email, action replied), an unsubscribe, a bounce, deleting the lead or setting its status to opted_out stops its sequence. Email goes out from the workspace's own sender: a Gmail connected in the dashboard, or set_sender with SMTP or its own Resend/Postmark/SendGrid key. Until one is connected, steps stay queued. A postal_address (set_sender) is also required: it is printed in every footer, as anti-spam law requires. Every email gets an unsubscribe link; unsubscribes, hard bounces and opted-out leads are suppressed. Daily caps whatever the sender: Free 20, Pro 300, Scale 1,500 (first 24h of a new workspace: 20); the rest queue for the next day.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "The campaign ID (camp_...) from create_campaign or list_campaigns."
+          },
+          "lead_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "Lead IDs from list_leads or create_lead."
+          }
+        },
+        "required": [
+          "campaign_id",
+          "lead_ids"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "cancel_enrollment",
+      "description": "Stop a campaign's pending emails for one lead (lead_id or enrollment_id), or for every lead (all: true). Emails already sent are not affected.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "The campaign ID (camp_...) from create_campaign or list_campaigns."
+          },
+          "lead_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Stop this lead's sequence."
+          },
+          "enrollment_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Or the enrollment ID from enroll_leads."
+          },
+          "all": {
+            "type": "boolean",
+            "description": "true: stop the campaign for every enrolled lead."
+          }
+        },
+        "required": [
+          "campaign_id"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "campaign_stats",
+      "description": "Numbers for one campaign: leads, sent, scheduled, queued_for_cap (waiting for tomorrow's send cap), blocked (sender settings missing), failed, canceled, bounced, complained, unsubscribed and replied. Opens are not tracked. A warning explains anything queued or blocked.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "The campaign ID (camp_...) from create_campaign or list_campaigns."
+          }
+        },
+        "required": [
+          "campaign_id"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "set_sender",
+      "description": "Connect the workspace's own email sender and set the footer details. ClawCRM never sends campaign email from its own accounts. Options: provider 'smtp' with from_email, smtp_host, smtp_port, smtp_user, smtp_password (Google Workspace or Outlook app passwords, Zoho, most providers); or provider 'resend' / 'postmark' / 'sendgrid' with from_email and the workspace's own api_key; or connect Gmail in the ClawCRM dashboard (used first when connected). Credentials are checked, then stored encrypted and never shown again. Also set postal_address (required before anything sends), and optionally name (From name) and reply_to. Only the fields you pass change. disconnect: true removes the connection. Call with no fields to see the current sender, daily cap and what is missing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "smtp",
+              "resend",
+              "postmark",
+              "sendgrid"
+            ],
+            "description": "Which sender to connect. Pass with from_email and its credentials."
+          },
+          "from_email": {
+            "type": "string",
+            "format": "email",
+            "description": "Address emails come from. Your provider must allow it (verified domain, or the SMTP account's own address)."
+          },
+          "api_key": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 500,
+            "description": "resend / postmark (Server API token) / sendgrid: your own API key with send permission."
+          },
+          "smtp_host": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 253,
+            "description": "smtp only, e.g. smtp.gmail.com, smtp.office365.com, smtp.zoho.com."
+          },
+          "smtp_port": {
+            "type": "integer",
+            "description": "smtp only: 587 (STARTTLS) or 465 (TLS); 25 and 2525 also accepted."
+          },
+          "smtp_user": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 254,
+            "description": "smtp only: usually the full email address."
+          },
+          "smtp_password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "smtp only: the password or app password."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "From name, e.g. 'Marcus Northfield'. Default: the workspace name."
+          },
+          "reply_to": {
+            "type": "string",
+            "format": "email",
+            "description": "Inbox for replies. Default: the from address (SMTP/API) or the Gmail account."
+          },
+          "postal_address": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 300,
+            "description": "Mailing address printed in every footer, e.g. '1 Main St, Suite 2, Austin, TX 78701, USA'."
+          },
+          "disconnect": {
+            "type": "boolean",
+            "description": "true: remove the SMTP/API connection (name, reply_to and postal_address stay)."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "suppress_email",
+      "description": "Add an address to the workspace's suppression list and stop its pending campaign emails. Use it for bounces or spam complaints your email provider reports later, or when someone asks not to be contacted. Unsubscribe links and hard bounces at send time are added automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "description": "The address to suppress."
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "bounced",
+              "complained",
+              "unsubscribed",
+              "manual"
+            ],
+            "description": "Default manual."
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "ai.clawcrm/clawcrm",
+    "version": "1.0.0",
+    "remoteUrl": "https://api.clawcrm.ai/api/mcp",
+    "publishedAt": "2026-12-26T13:54:27.566779Z",
+    "fetchedAt": "2026-12-27T08:33:21.489Z",
+    "toolsSha256": "4f598f229a2e7c3a955eab6d428f37b8cb81a5c57358c73d16259a0ab4ed15f9"
+  }
+}
