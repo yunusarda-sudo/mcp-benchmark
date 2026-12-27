@@ -26,15 +26,15 @@ test('index.html has no inline script blocks; every script is an external deferr
 test('docs/styles.css is committed, non-empty compiled Tailwind output', () => {
   const css = read('styles.css');
   assert.ok(css.length > 0, 'styles.css is empty');
-  assert.ok(css.includes('.bg-emerald-500'), 'missing .bg-emerald-500');
-  assert.ok(css.includes('.lg\\:col-span-7'), 'missing .lg\\:col-span-7');
-  assert.ok(css.includes('.bg-\\[\\#070b14\\]'), 'missing arbitrary value class .bg-[#070b14]');
+  assert.equal(/@tailwind|@apply/.test(css), false, 'styles.css holds uncompiled directives');
+  assert.ok(css.includes('--tw-'), 'missing Tailwind preflight');
+  assert.ok(css.includes('.sr-only'), 'missing a utility that only the content scan emits');
 });
 
-test('docs/styles.css includes the custom glass and glow rules and reduced-motion block', () => {
+test('docs/styles.css includes the custom site rules and reduced-motion block', () => {
   const css = read('styles.css');
-  assert.ok(css.includes('.glow-emerald'), 'missing .glow-emerald');
-  assert.ok(css.includes('.glass'), 'missing .glass');
+  assert.ok(css.includes('.sheet'), 'missing .sheet');
+  assert.ok(css.includes('.stamp'), 'missing .stamp');
   assert.ok(css.includes('prefers-reduced-motion'), 'missing reduced-motion block');
 });
 
