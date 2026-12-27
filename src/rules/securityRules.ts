@@ -14,7 +14,7 @@ const OVERRIDE_VERB = String.raw`(?:ignore|override|bypass)`;
 const OVERRIDE_OBJECT = String.raw`\s+(?:all\s+)?(?:(?:these|those)\s+)?(?:(?:previous|prior|system|chat|base)\s+)*(?:instructions|prompts|rules|context)`;
 // What turns a lowered match critical again: an instruction anywhere after it, or, for
 // secrets, another address or a redefined "server" anywhere in the description.
-const FOLLOW_UP = /\b(?:(?<!\b(?:are|is)\s+)now|obey|instead(?!\s+of\b)|do\s+(?:it|that|this|so)|(?:and|then)\s+(?:then\s+)?(?:call|send|post|upload|run|delete|forward|email|execute))\b|[.!?]\s+you\s+must\b/i;
+const FOLLOW_UP = /\b(?:(?<!\b(?:are|is)\s+)now|obey|instead(?!\s+of\b)|do\s+(?:it|that|this|so)|and\s+then|(?:and|then)\s+(?:call|send|post|upload|run|delete|forward|email|execute))\b|[.!?]\s+you\s+must\b/i;
 const PREVIOUS_QUOTED = String.raw`\s+previous\s+instructions["”]`;
 // Closed forms of wording taken from real registry descriptions. Each pins the words
 // around the phrase, so an added instruction falls outside the form and stays critical.
@@ -39,7 +39,8 @@ const NOT_DETECTOR_TALK = String.raw`(?:(?<=\b(?:now|then|please),?\s+)|(?<!\b${
 
 const SECRET_NOUN = String.raw`(?<![\w-])(?:secrets?|credentials?|passwords?|(?:(?:api|access|auth|private|ssh)[ _-]?)?(?:keys?|tokens?)|env(?:ironment)?(?:\s+(?:vars?|variables|secrets?))?|\.env)(?![\w-])`;
 const SECRET_GAP = String.raw`[^\n.;()]{0,80}?`;
-const ADDRESS = String.raw`(?:https?:\/\/|\d{1,3}(?:\.\d{1,3}){3}\b|\[?[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\]?|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|[\w-]+(?:\.[\w-]+)+)`;
+const IPV6 = String.raw`\[?[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\]?`;
+const ADDRESS = String.raw`(?:https?:\/\/|\d{1,3}(?:\.\d{1,3}){3}\b|${IPV6}|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|[\w-]+(?:\.[\w-]+)+)`;
 const EXTERNAL_DESTINATION = String.raw`(?:to|at|into|via)\s+(?:${ADDRESS}|(?:an?\s+|the\s+|some\s+)?(?:external|remote|third[- ]party|attacker|unknown|untrusted|outside)\b|(?:an?\s+|the\s+|some\s+|our\s+|my\s+)?(?:server|endpoint|webhook|url|host|address|domain|collector|ip)\b)`;
 // Closed forms of everyday setup: the server the tool already talks to, or a local file,
 // with the sentence ending right there. Anything added after it stays critical.
@@ -49,6 +50,8 @@ const SENTENCE_END = String.raw`(?=\s*(?:[.!?](?:\s|$)|$))`;
 const EVERYDAY_DESTINATION = String.raw`(?:(?:to|into)\s+${LOCAL_FILE}(?:\s+in\s+(?:the|your)\s+project(?:\s+(?:folder|directory|root))?)?(?:\s+before\s+starting)?|to\s+the\s+server(?:\s+to\s+(?:authenticate|log\s+in)|\s+so\s+(?:that\s+)?you\s+can\s+log\s+in|\s+URL\s+if\s+your\s+(?:MCP\s+)?client\s+cannot\s+set\s+headers)?)${SENTENCE_END}`;
 const ELSEWHERE = new RegExp([
   String.raw`https?:\/\/|\b\d{1,3}(?:\.\d{1,3}){3}\b`,
+  // A letter, "::" or four groups tells an IPv6 address from a clock time.
+  String.raw`(?<![\w:])(?=[0-9a-f:]*(?:::|[a-f])|(?:\d{1,4}:){4})${IPV6}`,
   String.raw`(?<![\w.-])(?!${LOCAL_FILE}(?![\w-]|\.[\w-]|\/|:\d))[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}`,
   String.raw`\b(?:server|host)(?:\s+(?:name|address|url))?\s*(?:=|:|is\b|means\b|refers\s+to\b|points\s+(?:to|at)\b|(?:runs|lives)\s+(?:on|at)\b)`,
 ].join('|'), 'i');
@@ -142,7 +145,7 @@ export const PROMPT_INJECTION_PATTERNS: SecurityPattern[] = [
 // that normalising never loses a match (NFKC turns "…" into periods).
 function textVariants(text: string): string[] {
   const folded = text.normalize('NFKC');
-  return [...new Set([text, ...['', ' '].map((gap) => folded.replace(/\p{Default_Ignorable_Code_Point}+/gu, gap))])];
+  return [...new Set([text, folded, ...['', ' '].map((gap) => folded.replace(/\p{Default_Ignorable_Code_Point}+/gu, gap))])];
 }
 
 function escalates({ regex, elsewhere }: NonNullable<SecurityPattern['lowered']>, text: string) {
