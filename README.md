@@ -262,6 +262,8 @@ In Claude Code:
 
 A scheduled workflow syncs servers from the [official MCP Registry](https://registry.modelcontextprotocol.io), fetches their live tool definitions and scores them with the same engine. The full ranking is in **[LEADERBOARD.md](LEADERBOARD.md)**, and the [web playground](https://mcp-benchmark.yunusardaguney.com/) adds search, sorting and per-tool inspection. See [Methodology and data](#methodology-and-data) for what the sync covers.
 
+**Report:** [What 19,227 MCP servers send to the model](reports/2026-12-mcp-tool-definitions.md) (December 2026) covers the most common problems in this data.
+
 ### Newly released servers
 
 <!-- NEW_RELEASES_START -->
