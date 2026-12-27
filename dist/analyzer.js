@@ -45,7 +45,7 @@ export function analyzeToolDefinition(tool, options = {}) {
         let enumConstrainedCount = 0;
         for (const key of propKeys) {
             const prop = properties[key];
-            if (hasValidPropertyType(prop)) {
+            if (hasValidPropertyType(prop, schema)) {
                 typedCount++;
             }
             if (prop && (prop.description || prop.title)) {

@@ -105,6 +105,99 @@ test('a null branch in anyOf/oneOf does not make a parameter untyped, in both en
   }
 });
 
+const typeCodes = (engine, value, $defs) => {
+  const report = engine.analyzeToolDefinition({
+    name: 'lookup_record',
+    description: 'Look up one record by its identifier.',
+    inputSchema: {
+      type: 'object',
+      properties: { value, box: { type: 'object', description: 'Wrapper.', properties: { value } } },
+      $defs,
+      definitions: { Old: { type: 'integer' } },
+    },
+  });
+  return plain(report.diagnostics.map((d) => d.code).filter((c) => /parameter-types$/.test(c)));
+};
+const untyped = ['schema.nested-parameter-types', 'schema.parameter-types'];
+const ref = (name) => ({ $ref: `#/$defs/${name}` });
+const engines = [{ analyzeToolDefinition }, web];
+
+test('local $ref, enum and const give a parameter its type, in both engines', () => {
+  const $defs = { S: { type: 'string' }, 'a/b~c': { type: 'string' }, Chain: ref('S'), U: { anyOf: [ref('S'), { type: 'null' }] } };
+  const typed = [
+    ref('S'),
+    { $ref: '#/definitions/Old' },
+    ref('a~1b~0c'),
+    ref('Chain'),
+    ref('U'),
+    { $ref: '#/properties/box' },
+    { anyOf: [ref('S'), { type: 'null' }] },
+    { oneOf: [ref('S'), ref('Chain')] },
+    { allOf: [ref('S')] },
+    { allOf: [{ minLength: 1 }, { type: 'string' }] },
+    { enum: ['a', 1, null] },
+    { const: 0 },
+    { const: false },
+    { const: null },
+    { oneOf: [{ const: 'a' }, { const: 'b' }] },
+  ];
+  for (const engine of engines) {
+    for (const prop of typed) assert.deepEqual(typeCodes(engine, prop, $defs), [], JSON.stringify(prop));
+  }
+});
+
+test('broken, circular and remote $refs stay reported, in both engines', () => {
+  const $defs = JSON.parse(`{
+    "S": { "type": "string" }, "Bare": {}, "Self": { "$ref": "#/$defs/Self" },
+    "A": { "$ref": "#/$defs/B" }, "B": { "anyOf": [{ "$ref": "#/$defs/A" }] }
+  }`);
+  const reported = [
+    ref('Missing'),
+    ref('Bare'),
+    ref('Self'),
+    ref('A'),
+    ref('__proto__'),
+    ref('constructor'),
+    { $ref: '#/$defs/S/constructor' },
+    { $ref: 'https://example.com/schema.json#/$defs/S' },
+    { $ref: 'other.json#/$defs/S' },
+    { $ref: '#S' },
+    { $ref: 7 },
+    { ...ref('Missing'), enum: ['a'] },
+    { anyOf: [ref('S'), ref('Missing')] },
+    { allOf: [ref('Missing')] },
+    { type: 'str', enum: ['a'] },
+    { enum: [] },
+    { enum: 'a' },
+  ];
+  for (const engine of engines) {
+    for (const prop of reported) assert.deepEqual(typeCodes(engine, prop, $defs), untyped, JSON.stringify(prop));
+  }
+});
+
+test('hostile $ref graphs are bounded, in both engines', () => {
+  const branching = { L60: { type: 'string' } };
+  for (let i = 0; i < 60; i += 1) branching[`L${i}`] = { anyOf: [ref(`L${i + 1}`), ref(`L${i + 1}`)] };
+  const chain = { L100000: { type: 'string' } };
+  for (let i = 0; i < 100000; i += 1) chain[`L${i}`] = ref(`L${i + 1}`);
+  for (const engine of engines) {
+    assert.deepEqual(typeCodes(engine, ref('L0'), branching), []);
+    assert.deepEqual(typeCodes(engine, ref('L0'), chain), untyped);
+  }
+});
+
+test('auto-fix adds no type next to a $ref or an allOf, in both engines', () => {
+  const properties = {
+    a: { ...ref('S'), enum: ['x'] },
+    b: { ...ref('S'), enum: [] },
+    c: { allOf: [ref('S')], enum: [] },
+  };
+  const tool = { name: 'lookup_record', description: 'Look up one record.', inputSchema: { type: 'object', properties, $defs: { S: { type: 'string' } } } };
+  for (const fixed of [fixToolCatalog([tool]).tools, plain(web.autoFixTools([tool]).fixedTools)]) {
+    for (const prop of Object.values(fixed[0].inputSchema.properties)) assert.equal(prop.type, undefined);
+  }
+});
+
 test('web security patterns are the same expressions as the CLI patterns', () => {
   const cliPatterns = PROMPT_INJECTION_PATTERNS.map((p) => [p.code, p.regex.source, p.regex.flags, p.penalty, p.severity]);
   const webPatterns = [...web.PROMPT_INJECTION_PATTERNS].map((p) => [p.code, p.regex.source, p.regex.flags, p.penalty, p.severity]);

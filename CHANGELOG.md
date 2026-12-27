@@ -13,6 +13,7 @@ Notable changes to `mcp-benchmark`. The format is based on [Keep a Changelog](ht
 - The GitHub Action failed while installing its dependencies when used with `cmd`, `url` or `config`.
 - `--pr-comment` shows tool names, paths and messages as plain text; Markdown and HTML in them no longer render.
 - A `{"type": "null"}` branch in `anyOf`/`oneOf` no longer makes a parameter count as untyped, so scores of affected servers rise.
+- A parameter typed through a local `$ref` (also inside `anyOf`/`oneOf`/`allOf`), or listing only `enum` or `const` values, no longer counts as untyped, so scores of affected servers rise. Missing, circular and remote refs are still reported, and `--fix` adds no `type` next to a `$ref` or `allOf`.
 
 ## [1.4.0] - 2026-12-22
 

@@ -66,7 +66,7 @@ export function analyzeToolDefinition(tool: McpToolDefinition, options: Analysis
 
     for (const key of propKeys) {
       const prop = properties[key];
-      if (hasValidPropertyType(prop)) {
+      if (hasValidPropertyType(prop, schema)) {
         typedCount++;
       }
       if (prop && (prop.description || prop.title)) {

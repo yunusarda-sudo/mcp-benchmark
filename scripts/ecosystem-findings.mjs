@@ -67,7 +67,7 @@ export function countParameters(serversDir) {
       for (const property of Object.values(tool.inputSchema?.properties ?? {})) {
         total += 1;
         if (!String(property?.description ?? '').trim()) undescribed += 1;
-        if (hasValidPropertyType(property)) continue;
+        if (hasValidPropertyType(property, tool.inputSchema)) continue;
         untyped += 1;
         if (containsRef(property)) untypedWithRef += 1;
         if (property?.type === undefined && (property?.enum !== undefined || property?.const !== undefined)) untypedEnumOrConst += 1;

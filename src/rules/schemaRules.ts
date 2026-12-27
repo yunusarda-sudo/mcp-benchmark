@@ -6,13 +6,38 @@ function isNullBranch(branch: any): boolean {
   return types.length === 1 && types[0] === 'null';
 }
 
-// A null branch only makes a value nullable; the other branches carry its type.
-function hasValidBranches(branches: any[]): boolean {
-  const typed = branches.filter((branch) => !isNullBranch(branch));
-  return typed.length > 0 && typed.every(hasValidPropertyType);
+// Caps recursion through distinct refs; each is evaluated once, so branching refs cost no more.
+const MAX_REFS = 1000;
+
+// Follows a same-document JSON pointer through own properties only.
+function resolveLocalRef(ref: string, root: any): any {
+  if (!ref.startsWith('#/')) return undefined;
+  let node = root;
+  for (const token of ref.slice(2).split('/')) {
+    const key = token.replace(/~1/g, '/').replace(/~0/g, '~');
+    if (!node || typeof node !== 'object' || !Object.hasOwn(node, key)) return undefined;
+    node = node[key];
+  }
+  return node;
 }
 
-export function hasValidPropertyType(prop: any): boolean {
+function hasTypedRef(ref: string, root: unknown, refs: Map<string, boolean>): boolean {
+  let typed = refs.get(ref);
+  if (typed === undefined && refs.size < MAX_REFS) {
+    refs.set(ref, false); // met again while still open: circular
+    typed = isTyped(resolveLocalRef(ref, root), root, refs);
+    refs.set(ref, typed);
+  }
+  return typed === true;
+}
+
+// A null branch only makes a value nullable; the other branches carry its type.
+function hasValidBranches(branches: any[], root: unknown, refs: Map<string, boolean>): boolean {
+  const typed = branches.filter((branch) => !isNullBranch(branch));
+  return typed.length > 0 && typed.every((branch) => isTyped(branch, root, refs));
+}
+
+function isTyped(prop: any, root: unknown, refs: Map<string, boolean>): boolean {
   if (!prop || typeof prop !== 'object') return false;
   if (prop.type && ['string', 'number', 'integer', 'boolean', 'array', 'object'].includes(prop.type)) {
     return true;
@@ -20,13 +45,27 @@ export function hasValidPropertyType(prop: any): boolean {
   if (Array.isArray(prop.type) && prop.type.length > 0) {
     return prop.type.every((t: any) => ['string', 'number', 'integer', 'boolean', 'array', 'object', 'null'].includes(t));
   }
+  if (prop.type === undefined && typeof prop.$ref === 'string' && hasTypedRef(prop.$ref, root, refs)) {
+    return true;
+  }
   if (Array.isArray(prop.oneOf) && prop.oneOf.length > 0) {
-    return hasValidBranches(prop.oneOf);
+    return hasValidBranches(prop.oneOf, root, refs);
   }
   if (Array.isArray(prop.anyOf) && prop.anyOf.length > 0) {
-    return hasValidBranches(prop.anyOf);
+    return hasValidBranches(prop.anyOf, root, refs);
   }
-  return false;
+  // Every allOf member applies, so one typed member is enough.
+  if (Array.isArray(prop.allOf) && prop.allOf.some((member: any) => isTyped(member, root, refs))) {
+    return true;
+  }
+  if (prop.type !== undefined || prop.$ref !== undefined) return false;
+  // Without a type, the listed values carry their own.
+  return (Array.isArray(prop.enum) && prop.enum.length > 0) || prop.const !== undefined;
+}
+
+/** `root` is the tool's inputSchema, needed to follow local `$ref`s. */
+export function hasValidPropertyType(prop: any, root?: unknown): boolean {
+  return isTyped(prop, root, new Map());
 }
 
 export const rootTypeRule: RuleDefinition = {
@@ -106,7 +145,7 @@ export const propertyDetailsRule: RuleDefinition = {
       const prop = ctx.properties[key];
       const propertyPath = key.replace(/~/g, '~0').replace(/\//g, '~1');
 
-      if (hasValidPropertyType(prop)) typedCount++;
+      if (hasValidPropertyType(prop, ctx.tool.inputSchema)) typedCount++;
       if (prop && (prop.description || prop.title)) describedPropsCount++;
 
       // Boolean required in property definition
@@ -188,7 +227,7 @@ export const propertyDetailsRule: RuleDefinition = {
         for (const nKey of nestedKeys) {
           const nestedProp = prop.properties[nKey];
           const nestedPath = `${propertyPath}/properties/${nKey.replace(/~/g, '~0').replace(/\//g, '~1')}`;
-          if (!hasValidPropertyType(nestedProp)) {
+          if (!hasValidPropertyType(nestedProp, ctx.tool.inputSchema)) {
             diagnostics.push({
               code: 'schema.nested-parameter-types',
               severity: 'warning',

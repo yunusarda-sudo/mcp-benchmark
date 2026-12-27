@@ -138,21 +138,56 @@
     return types.length === 1 && types[0] === 'null';
   }
 
-  // A null branch only makes a value nullable; the other branches carry its type.
-  function hasValidBranches(branches) {
-    const typed = branches.filter((branch) => !isNullBranch(branch));
-    return typed.length > 0 && typed.every(hasValidPropertyType);
+  // Caps recursion through distinct refs; each is evaluated once, so branching refs cost no more.
+  const MAX_REFS = 1000;
+
+  // Follows a same-document JSON pointer through own properties only.
+  function resolveLocalRef(ref, root) {
+    if (!ref.startsWith('#/')) return undefined;
+    let node = root;
+    for (const token of ref.slice(2).split('/')) {
+      const key = token.replace(/~1/g, '/').replace(/~0/g, '~');
+      if (!node || typeof node !== 'object' || !Object.hasOwn(node, key)) return undefined;
+      node = node[key];
+    }
+    return node;
   }
 
-  function hasValidPropertyType(prop) {
+  function hasTypedRef(ref, root, refs) {
+    let typed = refs.get(ref);
+    if (typed === undefined && refs.size < MAX_REFS) {
+      refs.set(ref, false); // met again while still open: circular
+      typed = isTyped(resolveLocalRef(ref, root), root, refs);
+      refs.set(ref, typed);
+    }
+    return typed === true;
+  }
+
+  // A null branch only makes a value nullable; the other branches carry its type.
+  function hasValidBranches(branches, root, refs) {
+    const typed = branches.filter((branch) => !isNullBranch(branch));
+    return typed.length > 0 && typed.every((branch) => isTyped(branch, root, refs));
+  }
+
+  function isTyped(prop, root, refs) {
     if (!prop || typeof prop !== 'object') return false;
     if (prop.type && ['string', 'number', 'integer', 'boolean', 'array', 'object'].includes(prop.type)) return true;
     if (Array.isArray(prop.type) && prop.type.length > 0) {
       return prop.type.every(t => ['string', 'number', 'integer', 'boolean', 'array', 'object', 'null'].includes(t));
     }
-    if (Array.isArray(prop.oneOf) && prop.oneOf.length > 0) return hasValidBranches(prop.oneOf);
-    if (Array.isArray(prop.anyOf) && prop.anyOf.length > 0) return hasValidBranches(prop.anyOf);
-    return false;
+    if (prop.type === undefined && typeof prop.$ref === 'string' && hasTypedRef(prop.$ref, root, refs)) return true;
+    if (Array.isArray(prop.oneOf) && prop.oneOf.length > 0) return hasValidBranches(prop.oneOf, root, refs);
+    if (Array.isArray(prop.anyOf) && prop.anyOf.length > 0) return hasValidBranches(prop.anyOf, root, refs);
+    // Every allOf member applies, so one typed member is enough.
+    if (Array.isArray(prop.allOf) && prop.allOf.some((member) => isTyped(member, root, refs))) return true;
+    if (prop.type !== undefined || prop.$ref !== undefined) return false;
+    // Without a type, the listed values carry their own.
+    return (Array.isArray(prop.enum) && prop.enum.length > 0) || prop.const !== undefined;
+  }
+
+  // `root` is the tool's inputSchema, needed to follow local `$ref`s.
+  function hasValidPropertyType(prop, root) {
+    return isTyped(prop, root, new Map());
   }
 
   function estimateTokenCount(text) {
@@ -193,11 +228,11 @@
     }
   }
 
-  function checkNestedProperties(key, prop, propertyPath, report) {
+  function checkNestedProperties(schema, key, prop, propertyPath, report) {
     for (const nKey of Object.keys(prop.properties)) {
       const nestedProp = prop.properties[nKey];
       const nestedPath = `${propertyPath}/properties/${escapePointer(nKey)}`;
-      if (!hasValidPropertyType(nestedProp)) {
+      if (!hasValidPropertyType(nestedProp, schema)) {
         report('schema.nested-parameter-types', 'warning', `/inputSchema/properties/${nestedPath}`, `Nested property "${key}.${nKey}" lacks an explicit JSON primitive type`, 'Add an explicit type to the nested property.');
       }
       if (!nestedProp || (!nestedProp.description && !nestedProp.title)) {
@@ -216,7 +251,7 @@
     }
   }
 
-  function checkPropertyDetails(properties, propKeys, report) {
+  function checkPropertyDetails(schema, properties, propKeys, report) {
     let typedCount = 0;
     let describedPropsCount = 0;
 
@@ -224,7 +259,7 @@
       const prop = properties[key];
       const propertyPath = escapePointer(key);
 
-      if (hasValidPropertyType(prop)) typedCount++;
+      if (hasValidPropertyType(prop, schema)) typedCount++;
       if (prop && (prop.description || prop.title)) describedPropsCount++;
 
       if (prop && typeof prop.required === 'boolean') {
@@ -248,7 +283,7 @@
         checkDefaultValue(key, prop, propertyPath, report);
       }
       if (prop && prop.type === 'object' && prop.properties && typeof prop.properties === 'object') {
-        checkNestedProperties(key, prop, propertyPath, report);
+        checkNestedProperties(schema, key, prop, propertyPath, report);
       }
     }
 
@@ -322,7 +357,7 @@
     let constrainedCount = 0;
     for (const key of propKeys) {
       const prop = properties[key];
-      if (hasValidPropertyType(prop)) typedCount++;
+      if (hasValidPropertyType(prop, schema)) typedCount++;
       if (prop && (prop.description || prop.title)) describedCount++;
       if (prop && (Array.isArray(prop.enum) || prop.pattern || prop.minimum !== undefined || prop.maximum !== undefined)) constrainedCount++;
     }
@@ -371,7 +406,7 @@
 
     checkNaming(tool, report);
     checkRequired(schema, properties, required, validRequired, report);
-    checkPropertyDetails(properties, propKeys, report);
+    checkPropertyDetails(schema, properties, propKeys, report);
     checkOutputSchema(tool, report);
     checkDescription(desc, options, report);
     checkSecurity(desc, properties, propKeys, report);
@@ -463,7 +498,7 @@
   }
 
   function hasCompositionType(prop) {
-    return (Array.isArray(prop.oneOf) && prop.oneOf.length > 0) || (Array.isArray(prop.anyOf) && prop.anyOf.length > 0);
+    return [prop.oneOf, prop.anyOf, prop.allOf].some((list) => Array.isArray(list) && list.length > 0);
   }
 
   function fixProperties(fixed, toolName, changes) {
@@ -487,7 +522,7 @@
         removedEmptyEnum = true;
         changes.push({ toolName, action: 'remove-empty-enum', detail: `Removed empty enum array from property "${propName}"` });
       }
-      if (propVal.type === undefined && !hasCompositionType(propVal)) {
+      if (propVal.type === undefined && propVal.$ref === undefined && !hasCompositionType(propVal)) {
         if (Array.isArray(propVal.enum) && propVal.enum.length > 0) {
           propVal.type = inferTypeFromEnum(propVal.enum);
           changes.push({ toolName, action: 'infer-type-from-enum', detail: `Inferred type ${JSON.stringify(propVal.type)} for property "${propName}" from its enum values` });

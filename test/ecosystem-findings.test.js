@@ -33,9 +33,11 @@ test('countParameters counts undescribed, untyped, $ref and enum/const parameter
       e: { description: 'Mode', enum: ['on'] },
       f: { description: 'Fixed', const: null },
       g: { description: 'Typed enum', type: 'string', enum: ['on'] },
+      h: { description: 'Local ref', $ref: '#/$defs/C' },
+      i: { description: 'No values', enum: [] },
     });
-    fs.writeFileSync(path.join(dir, 's.json'), JSON.stringify({ tools: [{ inputSchema: { properties } }, {}] }));
-    assert.deepEqual(countParameters(dir), { total: 7, undescribed: 2, untyped: 5, untypedWithRef: 1, untypedEnumOrConst: 2 });
+    fs.writeFileSync(path.join(dir, 's.json'), JSON.stringify({ tools: [{ inputSchema: { properties, $defs: { C: { type: 'string' } } } }, {}] }));
+    assert.deepEqual(countParameters(dir), { total: 9, undescribed: 2, untyped: 4, untypedWithRef: 1, untypedEnumOrConst: 1 });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

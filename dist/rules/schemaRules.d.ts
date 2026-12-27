@@ -1,5 +1,6 @@
 import { RuleDefinition } from './types.js';
-export declare function hasValidPropertyType(prop: any): boolean;
+/** `root` is the tool's inputSchema, needed to follow local `$ref`s. */
+export declare function hasValidPropertyType(prop: any, root?: unknown): boolean;
 export declare const rootTypeRule: RuleDefinition;
 export declare const requiredFieldsRule: RuleDefinition;
 export declare const propertyDetailsRule: RuleDefinition;
