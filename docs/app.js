@@ -566,6 +566,21 @@
     return typeof value === 'object' && value !== null && !Array.isArray(value);
   }
 
+  // Some registry servers use empty placeholders for schemas with no parameters.
+  // Only the leaderboard and registry search use this step before strict import.
+  function normalizeRegistryTools(tools) {
+    return tools.map(tool => {
+      const schema = tool?.inputSchema;
+      if (!isRecord(schema)) return tool;
+      const emptyProperties = Array.isArray(schema.properties) && schema.properties.length === 0;
+      if (!emptyProperties && schema.required !== null) return tool;
+      const inputSchema = { ...schema };
+      if (emptyProperties) inputSchema.properties = {};
+      if (schema.required === null) inputSchema.required = [];
+      return { ...tool, inputSchema };
+    });
+  }
+
   // Keep import validation in sync with readToolFile in src/cli.ts.
   function validateTools(tools) {
     for (const [index, tool] of tools.entries()) {
@@ -748,6 +763,7 @@
     autoFixTools,
     estimateTokenEconomics,
     extractTools,
+    normalizeRegistryTools,
     replaceTools,
     gradeFromScore,
     RULES,

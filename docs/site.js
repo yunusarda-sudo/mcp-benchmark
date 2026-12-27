@@ -999,7 +999,8 @@
         const data = await res.json();
         if (!data || !Array.isArray(data.tools)) throw new Error('response has no tools array');
         switchTab('auditor');
-        loadJsonText(JSON.stringify(data.tools, null, 2), server.title || server.name, 'registry');
+        const tools = window.McpBenchmark.normalizeRegistryTools(data.tools);
+        loadJsonText(JSON.stringify(tools, null, 2), server.title || server.name, 'registry');
         showToast(`⚡ Successfully loaded ${data.tools.length} tool(s) from ${server.name}!`);
       } catch (err) {
         const reason = err && err.name === 'TimeoutError' ? 'request timed out' : (err && err.message ? err.message : 'unknown error');

@@ -103,10 +103,29 @@ test('web imports reject incomplete exports and malformed tools before scoring',
     [[{ name: 'a', description: 5 }], /Tool 1 description must be a string/],
     [{ name: 'a', inputSchema: null }, /Tool 1 inputSchema must be an object/],
     [[{ name: 'a', inputSchema: { properties: [] } }], /Tool 1 inputSchema.properties must be an object/],
+    [[{ name: 'a', inputSchema: { required: null } }], /Tool 1 inputSchema.required must be an array of strings/],
     [{ tools: [{ name: 'a', inputSchema: { required: [1] } }] }, /Tool 1 inputSchema.required must be an array of strings/],
   ]) {
     assert.throws(() => web.extractTools(raw), message, JSON.stringify(raw));
   }
+});
+
+test('registry imports normalize empty schema fields without changing raw tool definitions', () => {
+  const raw = [
+    { name: 'empty', inputSchema: { type: 'object', properties: [], additionalProperties: false } },
+    { name: 'optional', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: null } },
+    { name: 'valid', inputSchema: { type: 'object', required: ['id'] } },
+  ];
+  const original = plain(raw);
+  const normalized = web.normalizeRegistryTools(raw);
+  assert.deepEqual(plain(web.extractTools(normalized)), [
+    { name: 'empty', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+    { name: 'optional', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: [] } },
+    original[2],
+  ]);
+  assert.deepEqual(raw, original);
+  const malformed = [{ name: 'bad', inputSchema: { properties: ['id'] } }];
+  assert.throws(() => web.extractTools(web.normalizeRegistryTools(malformed)), /properties must be an object/);
 });
 
 test('replaceTools puts fixed tools back into the original wrapper shape', () => {
