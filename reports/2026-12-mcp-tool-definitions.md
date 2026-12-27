@@ -1,8 +1,8 @@
 # What 19,227 MCP servers send to the model
 
-*Data: 27 December 2026. Scored with `mcp-benchmark` 1.4.0 plus the union-type fix listed under Unreleased in the [changelog](../CHANGELOG.md).*
+*Data: 27 December 2026. Scored with `mcp-benchmark` 1.4.0 plus the union-type fix first released after 1.4.0 ([changelog](../CHANGELOG.md)).*
 
-> **Correction, 28 December 2026.** An earlier version of this report counted optional parameters written as `anyOf` or `oneOf` with a `null` branch as having no type. It said 1,737 servers (9.0%) had missing parameter types; the correct figure is 653 (3.4%). The share of servers with no findings and the share graded A or A+ rose with it. The published 1.4.0 package still has this bug.
+> **Correction, 28 December 2026.** An earlier version of this report counted parameters written as `anyOf` or `oneOf` with a `null` branch as having no type. It said 1,737 servers (9.0%) had missing parameter types; the correct figure is 653 (3.4%). The share of servers with no findings and the share graded A or A+ rose with it. The published 1.4.0 package has this bug.
 
 Every MCP tool definition is sent to the model as context. We scored the live `tools/list` output of 19,227 public servers, 230,875 tools in total, to see what most often goes wrong.
 
@@ -52,13 +52,13 @@ npx mcp-benchmark -f tools.json --fix   # previews mechanical fixes
 - **It is a sample.** It covers servers in the official MCP Registry with a remote endpoint that needs no authentication. Servers distributed only as packages are not included.
 - **It leans towards new servers.** The sync probes the newest entries first. The listed versions were published between 4 November and 27 December 2026.
 - **It allows up to three servers per operator.** 720 servers share an identical tool list with at least one other server.
-- **Some schemas count as untyped although they constrain the value.** The rule looks for an explicit `type`. Of the 3,211 top-level parameters that still fail it, 1,228 use a `$ref`, which the rule does not follow, and 749 declare only `enum` or `const` values.
+- **Some schemas count as untyped although they constrain the value.** The rule looks for an explicit `type`. Of the 3,211 top-level parameters that still fail it, 1,232 contain a `$ref` at any depth (the rule does not follow references) and 749 have `enum` or `const` but no `type`.
 - **The thresholds are ours.** The 400-character limit is a rule in this tool, not part of the MCP specification. We did not measure how these findings affect model accuracy.
 - **Grades do not separate servers well.** 76.5% get an A or A+, so the individual findings say more than the grade.
 
 ## Reproduce it
 
-The numbers come from the registry data in commit [`15babcc5`](https://github.com/yunusarda-sudo/mcp-benchmark/tree/15babcc579e292dec3148a97e861c54ddeaaafb6/registry/servers). From a clone of this repository, on a commit that has both the script and the union-type fix (this version of the report or later):
+The numbers come from the registry data in commit [`15babcc5`](https://github.com/yunusarda-sudo/mcp-benchmark/tree/15babcc579e292dec3148a97e861c54ddeaaafb6/registry/servers). From a clone of this repository, check out the commit that last changed this file, then run:
 
 ```bash
 npm ci && npm run build
