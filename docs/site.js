@@ -175,6 +175,8 @@
         renderScorecard(result);
         renderSourceStatus(tools.length);
       } catch (err) {
+        resetScorecard();
+        document.getElementById('char-count').textContent = '0 tools';
         jsonError.textContent = err.message;
         sourceStatus.replaceChildren(el('span', 'text-rose-400', `Can't read this JSON: ${err.message}`));
         if (!editorDrawer.open) editorDrawer.open = true;

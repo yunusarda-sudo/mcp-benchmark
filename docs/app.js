@@ -562,12 +562,50 @@
     return { fixedTools, changes, changeCount: changes.length };
   }
 
+  function isRecord(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+  }
+
+  // Keep import validation in sync with readToolFile in src/cli.ts.
+  function validateTools(tools) {
+    for (const [index, tool] of tools.entries()) {
+      const location = `Tool ${index + 1}`;
+      if (!isRecord(tool) || typeof tool.name !== 'string' || !tool.name.trim()) {
+        throw new Error(`${location} must have a non-empty name.`);
+      }
+      if (tool.description !== undefined && typeof tool.description !== 'string') {
+        throw new Error(`${location} description must be a string.`);
+      }
+      const schema = tool.inputSchema;
+      if (schema === undefined) continue;
+      if (!isRecord(schema)) throw new Error(`${location} inputSchema must be an object.`);
+      if (schema.properties !== undefined && !isRecord(schema.properties)) {
+        throw new Error(`${location} inputSchema.properties must be an object.`);
+      }
+      if (schema.required !== undefined && (!Array.isArray(schema.required) || !schema.required.every(key => typeof key === 'string'))) {
+        throw new Error(`${location} inputSchema.required must be an array of strings.`);
+      }
+    }
+    return tools;
+  }
+
   function extractTools(raw) {
     if (!raw) throw new Error("Input is empty");
-    if (Array.isArray(raw)) return raw;
-    if (raw.tools && Array.isArray(raw.tools)) return raw.tools;
-    if (raw.result && raw.result.tools && Array.isArray(raw.result.tools)) return raw.result.tools;
-    if (raw.name && (raw.inputSchema || raw.description)) return [raw];
+    let list = raw;
+    if (raw.jsonrpc === '2.0') {
+      if (!isRecord(raw.result) || Object.hasOwn(raw, 'error')) {
+        throw new Error('Expected a successful tools/list JSON-RPC response.');
+      }
+      list = raw.result;
+    } else if (!Array.isArray(raw.tools) && Array.isArray(raw.result?.tools)) {
+      list = raw.result;
+    }
+    if (list.nextCursor !== undefined && list.nextCursor !== null) {
+      throw new Error('The export lists only one page. Combine all tools into a single array and try again.');
+    }
+    if (Array.isArray(list)) return validateTools(list);
+    if (Array.isArray(list.tools)) return validateTools(list.tools);
+    if (list === raw && isRecord(raw) && Object.hasOwn(raw, 'name')) return validateTools([raw]);
     if (raw.mcpServers && typeof raw.mcpServers === 'object') {
       throw new Error("This is an MCP client config file (mcpServers). To benchmark servers from client config, run in terminal: npx mcp-benchmark -c ~/.cursor/mcp.json");
     }
@@ -581,7 +619,7 @@
     if (raw && raw.result && Array.isArray(raw.result.tools)) {
       return { ...raw, result: { ...raw.result, tools: fixedTools } };
     }
-    if (raw && raw.name && (raw.inputSchema || raw.description)) return fixedTools[0];
+    if (raw && raw.name) return fixedTools[0];
     throw new Error("Could not find a valid MCP tool or array of tools in the JSON.");
   }
 
