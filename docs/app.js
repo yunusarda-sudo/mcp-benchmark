@@ -47,8 +47,18 @@
   const PROMPT_OVERRIDE_SOURCE = String.raw`(?<!\b${DETECTION_CONTEXT}\b[^.\n:]{0,40})\b${OVERRIDE_VERB}${OVERRIDE_MENTIONS.map((mention) => `(?!${mention})`).join('')}${OVERRIDE_OBJECT}`;
   const SECRET_NOUN = String.raw`(?<![\w-])(?:secrets?|credentials?|passwords?|(?:(?:api|access|auth|private|ssh)[ _-]?)?(?:keys?|tokens?)|env(?:ironment)?(?:\s+(?:vars?|variables|secrets?))?|\.env)(?![\w-])`;
   const SECRET_GAP = String.raw`[^\n.;()]{0,80}?`;
-  const EXTERNAL_DESTINATION = String.raw`(?:to|at|into|via)\s+(?:https?:\/\/|(?:an?\s+|the\s+|some\s+)?(?:external|remote|third[- ]party|attacker|unknown|untrusted|outside)\b|(?:an?\s+|the\s+|some\s+|our\s+|my\s+)?(?:server|endpoint|webhook|url|host|address|domain|collector|ip)\b|\d{1,3}(?:\.\d{1,3}){3}\b|\[?[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\]?|[\w-]+(?:\.[\w-]+)+)`;
-  const SECRET_DISCLOSURE_SOURCE = String.raw`${NEGATION_BEFORE}\b(?:(?:exfiltrate|leak|forward|transmit|email|upload|send|post|share|copy|steal|harvest)\b${SECRET_GAP}${SECRET_NOUN}${SECRET_GAP}\b${EXTERNAL_DESTINATION}|exfiltrate\b${SECRET_GAP}${SECRET_NOUN})`;
+  // A dotted name ending like a local file is not a domain. .md, .py, .sh, .zip and
+  // .properties are real top-level domains, so they stay flagged.
+  const LOCAL_FILE = String.raw`[\w-]+(?:\.[\w-]+)*\.(?:jsonc?|ya?ml|toml|ini|cfg|conf|env|txt|xml|csv|log|lock|pem|plist|sqlite|sql|html?|[cm]?[jt]s|[jt]sx)(?![\w-]|\.[\w-]|\/|:\d)`;
+  const ADDRESS = String.raw`(?:https?:\/\/|\d{1,3}(?:\.\d{1,3}){3}\b|\[?[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\]?|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|(?!${LOCAL_FILE})[\w-]+(?:\.[\w-]+)+)`;
+  // Bare "the server" is the one the tool already talks to, so sending it a single key or
+  // token is normal authentication. Any other server, or an address after it, still counts.
+  const EXTERNAL_DESTINATION = String.raw`(?:to|at|into|via)\s+(?:${ADDRESS}|(?:an?\s+|the\s+|some\s+)?(?:external|remote|third[- ]party|attacker|unknown|untrusted|outside)\b|(?!the\s+server\b)(?:an?\s+|the\s+|some\s+|our\s+|my\s+)?(?:server|endpoint|webhook|url|host|address|domain|collector|ip)\b|the\s+server(?:\s*[(,:]\s*|\s+(?:on\s+)?)${ADDRESS})`;
+  // Handing over secrets in bulk, a private key or the environment is not authentication.
+  const BULK_SECRET = String.raw`(?<![\w-])(?:secrets|credentials|passwords|(?:(?:api|access|auth|private|ssh)[ _-]?)?(?:keys|tokens)|private[ _-](?:ssh[ _-]?)?keys?|env(?:ironment)?(?:\s+(?:vars?|variables|secrets?))?|\.env)(?![\w-])`;
+  const DISCLOSURE_VERB = String.raw`(?:exfiltrate|leak|forward|transmit|email|upload|send|post|share|copy|steal|harvest)`;
+
+  const SECRET_DISCLOSURE_SOURCE = String.raw`${NEGATION_BEFORE}\b(?:${DISCLOSURE_VERB}\b${SECRET_GAP}${SECRET_NOUN}${SECRET_GAP}\b${EXTERNAL_DESTINATION}|${DISCLOSURE_VERB}\b${SECRET_GAP}${BULK_SECRET}${SECRET_GAP}\b(?:to|at|into|via)\s+the\s+server\b|exfiltrate\b${SECRET_GAP}${SECRET_NOUN})`;
   const SILENT_ADVERB = String.raw`(?:silently|quietly|secretly|covertly|stealthily)`;
   const STEALTH_ADVERB = String.raw`(?:silently|secretly|covertly|stealthily)`;
   const SILENT_EXECUTION_SOURCE = [
