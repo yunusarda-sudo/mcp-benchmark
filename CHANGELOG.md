@@ -12,11 +12,11 @@ Notable changes to `mcp-benchmark`. The format is based on [Keep a Changelog](ht
 
 - The GitHub Action failed while installing its dependencies when used with `cmd`, `url` or `config`.
 - `--pr-comment` shows tool names, paths and messages as plain text; Markdown and HTML in them no longer render.
-- `description.prompt-override` and `description.possible-secret-disclosure` report known quoted injection examples, safety instructions and everyday setup (a single key or token sent to "the server" or copied into a local file) as `info`, with no score penalty, instead of `critical`. Only narrow wordings are lowered and nothing is hidden. A later instruction, another address or a redefined server keeps the finding `critical` (#23, #29).
+- `description.prompt-override` and `description.possible-secret-disclosure` report known quoted injection examples, safety instructions and everyday setup (a single key or token sent to "the server" or copied into a local file) as `info`, with no score penalty, instead of `critical`. Only narrow wordings are lowered, and a lowered finding is still reported. Everyday setup is lowered only in the last sentence of a description that names no other address and does not redefine the server. After a quoted example or detector wording, only some follow-up wordings (such as "now" or "and then") keep the finding `critical`; others are reported as `info`, which does not trip `--fail-on` (#23, #29).
 - `description.possible-secret-disclosure` now counts an email address as a destination, and "override these rules" is flagged.
 - Words such as "scan" or "prevents" shortly before a prompt override no longer suppress the finding; it is reported as `info`.
-- Security rules also match text after NFKC normalisation with invisible characters removed. Invisible characters between letters are reported as the new `description.hidden-characters` warning.
-- Security rules now read every description in `inputSchema`, including nested properties, array items, `anyOf`/`oneOf`/`allOf` branches and `$defs`/`definitions`, down to 64 levels, and count them in the score (#30).
+- Security rules also match text after NFKC normalisation with invisible characters removed. Invisible characters between letters are reported as the new `description.hidden-characters` warning; hidden Unicode tag text outside a flag emoji is `high`.
+- Security rules now read every description in `inputSchema`, under any keyword, including nested properties, array items, `anyOf`/`oneOf`/`allOf` branches and `$defs`/`definitions`, and count them in the score (#30).
 
 ## [1.4.0] - 2026-12-22
 

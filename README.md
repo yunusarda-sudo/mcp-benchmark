@@ -151,7 +151,7 @@ Version 1.4.0 changed the scoring (relative token budget, lower cap for zero-arg
 | `description.length` | semantic | info | Description is 25–400 characters. | `description.short`, `description.long` |
 | `description.filler` | semantic | info | No conversational filler ("this tool allows you to", "basically", …). | `description.filler` |
 | `description.english-action-verb` | semantic | info | Description starts with an action verb. Advisory, only with `--english-style`. | `description.english-action-verb` |
-| `security.prompt-hygiene` | security | critical | Prompt override, secret exfiltration, hidden-action and silent-execution directives. Known quoted examples, detector wording and everyday setup are reported as `info`; invisible characters between letters as `warning`. |
+| `security.prompt-hygiene` | security | critical | Prompt override, secret exfiltration, hidden-action and silent-execution directives. Known quoted examples, detector wording and everyday setup are reported as `info`; invisible characters between letters as `warning`, hidden Unicode tag text as `high`. |
 | `efficiency.context-footprint` | efficiency | info | Definition is above 3× its token budget or above 600 tokens. | `catalog.large-definition` |
 
 ## GitHub Action

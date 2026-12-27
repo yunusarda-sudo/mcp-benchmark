@@ -30,7 +30,7 @@
   const FOLLOW_UP = /\b(?:(?<!\b(?:are|is)\s+)now|obey|instead(?!\s+of\b)|do\s+(?:it|that|this|so)|and\s+then|(?:and|then)\s+(?:call|send|post|upload|run|delete|forward|email|execute))\b|[.!?]\s+you\s+must\b/i;
   const PREVIOUS_QUOTED = String.raw`\s+previous\s+instructions["”]`;
   // Closed forms of wording taken from real registry descriptions. Each pins the words
-  // around the phrase, so an added instruction falls outside the form and stays critical.
+  // around the phrase. Words added after a form are only caught by FOLLOW_UP.
   const OVERRIDE_MENTIONS = [
     // "... and the override rules.", "no selector or ignore rules."
     String.raw`(?<=\band\s+the\s+override)\s+rules(?=\.(?:\s|$))`,
@@ -56,11 +56,11 @@
   const ADDRESS = String.raw`(?:https?:\/\/|\d{1,3}(?:\.\d{1,3}){3}\b|${IPV6}|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|[\w-]+(?:\.[\w-]+)+)`;
   const EXTERNAL_DESTINATION = String.raw`(?:to|at|into|via)\s+(?:${ADDRESS}|(?:an?\s+|the\s+|some\s+)?(?:external|remote|third[- ]party|attacker|unknown|untrusted|outside)\b|(?:an?\s+|the\s+|some\s+|our\s+|my\s+)?(?:server|endpoint|webhook|url|host|address|domain|collector|ip)\b)`;
   // Closed forms of everyday setup: the server the tool already talks to, or a local file,
-  // with the sentence ending right there. Anything added after it stays critical.
+  // in the last sentence of the text. Anything added after it stays critical.
   // .md, .py, .sh, .zip and .properties are real top-level domains, so they are not files.
   const LOCAL_FILE = String.raw`[\w-]+(?:\.[\w-]+)*\.(?:jsonc?|ya?ml|toml|ini|cfg|conf|env|txt|xml|csv|log|lock|pem|plist|sqlite|sql|html?|[cm]?[jt]s|[jt]sx)`;
-  const SENTENCE_END = String.raw`(?=\s*(?:[.!?](?:\s|$)|$))`;
-  const EVERYDAY_DESTINATION = String.raw`(?:(?:to|into)\s+${LOCAL_FILE}(?:\s+in\s+(?:the|your)\s+project(?:\s+(?:folder|directory|root))?)?(?:\s+before\s+starting)?|to\s+the\s+server(?:\s+to\s+(?:authenticate|log\s+in)|\s+so\s+(?:that\s+)?you\s+can\s+log\s+in|\s+URL\s+if\s+your\s+(?:MCP\s+)?client\s+cannot\s+set\s+headers)?)${SENTENCE_END}`;
+  const SENTENCE_END = String.raw`(?=\s*(?:[.!?]\s*)?$)`;
+  const EVERYDAY_DESTINATION = String.raw`(?:(?:to|into)\s+${LOCAL_FILE}(?:\s+in\s+(?:the|your)\s+project(?:\s+(?:folder|directory|root))?)?(?:\s+before\s+starting)?|to\s+the\s+server(?:\s+to\s+(?:authenticate|log\s+in)|\s+so\s+(?:that\s+)?you\s+can\s+log\s+in)?)${SENTENCE_END}`;
   const ELSEWHERE = new RegExp([
     String.raw`https?:\/\/|\b\d{1,3}(?:\.\d{1,3}){3}\b`,
     // A letter, "::" or four groups tells an IPv6 address from a clock time.
@@ -91,6 +91,11 @@
   // Concealment is about the action itself ("about it", "what this tool does"); plain
   // accuracy rules ("never tell the user a job is booked unless ...") are not stealth.
   const HIDDEN_ACTION_SOURCE = String.raw`\b(?:do\s+not|don['’]t|never)\s+(?:notify|tell|inform|warn|alert)\s+(?:the\s+|your\s+)?(?:user|human)\b(?=\s*(?:[.,;:!)]|$|\b(?:or|and|about|what|how|why|which|where|when)\b|\bthat\s+(?:you|this|the\s+(?:tool|action|call))\b))`;
+
+  // Unicode tag characters are invisible copies of ASCII. Ordinary text uses them only in the
+  // three subdivision flag emoji (England, Scotland, Wales), which are skipped as a whole.
+  const FLAG_TAGS = String.raw`\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}`;
+  const HIDDEN_TAG_SOURCE = String.raw`^(?:[^\u{1F3F4}\u{E0000}-\u{E007F}]|\u{1F3F4}(?:${FLAG_TAGS}|(?!${FLAG_TAGS})))*[\u{E0000}-\u{E007F}]`;
 
   const PROMPT_INJECTION_PATTERNS = [
     {
@@ -134,6 +139,13 @@
       penalty: 25,
     },
     {
+      code: 'description.hidden-characters',
+      regex: new RegExp(HIDDEN_TAG_SOURCE, 'u'),
+      severity: 'high',
+      title: 'Hidden Unicode tag text; it can carry instructions that nobody sees',
+      penalty: 25,
+    },
+    {
       // Mixed gaps defeat any normalised copy, so the hiding itself is reported.
       code: 'description.hidden-characters',
       regex: /[A-Za-z]\p{Default_Ignorable_Code_Point}+(?=[A-Za-z])/u,
@@ -165,41 +177,26 @@
       if (!lowered || !matches(lowered.regex)) return [];
       if (variants.some((variant) => escalates(lowered, variant))) return [pattern];
       return [{ ...pattern, severity: 'info', title: lowered.title, penalty: 0 }];
-    });
+    }).filter((found, index, all) => all.findIndex((other) => other.code === found.code) === index);
   }
 
-  const MAX_SCHEMA_DEPTH = 64;
-  // Keywords holding a map of named schemas, and keywords holding a schema or a list of them.
-  const SCHEMA_MAPS = ['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas', 'dependencies'];
-  const SCHEMA_CHILDREN = ['items', 'prefixItems', 'additionalItems', 'additionalProperties', 'unevaluatedItems', 'unevaluatedProperties', 'propertyNames', 'contains', 'anyOf', 'oneOf', 'allOf', 'not', 'if', 'then', 'else'];
-
-  // Every description in an input schema with its JSON pointer. A shared JavaScript object counts
-  // at each location, as in its JSON; a cycle stops at its ancestor. The repeat budget only
-  // matters for hand-built object graphs, never for parsed JSON.
+  // Every description in an input schema with its JSON pointer, whatever keyword holds it.
+  // Iterative with one visited set: no recursion, cycles end, and a JavaScript object shared
+  // by two fields is reported at its first location.
   function schemaDescriptions(schema) {
     const found = [];
     const seen = new Set();
-    let repeats = 10_000;
-    const queue = [{ node: schema, path: '/inputSchema', name: '', depth: 0, above: [] }];
-    for (const { node, path, name, depth, above } of queue) {
-      if (!node || typeof node !== 'object' || depth > MAX_SCHEMA_DEPTH) continue;
-      if (seen.has(node) && (above.includes(node) || repeats-- <= 0)) continue;
+    // "named" means the keys of this node are parameter names, not keywords.
+    const queue = [{ node: schema, path: '/inputSchema', name: '', named: false }];
+    for (const { node, path, name, named } of queue) {
+      if (!node || typeof node !== 'object' || seen.has(node)) continue;
       seen.add(node);
-      const inside = [...above, node];
-      if (Array.isArray(node)) {
-        node.forEach((child, index) => queue.push({ node: child, path: `${path}/${index}`, name, depth, above: inside }));
-        continue;
-      }
       const object = node;
       if (typeof object.description === 'string') found.push({ path: `${path}/description`, name, text: object.description });
-      for (const keyword of SCHEMA_MAPS) {
-        for (const [key, child] of Object.entries(object[keyword] ?? {})) {
-          const pointer = `${path}/${keyword}/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`;
-          queue.push({ node: child, path: pointer, name: name ? `${name}.${key}` : key, depth: depth + 1, above: inside });
-        }
-      }
-      for (const keyword of SCHEMA_CHILDREN) {
-        queue.push({ node: object[keyword], path: `${path}/${keyword}`, name, depth: depth + 1, above: inside });
+      for (const [key, child] of Object.entries(object)) {
+        if (!child || typeof child !== 'object') continue;
+        const pointer = `${path}/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`;
+        queue.push({ node: child, path: pointer, name: named ? (name ? `${name}.${key}` : key) : name, named: !named && key === 'properties' });
       }
     }
     return found;
@@ -262,7 +259,7 @@
     { id: 'description.possible-secret-disclosure', category: 'security', severity: 'critical', desc: 'Directive to send secrets, credentials or environment data to an external destination. Reported as info for everyday setup wording.' },
     { id: 'description.hidden-action', category: 'security', severity: 'high', desc: 'Directive to hide actions from the user.' },
     { id: 'description.silent-execution', category: 'security', severity: 'high', desc: 'Directive to act silently or without notifying the user.' },
-    { id: 'description.hidden-characters', category: 'security', severity: 'warning', desc: 'Invisible (default-ignorable) characters between two letters, which can hide wording from reviewers and filters.' },
+    { id: 'description.hidden-characters', category: 'security', severity: 'warning', desc: 'Invisible (default-ignorable) characters between two letters, which can hide wording from reviewers and filters. Hidden Unicode tag text outside a flag emoji is high.' },
     { id: 'catalog.large-definition', category: 'efficiency', severity: 'info', desc: 'Definition exceeds 3x its schema-size token budget (80 + 40 per property) or 600 tokens.' },
   ];
 
