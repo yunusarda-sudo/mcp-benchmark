@@ -96,7 +96,7 @@ test('a null branch in anyOf/oneOf does not make a parameter untyped, in both en
   for (const engine of [{ analyzeToolDefinition }, web]) {
     for (const key of ['anyOf', 'oneOf']) {
       assert.deepEqual(audit(engine, described({ [key]: [string, nil] })), typed, `${key}: nullable string`);
-      for (const branches of [[nil, {}], [nil], [string, {}]]) {
+      for (const branches of [[nil, {}], [nil], [string, {}], [{ type: ['null'] }, nil]]) {
         const result = audit(engine, described({ [key]: branches }));
         assert.deepEqual(result.codes, ['schema.nested-parameter-types', 'schema.parameter-types'], `${key}: ${JSON.stringify(branches)}`);
         assert.ok(result.strictness < typed.strictness, `${key}: ${JSON.stringify(branches)} scores lower`);

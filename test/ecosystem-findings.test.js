@@ -24,12 +24,18 @@ test('summarizeFindings counts each code once per tool and once per server', () 
   assert.deepEqual(summary.grades, { A: 2, B: 1 });
 });
 
-test('countParameters treats missing and blank descriptions as undescribed', () => {
+test('countParameters counts undescribed, untyped, $ref and enum/const parameters', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'findings-'));
   try {
     const properties = { a: { description: 'City name' }, b: { type: 'string' }, c: { description: '  ' } };
+    Object.assign(properties, {
+      d: { description: 'Deep ref', anyOf: [{ items: { $ref: '#/x' } }, { type: 'null' }] },
+      e: { description: 'Mode', enum: ['on'] },
+      f: { description: 'Fixed', const: null },
+      g: { description: 'Typed enum', type: 'string', enum: ['on'] },
+    });
     fs.writeFileSync(path.join(dir, 's.json'), JSON.stringify({ tools: [{ inputSchema: { properties } }, {}] }));
-    assert.deepEqual(countParameters(dir), { total: 3, undescribed: 2 });
+    assert.deepEqual(countParameters(dir), { total: 7, undescribed: 2, untyped: 5, untypedWithRef: 1, untypedEnumOrConst: 2 });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

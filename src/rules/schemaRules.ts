@@ -1,9 +1,14 @@
 import { RuleDefinition, RuleContext } from './types.js';
 import { ToolDiagnostic } from '../types.js';
 
-// A {"type": "null"} branch only makes a value nullable; the other branches carry its type.
+function isNullBranch(branch: any): boolean {
+  const types = [branch?.type].flat();
+  return types.length === 1 && types[0] === 'null';
+}
+
+// A null branch only makes a value nullable; the other branches carry its type.
 function hasValidBranches(branches: any[]): boolean {
-  const typed = branches.filter((branch) => branch?.type !== 'null');
+  const typed = branches.filter((branch) => !isNullBranch(branch));
   return typed.length > 0 && typed.every(hasValidPropertyType);
 }
 

@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { benchmarkRegistry } from '../dist/index.js';
+import { benchmarkRegistry, hasValidPropertyType } from '../dist/index.js';
 
 const DEFAULT_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'registry', 'servers');
 
@@ -50,19 +50,31 @@ export function summarizeFindings(results) {
   };
 }
 
+const containsRef = (schema) =>
+  typeof schema === 'object' && schema !== null && (Object.hasOwn(schema, '$ref') || Object.values(schema).some(containsRef));
+
+// Top-level parameters only. "untyped" is what the type rule rejects; the last two counts are subsets of it:
+// a $ref at any depth, and enum or const on the parameter itself without a type.
 export function countParameters(serversDir) {
   let total = 0;
   let undescribed = 0;
+  let untyped = 0;
+  let untypedWithRef = 0;
+  let untypedEnumOrConst = 0;
   for (const file of fs.readdirSync(serversDir).filter((f) => f.endsWith('.json'))) {
     const { tools = [] } = JSON.parse(fs.readFileSync(path.join(serversDir, file), 'utf8'));
     for (const tool of tools) {
       for (const property of Object.values(tool.inputSchema?.properties ?? {})) {
         total += 1;
         if (!String(property?.description ?? '').trim()) undescribed += 1;
+        if (hasValidPropertyType(property)) continue;
+        untyped += 1;
+        if (containsRef(property)) untypedWithRef += 1;
+        if (property?.type === undefined && (property?.enum !== undefined || property?.const !== undefined)) untypedEnumOrConst += 1;
       }
     }
   }
-  return { total, undescribed };
+  return { total, undescribed, untyped, untypedWithRef, untypedEnumOrConst };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
