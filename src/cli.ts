@@ -568,7 +568,12 @@ async function run() {
     const totalTokens = results.reduce((acc, r) => acc + r.totalTokens, 0);
     const totalTools = results.reduce((acc, r) => acc + r.toolsAnalyzed, 0);
     const costReport = estimateTokenEconomics(totalTokens, totalTools);
-    console.log('\n' + formatTokenEconomicsMarkdown(costReport));
+    const formattedCostReport = formatTokenEconomicsMarkdown(costReport);
+    if (options.json) {
+      console.error(formattedCostReport);
+    } else {
+      console.log('\n' + formattedCostReport);
+    }
   }
 
   if (options['pr-comment'] !== undefined) {

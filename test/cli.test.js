@@ -45,6 +45,15 @@ test('reports the same tool scores from a bare array, tools object, and JSON-RPC
   assert.deepEqual(reports, [reports[0], reports[0], reports[0]]);
 });
 
+test('--json --cost keeps stdout as parseable JSON and writes costs to stderr', () => {
+  const result = run(['-f', sample, '--json', '--cost']);
+
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report[0].toolsAnalyzed, sampleTools.length);
+  assert.match(result.stderr, /Context Window Token Economics/);
+});
+
 test('invalid options fail without scoring bundled fixtures', () => {
   for (const args of [
     ['--file'], ['--fiel', sample], ['--fail-under', 'abc'], ['--fail-under', '3.5'],
