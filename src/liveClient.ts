@@ -39,8 +39,9 @@ async function listAllTools(client: Client): Promise<McpToolDefinition[]> {
     for (const tool of page.tools) {
       assertToolDefinition(tool, tools.length);
       // A well-formed tool keeps the SDK's parsed shape, so unknown fields do not change its token count.
+      // Its inputSchema stays raw: the SDK drops a parameter named __proto__, hiding its text from the rules.
       const parsed = ToolSchema.safeParse(tool);
-      tools.push(parsed.success ? parsed.data : tool);
+      tools.push(parsed.success ? { ...parsed.data, inputSchema: tool.inputSchema } : tool);
     }
     if (page.nextCursor !== undefined && typeof page.nextCursor !== 'string') {
       throw new Error('MCP server returned a non-string tools/list cursor.');
