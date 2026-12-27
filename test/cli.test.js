@@ -212,3 +212,12 @@ test('a gate fails when any configured server could not be loaded', (t) => {
   assert.match(ungated.stderr, /Could not load server "broken"/);
   assert.equal(JSON.parse(ungated.stdout).length, 1);
 });
+
+test('a tool definition nested too deeply to serialize is named in a one-line error', (t) => {
+  const file = path.join(workspace(t), 'tools.json');
+  const depth = 100_000;
+  writeFileSync(file, `[{"name":"deep","inputSchema":${'{"not":'.repeat(depth)}{}${'}'.repeat(depth)}}]`);
+  const result = run(['-f', file]);
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr, 'Error: Tool 1 is too deeply nested to analyze.\n');
+});

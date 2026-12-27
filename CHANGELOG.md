@@ -11,6 +11,7 @@ Notable changes to `mcp-benchmark`. The format is based on [Keep a Changelog](ht
 ### Fixed
 
 - `--config` exits with code 1 when no server is benchmarked, and writes no report, badge or PR comment for that run. With `--fail-under` or `--fail-on`, it also exits with code 1 when any server fails to load ([#26](https://github.com/yunusarda-sudo/mcp-benchmark/issues/26)).
+- A live server with a tool that has no `inputSchema.type` is benchmarked and the tool gets the `schema.root-type` finding, instead of the whole tool list failing with a validator dump. Other malformed tools fail with a one-line error naming the tool and field ([#31](https://github.com/yunusarda-sudo/mcp-benchmark/issues/31)).
 - The GitHub Action failed while installing its dependencies when used with `cmd`, `url` or `config`.
 - `--pr-comment` shows tool names, paths and messages as plain text; Markdown and HTML in them no longer render.
 

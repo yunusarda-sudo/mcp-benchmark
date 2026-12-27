@@ -2,6 +2,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport, getDefaultEnvironment } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransport, StreamableHTTPError, } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { ResultSchema, ToolSchema } from '@modelcontextprotocol/sdk/types.js';
+import { assertToolDefinition } from './toolDefinition.js';
 import { VERSION } from './version.js';
 const CLIENT_INFO = { name: 'mcp-benchmark', version: VERSION };
 const SESSION_CLOSE_TIMEOUT_MS = 2000;
@@ -19,9 +21,19 @@ async function listAllTools(client) {
     const seenCursors = new Set();
     let cursor;
     do {
-        const page = await client.listTools(cursor === undefined ? undefined : { cursor });
+        // Not client.listTools(): the SDK rejects the whole list over one field that a rule should report.
+        const page = await client.request({ method: 'tools/list', params: cursor === undefined ? undefined : { cursor } }, ResultSchema);
+        if (!Array.isArray(page.tools)) {
+            throw new Error('MCP server returned a tools/list response without a "tools" array.');
+        }
         for (const tool of page.tools) {
-            tools.push(tool);
+            assertToolDefinition(tool, tools.length);
+            // A well-formed tool keeps the SDK's parsed shape, so unknown fields do not change its token count.
+            const parsed = ToolSchema.safeParse(tool);
+            tools.push(parsed.success ? parsed.data : tool);
+        }
+        if (page.nextCursor !== undefined && typeof page.nextCursor !== 'string') {
+            throw new Error('MCP server returned a non-string tools/list cursor.');
         }
         cursor = page.nextCursor;
         if (cursor !== undefined) {

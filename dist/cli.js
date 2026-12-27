@@ -10,6 +10,7 @@ import { fixToolCatalog } from './fixer.js';
 import { generateSarifReport } from './sarif.js';
 import { loadToolsFromConfig } from './configLoader.js';
 import { generateSvgBadge } from './badge.js';
+import { assertToolDefinition, isRecord } from './toolDefinition.js';
 import { estimateTokenEconomics, formatTokenEconomicsMarkdown } from './costEstimator.js';
 import { formatPrComment } from './prComment.js';
 import { getAllRules } from './rules/index.js';
@@ -362,9 +363,6 @@ function readOptions(args) {
         failUnder: threshold === undefined ? null : Number(threshold),
     };
 }
-function isRecord(value) {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 function readToolFile(file) {
     const filePath = path.resolve(file);
     let input;
@@ -389,26 +387,7 @@ function readToolFile(file) {
     if (!Array.isArray(tools)) {
         throw new Error('Expected a tool array, a { "tools": [...] } object, or a tools/list JSON-RPC response.');
     }
-    for (const [index, tool] of tools.entries()) {
-        const location = `Tool ${index + 1}`;
-        if (!isRecord(tool) || typeof tool.name !== 'string' || !tool.name.trim()) {
-            throw new Error(`${location} must have a non-empty name.`);
-        }
-        if (tool.description !== undefined && typeof tool.description !== 'string') {
-            throw new Error(`${location} description must be a string.`);
-        }
-        const schema = tool.inputSchema;
-        if (schema === undefined)
-            continue;
-        if (!isRecord(schema))
-            throw new Error(`${location} inputSchema must be an object.`);
-        if (schema.properties !== undefined && !isRecord(schema.properties)) {
-            throw new Error(`${location} inputSchema.properties must be an object.`);
-        }
-        if (schema.required !== undefined && (!Array.isArray(schema.required) || !schema.required.every(key => typeof key === 'string'))) {
-            throw new Error(`${location} inputSchema.required must be an array of strings.`);
-        }
-    }
+    tools.forEach(assertToolDefinition);
     return tools;
 }
 async function run() {
