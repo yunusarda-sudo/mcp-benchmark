@@ -179,9 +179,9 @@ test('tool lists the linter cannot judge fail with a one-line error', async () =
   const cases = [
     [[{ tools: [ok, null] }], /^Tool 2 must have a non-empty name\.$/],
     [[{ tools: [ok], nextCursor: '1' }, { tools: [{ name: 7 }] }], /^Tool 2 must have a non-empty name\.$/],
-    [[{ tools: [{ name: 'a', inputSchema: 'x' }] }], /^Tool 1 inputSchema must be an object\.$/],
-    [[{ tools: [{ name: 'a', inputSchema: [] }] }], /^Tool 1 inputSchema must be an object\.$/],
-    [[{ tools: [{ name: 'a', inputSchema: { properties: [] } }] }], /^Tool 1 inputSchema\.properties must be an object\.$/],
+    [[{ tools: [{ name: 'a', inputSchema: 'x' }] }], /^Tool 1 \("a"\) inputSchema must be an object\.$/],
+    [[{ tools: [{ name: 'a', inputSchema: [] }] }], /^Tool 1 \("a"\) inputSchema must be an object\.$/],
+    [[{ tools: [{ name: 'a', inputSchema: { properties: [] } }] }], /^Tool 1 \("a"\) inputSchema\.properties must be an object\.$/],
     [[{ tools: 'x' }], /^MCP server returned a tools\/list response without a "tools" array\.$/],
     [[{}], /^MCP server returned a tools\/list response without a "tools" array\.$/],
     [[{ tools: [ok], nextCursor: 5 }], /^MCP server returned a non-string tools\/list cursor\.$/],

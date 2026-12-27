@@ -1,15 +1,22 @@
 export function isRecord(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
+const MAX_NAME_IN_ERROR = 64;
+/** A tool name is untrusted: quote it, cap it and escape control and bidi characters before it reaches a terminal. */
+function quoteName(name) {
+    const short = name.length > MAX_NAME_IN_ERROR ? `${name.slice(0, MAX_NAME_IN_ERROR)}…` : name;
+    return JSON.stringify(short).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, char => char.split('').map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''));
+}
 /**
  * Checks what the analyzer needs from a tool read from a file or a live server.
  * Anything else is left for the rules to report. `index` is zero-based.
  */
 export function assertToolDefinition(tool, index) {
-    const location = `Tool ${index + 1}`;
+    let location = `Tool ${index + 1}`;
     if (!isRecord(tool) || typeof tool.name !== 'string' || !tool.name.trim()) {
         throw new Error(`${location} must have a non-empty name.`);
     }
+    location += ` (${quoteName(tool.name)})`;
     if (tool.description !== undefined && typeof tool.description !== 'string') {
         throw new Error(`${location} description must be a string.`);
     }

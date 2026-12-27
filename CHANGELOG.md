@@ -11,7 +11,7 @@ Notable changes to `mcp-benchmark`. The format is based on [Keep a Changelog](ht
 ### Fixed
 
 - `--config` exits with code 1 when no server is benchmarked, and writes no report, badge or PR comment for that run. With `--fail-under` or `--fail-on`, it also exits with code 1 when any server fails to load ([#26](https://github.com/yunusarda-sudo/mcp-benchmark/issues/26)).
-- A live server with a tool that has no `inputSchema.type` is benchmarked and the tool gets the `schema.root-type` finding, instead of the whole tool list failing with a validator dump. Other malformed tools fail with a one-line error naming the tool and field ([#31](https://github.com/yunusarda-sudo/mcp-benchmark/issues/31)).
+- A live server with a tool that has no `inputSchema.type` is benchmarked and the tool gets the `schema.root-type` finding, instead of the whole tool list failing with a validator dump. Other malformed tools fail with a one-line error naming the tool (position and name) and the field ([#31](https://github.com/yunusarda-sudo/mcp-benchmark/issues/31)).
 - `--baseline` with a config that lists several servers is now an error. Each server replaced the previous comparison, so `--fail-on` checked only the last one.
 - With `--fail-under` or `--fail-on`, a source with no tools now exits with code 1 and is named. Without a gate flag it prints a warning.
 - Live servers: a parameter named `__proto__` was dropped before analysis, so injected instructions in its description were not reported.

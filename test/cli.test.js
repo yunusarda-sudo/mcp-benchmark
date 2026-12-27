@@ -216,7 +216,7 @@ test('a tool definition nested too deeply to serialize is named in a one-line er
   writeFileSync(file, `[{"name":"deep","inputSchema":${'{"not":'.repeat(depth)}{}${'}'.repeat(depth)}}]`);
   const result = run(['-f', file]);
   assert.equal(result.status, 1);
-  assert.equal(result.stderr, 'Error: Tool 1 is too deeply nested to analyze.\n');
+  assert.equal(result.stderr, 'Error: Tool 1 ("deep") is too deeply nested to analyze.\n');
 });
 
 const rawFixture = fileURLToPath(new URL('../fixtures/raw-mcp-server.mjs', import.meta.url));
@@ -262,4 +262,16 @@ test('a gate fails on a source with no tools, which otherwise only warns', (t) =
     assert.doesNotMatch(ungated.stderr, /CI Gate Failed/);
     assert.ok(JSON.parse(ungated.stdout).some(server => server.toolsAnalyzed === 0));
   }
+});
+
+test('errors name the tool, escaped and capped', (t) => {
+  const file = path.join(workspace(t), 'tools.json');
+  const name = `evil\n\u001b[2J\u007f\u009b\u202e\u2028${'x'.repeat(500)}`;
+  writeFileSync(file, JSON.stringify([{ name, description: 5 }]));
+  const result = run(['-f', file]);
+  assert.equal(result.status, 1);
+  assert.ok(result.stderr.startsWith('Error: Tool 1 ("evil\\n\\u001b[2J\\u007f\\u009b\\u202e\\u2028xxx'), result.stderr);
+  assert.ok(result.stderr.endsWith('x…") description must be a string.\n'), result.stderr);
+  assert.doesNotMatch(result.stderr.trimEnd(), /[\p{C}\p{Zl}\p{Zp}]/u);
+  assert.ok(result.stderr.length < 200);
 });
