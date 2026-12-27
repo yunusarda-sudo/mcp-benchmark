@@ -175,6 +175,8 @@
         renderScorecard(result);
         renderSourceStatus(tools.length);
       } catch (err) {
+        resetScorecard();
+        document.getElementById('char-count').textContent = '0 tools';
         jsonError.textContent = err.message;
         sourceStatus.replaceChildren(el('span', 'text-rose-400', `Can't read this JSON: ${err.message}`));
         if (!editorDrawer.open) editorDrawer.open = true;
@@ -997,7 +999,8 @@
         const data = await res.json();
         if (!data || !Array.isArray(data.tools)) throw new Error('response has no tools array');
         switchTab('auditor');
-        loadJsonText(JSON.stringify(data.tools, null, 2), server.title || server.name, 'registry');
+        const tools = window.McpBenchmark.normalizeRegistryTools(data.tools);
+        loadJsonText(JSON.stringify(tools, null, 2), server.title || server.name, 'registry');
         showToast(`⚡ Successfully loaded ${data.tools.length} tool(s) from ${server.name}!`);
       } catch (err) {
         const reason = err && err.name === 'TimeoutError' ? 'request timed out' : (err && err.message ? err.message : 'unknown error');
