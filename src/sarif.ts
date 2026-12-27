@@ -3,6 +3,8 @@ import { DiagnosticSeverity, ServerBenchmarkResult } from './types.js';
 import { getRuleById } from './rules/index.js';
 import { escapeText } from './safeText.js';
 
+const GENERIC_HELP = 'See the suggestion in each result.';
+
 /** SARIF messages render `[text](url)` as a link, so untrusted text may not form one. */
 function sarifText(text: string): string {
   return escapeText(text).replace(/\]\(/g, '] (');
@@ -59,9 +61,10 @@ export function generateSarifReport(
             name: (ruleDef?.name || diag.code).replace(/[.-]/g, '_'),
             shortDescription: { text: ruleDef?.name || sarifText(diag.message) },
             fullDescription: { text: ruleDef?.description || sarifText(diag.message) },
+            // Shared by every result of the rule and rendered as Markdown, so never a finding's own text.
             help: {
-              text: sarifText(diag.suggestion),
-              markdown: `**Recommendation:** ${sarifText(diag.suggestion)}`,
+              text: ruleDef?.suggestion ?? GENERIC_HELP,
+              markdown: `**Recommendation:** ${ruleDef?.suggestion ?? GENERIC_HELP}`,
             },
             helpUri: 'https://github.com/yunusarda-sudo/mcp-benchmark#rules',
           });

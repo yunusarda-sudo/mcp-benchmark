@@ -11,7 +11,7 @@ import { generateSarifReport } from './sarif.js';
 import { loadToolsFromConfig, readConfigServers } from './configLoader.js';
 import { generateSvgBadge } from './badge.js';
 import { assertToolDefinition, isRecord } from './toolDefinition.js';
-import { errorText, escapeText, inertJson, redactError, redactUrl } from './safeText.js';
+import { commandSecrets, errorText, escapeText, headerSecrets, inertJson, maskCommand, redactError, redactUrl, } from './safeText.js';
 import { estimateTokenEconomics, formatTokenEconomicsMarkdown } from './costEstimator.js';
 import { formatPrComment } from './prComment.js';
 import { getAllRules } from './rules/index.js';
@@ -390,6 +390,9 @@ function readToolFile(file) {
     tools.forEach(assertToolDefinition);
     return tools;
 }
+function errorMessage(error) {
+    return error instanceof Error ? error.message : String(error);
+}
 async function run() {
     const options = readOptions(args);
     const analysis = { englishStyle: options['english-style'] };
@@ -473,13 +476,16 @@ async function run() {
         if (!command)
             throw new Error('--cmd requires a non-empty executable name.');
         const { fetchToolsFromStdioServer } = await import('./liveClient.js');
-        benchmark(options.cmd, await fetchToolsFromStdioServer(command, cmdArgs));
+        const tools = await fetchToolsFromStdioServer(command, cmdArgs).catch((error) => {
+            throw new Error(redactError(errorMessage(error), undefined, commandSecrets([command, ...cmdArgs])));
+        });
+        benchmark(maskCommand(options.cmd), tools);
     }
     else if (options.url !== undefined) {
         const { fetchToolsFromRemoteServer } = await import('./liveClient.js');
         const { url } = options;
         const tools = await fetchToolsFromRemoteServer(url, options.headers).catch((error) => {
-            throw new Error(redactError(error instanceof Error ? error.message : String(error), url));
+            throw new Error(redactError(errorMessage(error), url, headerSecrets(options.headers)));
         });
         benchmark(redactUrl(url), tools);
     }
@@ -549,7 +555,8 @@ async function run() {
     }
     if (options.sarif !== undefined) {
         const resolvedSarifPath = path.resolve(options.sarif);
-        const sourceUri = options.file || options.cmd || (options.url && redactUrl(options.url)) || options.config || 'bundled-datasets';
+        const sourceUri = options.file || (options.cmd && maskCommand(options.cmd))
+            || (options.url && redactUrl(options.url)) || options.config || 'bundled-datasets';
         fs.writeFileSync(resolvedSarifPath, generateSarifReport(results, sourceUri), 'utf-8');
         console.error(`🛡️ SARIF report written to ${escapeText(resolvedSarifPath)}`);
     }
@@ -622,6 +629,6 @@ try {
 }
 catch (error) {
     // Messages quote server replies, file contents and names, so none is printed as it is.
-    console.error(`Error: ${errorText(error instanceof Error ? error.message : String(error))}`);
+    console.error(`Error: ${errorText(errorMessage(error))}`);
     process.exitCode = 1;
 }

@@ -17,6 +17,9 @@ Notable changes to `mcp-benchmark`. The format is based on [Keep a Changelog](ht
 - Live servers: a parameter named `__proto__` was dropped before analysis, so injected instructions in its description were not reported.
 - Escape untrusted text in terminal, CI and report output.
 - `--url` output and reports no longer include the URL's user name, password, query or fragment.
+- Header values, config `env` values and credential arguments of `--cmd` are shown as `***` in output and errors.
+- A stdio server's stderr is now relayed by the CLI, with control characters escaped and long output shortened.
+- SARIF rule help no longer repeats a single finding's suggestion.
 - The GitHub Action failed while installing its dependencies when used with `cmd`, `url` or `config`.
 - `--pr-comment` shows tool names, paths and messages as plain text; Markdown and HTML in them no longer render.
 

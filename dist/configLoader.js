@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { redactError } from './safeText.js';
+import { commandSecrets, headerSecrets, redactError } from './safeText.js';
 /** The server entries of a client configuration file, without contacting any of them. */
 export function readConfigServers(configPath) {
     const resolved = path.resolve(configPath);
@@ -49,7 +49,13 @@ export async function loadToolsFromConfig(configPath) {
         }
         catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            results.push({ serverName, tools: [], error: entry.url ? redactError(message, entry.url) : message });
+            const safe = entry.command
+                ? redactError(message, undefined, [
+                    ...Object.values(entry.env ?? {}),
+                    ...commandSecrets([entry.command, ...(entry.args ?? [])].map(String)),
+                ])
+                : redactError(message, entry.url, headerSecrets(entry.headers));
+            results.push({ serverName, tools: [], error: safe });
         }
     }
     return results;

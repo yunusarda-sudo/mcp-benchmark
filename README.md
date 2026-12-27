@@ -193,7 +193,7 @@ The results table is also appended to the job summary. Inputs (all optional; giv
 | Option | Description |
 | :--- | :--- |
 | `-f, --file <path>` | Lint a JSON file of tool definitions. |
-| `--cmd <command>` | Start a local MCP server over stdio and benchmark its `tools/list`. |
+| `--cmd <command>` | Start a local MCP server over stdio and benchmark its `tools/list`. Values of arguments and assignments named like credentials (`--api-key X`, `TOKEN=X`) are shown as `***`. |
 | `-u, --url <endpoint>` | Connect to a remote MCP server over Streamable HTTP. Falls back to legacy HTTP+SSE if the endpoint rejects it. User name, password, query and fragment are left out of output and reports. |
 | `-H, --header <Name: value>` | HTTP header for `--url`. Repeatable. |
 | `-c, --config <path>` | Benchmark every server in a client config (`claude_desktop_config.json`, `mcp.json`). Exits with code 1 if no server can be benchmarked, or if one fails to load while `--fail-under` or `--fail-on` is set. |

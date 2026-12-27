@@ -4,6 +4,8 @@ import { McpToolDefinition } from './types.js';
  * tool definitions. The transport is always closed before returning, even when
  * the server fails to start or errors during the handshake. `env` is added to
  * the small default environment (PATH, HOME, ...); nothing else is inherited.
+ * The server's stderr is relayed with control characters escaped and the `env`
+ * values and credential arguments masked.
  */
 export declare function fetchToolsFromStdioServer(command: string, args?: string[], timeoutMs?: number, env?: Record<string, string>): Promise<McpToolDefinition[]>;
 /**
