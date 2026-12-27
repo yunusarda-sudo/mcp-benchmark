@@ -53,7 +53,7 @@ npx mcp-benchmark --url https://example.com/mcp
 # Benchmark every server in a client config
 npx mcp-benchmark -c ~/.cursor/mcp.json
 
-# Find MCP client configs on this machine (Claude, Cursor, VS Code)
+# Find MCP client configs on this machine (Claude Desktop, Claude Code, Cursor, VS Code, Windsurf)
 npx mcp-benchmark --discover
 ```
 
@@ -66,6 +66,8 @@ npm install -D mcp-benchmark   # or: npm install -g mcp-benchmark
 ```
 
 Requires Node.js 18 or newer.
+
+Discovery also checks the current project's `.mcp.json`, `~/.claude.json` (top-level user-scoped Claude Code MCP servers), and the Windsurf `~/.codeium/windsurf/mcp_config.json` path. Discovery lists the files and configured server names; it does not start or connect to servers.
 
 ## Example
 
@@ -210,7 +212,7 @@ The results table is also appended to the job summary. Inputs (all optional; giv
 | `--cost` | Add the token footprint and cost estimate. |
 | `--ecosystem` | Benchmark the synced registry entries. The npm package does not include them: clone this repository and pass `--registry-dir <clone>/registry/servers`. |
 | `--rules` | List all rules with category and default severity. |
-| `--discover` | Find MCP client configs on this machine. |
+| `--discover` | Find MCP client configs (Claude Desktop, Claude Code, Cursor, VS Code, Windsurf). |
 | `--submit <path>` | Add a manual entry to `registry/servers` (with `--name`, `--category`, `--repo`). |
 | `-h, --help` | Show help. |
 

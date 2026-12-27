@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import {
   getAllRules,
@@ -98,22 +99,68 @@ test('registerServer creates new server entry in target registry', () => {
   }
 });
 
-test('Wizard discovers local MCP configs and formats report', () => {
-  const configs = findLocalMcpConfigs();
-  assert.ok(Array.isArray(configs));
+function mockMcpClientConfigs(t) {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-discover-'));
+  const home = path.join(tempDir, 'home');
+  const project = path.join(tempDir, 'project');
+  const appData = path.join(home, 'AppData', 'Roaming');
+  const expected = [
+    [path.join(project, 'mcp.json'), 'existing-project'],
+    [path.join(project, '.mcp.json'), 'claude-project'],
+    [path.join(home, '.claude.json'), 'claude-user'],
+    [path.join(home, '.codeium', 'windsurf', 'mcp_config.json'), 'windsurf-user'],
+  ];
+  const env = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: appData };
+
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  for (const [file, name] of expected) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ mcpServers: { [name]: { command: 'stand-in' } } }));
+  }
+
+  return { home, project, appData, expected, env };
+}
+
+test('Wizard discovers local MCP configs and formats report', (t) => {
+  const { home, project, appData, expected } = mockMcpClientConfigs(t);
+  t.mock.method(os, 'homedir', () => home);
+  const previousAppData = process.env.APPDATA;
+  process.env.APPDATA = appData;
+  t.after(() => {
+    if (previousAppData === undefined) delete process.env.APPDATA;
+    else process.env.APPDATA = previousAppData;
+  });
+
+  const configs = findLocalMcpConfigs(project);
+  assert.equal(configs.length, expected.length);
+  for (const [file, name] of expected) {
+    const config = configs.find(c => c.path === file);
+    assert.ok(config, `missing ${file}`);
+    assert.equal(config.serversCount, 1);
+    assert.deepEqual(config.serverNames, [name]);
+  }
 
   const report = formatDiscoveryReport(configs);
-  assert.ok(report.includes('MCP configuration file') || report.includes('No active MCP client configuration'));
+  for (const [file, name] of expected) {
+    assert.ok(report.includes(file));
+    assert.ok(report.includes(name));
+  }
 });
 
-test('CLI supports --rules and --discover', () => {
+test('CLI supports --rules and --discover', (t) => {
   const cliPath = path.resolve('dist/cli.js');
+  const { project, env, expected } = mockMcpClientConfigs(t);
 
-  const rulesOutput = execFileSync(process.execPath, [cliPath, '--rules'], { encoding: 'utf8' });
+  const rulesOutput = execFileSync(process.execPath, [cliPath, '--rules'], { encoding: 'utf8', cwd: project, env });
   assert.ok(rulesOutput.includes('Model Context Protocol (MCP) Benchmark & Linter Rules'));
   assert.ok(rulesOutput.includes('tool.empty-name'));
   assert.ok(rulesOutput.includes('security.prompt-hygiene'));
 
-  const discoverOutput = execFileSync(process.execPath, [cliPath, '--discover'], { encoding: 'utf8' });
-  assert.ok(discoverOutput.includes('MCP configuration file') || discoverOutput.includes('No active MCP client'));
+  const discoverOutput = execFileSync(process.execPath, [cliPath, '--discover'], { encoding: 'utf8', cwd: project, env });
+  for (const [file, name] of expected) {
+    assert.ok(discoverOutput.includes(file));
+    assert.ok(discoverOutput.includes(name));
+  }
+  const helpOutput = execFileSync(process.execPath, [cliPath, '--help'], { encoding: 'utf8', cwd: project, env });
+  assert.match(helpOutput, /--discover.*Claude Code.*Windsurf/);
 });
