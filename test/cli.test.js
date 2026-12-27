@@ -219,6 +219,9 @@ test('a tool definition nested too deeply to serialize is named in a one-line er
   assert.equal(result.stderr, 'Error: Tool 1 is too deeply nested to analyze.\n');
 });
 
+const rawFixture = fileURLToPath(new URL('../fixtures/raw-mcp-server.mjs', import.meta.url));
+const emptyPages = JSON.stringify([{ tools: [] }]);
+
 test('--baseline rejects a config with several servers before contacting any of them', (t) => {
   const dir = workspace(t);
   const marker = path.join(dir, 'started');
