@@ -70,14 +70,14 @@ $ npx mcp-benchmark -f examples/sample-mcp-tools.json --fix
 | Option | Description |
 | :--- | :--- |
 | `-f, --file <path>` | Lint a JSON file of tool definitions. |
-| `--cmd <command>` | Start a local MCP server over stdio and benchmark its `tools/list`. |
-| `-u, --url <endpoint>` | Connect to a remote MCP server over Streamable HTTP. Falls back to legacy HTTP+SSE if the endpoint rejects it. |
+| `--cmd <command>` | Start a local MCP server over stdio and benchmark its `tools/list`. Reports name it by the executable, plus the script or package for a known launcher (`npx @scope/server …`). |
+| `-u, --url <endpoint>` | Connect to a remote MCP server over Streamable HTTP. Falls back to legacy HTTP+SSE if the endpoint rejects it. User name, password, query and fragment are left out of output and reports. |
 | `-H, --header <Name: value>` | HTTP header for `--url`. Repeatable. |
-| `-c, --config <path>` | Benchmark every server in a client config (`claude_desktop_config.json`, `mcp.json`). |
+| `-c, --config <path>` | Benchmark every server in a client config (`claude_desktop_config.json`, `mcp.json`). Exits with code 1 if no server can be benchmarked, or if one fails to load while `--fail-under` or `--fail-on` is set. |
 | `--fix` / `--write [path]` | Apply mechanical fixes to `--file`. `--write` saves them (default: overwrite `--file`). |
 | `--fail-under <score>` | Exit with code 1 if any server's TQI is below the score. |
-| `--baseline <path>` | Compare against a baseline catalog: removed tools, newly required inputs, new findings. |
-| `--fail-on <level>` | Exit with code 1 on `critical`, `high` or `breaking`. Repeatable. With `--baseline`, only new findings count. |
+| `--baseline <path>` | Compare against a baseline catalog: removed tools, newly required inputs, new findings. With `--config`, the config must list one server. |
+| `--fail-on <level>` | Exit with code 1 on `critical`, `high` or `breaking`. Repeatable. With `--baseline`, only new findings count. With this or `--fail-under`, a source that has no tools also fails. |
 | `--english-style` | Turn on the advisory English wording check. |
 | `--json` / `-m, --markdown` | Output format (Markdown is the default). |
 | `--html [path]` | Write a standalone HTML report (default `mcp-benchmark-report.html`). |
