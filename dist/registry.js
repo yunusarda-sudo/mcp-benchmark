@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { benchmarkServerTools } from './analyzer.js';
+import { errorText, escapeText } from './safeText.js';
 /** registry/servers next to dist/ (independent of the working directory). Present in a repository checkout, not in the npm package. */
 export const PACKAGE_REGISTRY_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'registry', 'servers');
 function isEntrySource(value) {
@@ -30,7 +31,7 @@ export function loadRegistry(registryDir) {
             entry = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
         }
         catch (error) {
-            console.error(`⚠️ Skipping ${file}: invalid JSON (${error instanceof Error ? error.message : String(error)})`);
+            console.error(`⚠️ Skipping ${escapeText(file)}: invalid JSON (${errorText(error instanceof Error ? error.message : String(error))})`);
             continue;
         }
         // Entries without provenance are not trusted data and are never ranked.
@@ -39,7 +40,7 @@ export function loadRegistry(registryDir) {
             metadata[entry.name] = entry;
         }
         else {
-            console.error(`⚠️ Skipping ${file}: missing name, tools, or source provenance`);
+            console.error(`⚠️ Skipping ${escapeText(file)}: missing name, tools, or source provenance`);
         }
     }
     return { servers, metadata };
@@ -58,8 +59,7 @@ export function benchmarkRegistry(registryDir) {
 }
 /** Escapes untrusted text for a GitHub Markdown table cell (no HTML, links, or pipes). */
 export function escapeMarkdownCell(value) {
-    return value
-        .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    return escapeText(value.replace(/[\u0000-\u001f\u007f]/g, ' '))
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')

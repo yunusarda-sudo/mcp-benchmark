@@ -181,7 +181,7 @@ The results table is also appended to the job summary. Inputs (all optional; giv
 | `cmd` | Command that starts a local MCP server over stdio. |
 | `url` | Remote MCP endpoint (Streamable HTTP, with fallback to legacy HTTP+SSE). |
 | `config` | Path to an MCP client config file (e.g. `claude_desktop_config.json`). |
-| `baseline` | Baseline tool catalog for diff and breaking-change checks. |
+| `baseline` | Baseline tool catalog for diff and breaking-change checks. With `config`, it must list one server. |
 | `fail-under` | Fail if the minimum TQI is below this threshold (0–100). |
 | `fail-on` | Fail on `critical`, `high` (or higher), or `breaking` changes. `breaking` requires `baseline`. |
 | `sarif` | Output path for a SARIF v2.1.0 report. |
@@ -195,14 +195,14 @@ The results table is also appended to the job summary. Inputs (all optional; giv
 | Option | Description |
 | :--- | :--- |
 | `-f, --file <path>` | Lint a JSON file of tool definitions. |
-| `--cmd <command>` | Start a local MCP server over stdio and benchmark its `tools/list`. |
-| `-u, --url <endpoint>` | Connect to a remote MCP server over Streamable HTTP. Falls back to legacy HTTP+SSE if the endpoint rejects it. |
+| `--cmd <command>` | Start a local MCP server over stdio and benchmark its `tools/list`. Reports name it by the executable, plus the script or package for a known launcher (`npx @scope/server …`). |
+| `-u, --url <endpoint>` | Connect to a remote MCP server over Streamable HTTP. Falls back to legacy HTTP+SSE if the endpoint rejects it. User name, password, query and fragment are left out of output and reports. |
 | `-H, --header <Name: value>` | HTTP header for `--url`. Repeatable. |
-| `-c, --config <path>` | Benchmark every server in a client config (`claude_desktop_config.json`, `mcp.json`). |
+| `-c, --config <path>` | Benchmark every server in a client config (`claude_desktop_config.json`, `mcp.json`). Exits with code 1 if no server can be benchmarked, or if one fails to load while `--fail-under` or `--fail-on` is set. |
 | `--fix` / `--write [path]` | Apply mechanical fixes to `--file`. `--write` saves them (default: overwrite `--file`). |
 | `--fail-under <score>` | Exit with code 1 if any server's TQI is below the score. |
-| `--baseline <path>` | Compare against a baseline catalog: removed tools, newly required inputs, new findings. |
-| `--fail-on <level>` | Exit with code 1 on `critical`, `high` or `breaking`. Repeatable. With `--baseline`, only new findings count. |
+| `--baseline <path>` | Compare against a baseline catalog: removed tools, newly required inputs, new findings. With `--config`, the config must list one server. |
+| `--fail-on <level>` | Exit with code 1 on `critical`, `high` or `breaking`. Repeatable. With `--baseline`, only new findings count. With this or `--fail-under`, a source that has no tools also fails. |
 | `--english-style` | Turn on the advisory English wording check. |
 | `--json` / `-m, --markdown` | Output format (Markdown is the default). |
 | `--html [path]` | Write a standalone HTML report (default `mcp-benchmark-report.html`). |

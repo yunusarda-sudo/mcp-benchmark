@@ -10,6 +10,18 @@ Notable changes to `mcp-benchmark`. The format is based on [Keep a Changelog](ht
 
 ### Fixed
 
+- `--config` exits with code 1 when no server is benchmarked, and writes no report, badge or PR comment for that run. With `--fail-under` or `--fail-on`, it also exits with code 1 when any server fails to load ([#26](https://github.com/yunusarda-sudo/mcp-benchmark/issues/26)).
+- A live server with a tool that has no `inputSchema.type` is benchmarked and the tool gets the `schema.root-type` finding, instead of the whole tool list failing with a validator dump. Other malformed tools fail with a one-line error naming the tool (position and name) and the field ([#31](https://github.com/yunusarda-sudo/mcp-benchmark/issues/31)).
+- `--baseline` with a config that lists several servers is now an error. Each server replaced the previous comparison, so `--fail-on` checked only the last one.
+- With `--fail-under` or `--fail-on`, a source with no tools now exits with code 1 and is named. Without a gate flag it prints a warning.
+- Live servers: a parameter named `__proto__` was dropped before analysis, so injected instructions in its description were not reported.
+- Escape untrusted text in terminal, CI and report output.
+- `--url` output and reports no longer include the URL's user name, password, query or fragment.
+- A `--cmd` run is now named by its executable, plus the script or package for a known launcher (`node`, `npx`, `uvx`, `python`, `docker run` and similar), with `…` when arguments are left out. The name appears in reports and as the SARIF location, so code scanning may list existing alerts as new ones. `--baseline` matches tools by name and is not affected.
+- `serverName` in `--json` output also changes, for `--cmd` with arguments that are left out and for `--url` with a query, user name or fragment.
+- Header values, config `env` values and credential arguments of `--cmd` are masked in errors and server stderr, on a best-effort basis. Paths, host names and common settings in `env` stay readable unless the variable is named like a credential.
+- A stdio server's stderr is now relayed by the CLI, each line after `[server name]`, with control characters escaped and long output shortened.
+- SARIF rule help no longer repeats a single finding's suggestion.
 - The GitHub Action failed while installing its dependencies when used with `cmd`, `url` or `config`.
 - `--pr-comment` shows tool names, paths and messages as plain text; Markdown and HTML in them no longer render.
 

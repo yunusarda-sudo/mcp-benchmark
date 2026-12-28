@@ -1,5 +1,6 @@
+import { escapeText } from './safeText.js';
 function escapeHtml(value) {
-    return String(value)
+    return escapeText(String(value))
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')

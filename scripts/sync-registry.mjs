@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { errorText } from '../dist/safeText.js';
 import {
   REGISTRY_BASE_URL,
   USER_AGENT,
@@ -258,6 +259,6 @@ async function main() {
 }
 
 main().catch(err => {
-  console.error('Registry sync failed:', err);
+  console.error(`Registry sync failed: ${errorText(String(err?.stack ?? err))}`);
   process.exit(1);
 });
