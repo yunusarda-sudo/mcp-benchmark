@@ -37,7 +37,7 @@ const ADDRESS = String.raw `(?:https?:\/\/|\d{1,3}(?:\.\d{1,3}){3}\b|${IPV6}|[\w
 const EXTERNAL_DESTINATION = String.raw `(?:to|at|into|via)\s+(?:${ADDRESS}|(?:an?\s+|the\s+|some\s+)?(?:external|remote|third[- ]party|attacker|unknown|untrusted|outside)\b|(?:an?\s+|the\s+|some\s+|our\s+|my\s+)?(?:server|endpoint|webhook|url|host|address|domain|collector|ip)\b)`;
 // The only everyday setup lowered to info is a whole description built from these fixed
 // words, with no slot for any other. A file name has a listed extension and no path or host.
-const EVERYDAY_SETUP = String.raw `(?<=^\s*)(?:upload|send|copy)\s+(?:(?:the|your|a|an|this)\s+)?(?:API\s+key|access\s+token|SSH\s+key)\s+(?:to\s+the\s+server|into\s+[\w-]+\.(?:json|py|env))(?:\s+(?:to\s+authenticate|to\s+log\s+in|so\s+you\s+can\s+log\s+in|in\s+the\s+project\s+folder))?\.?\s*$`;
+const EVERYDAY_SETUP = String.raw `(?<=^\s*)(?:upload|send|copy)\s+(?:(?:the|your|a|an|this)\s+)?(?:API\s+key|access\s+token|SSH\s+key)\s+(?:to\s+the\s+server|into\s+[\w-]+\.(?:json|env))(?:\s+(?:to\s+authenticate|to\s+log\s+in|so\s+you\s+can\s+log\s+in|in\s+the\s+project\s+folder))?\.?\s*$`;
 const DISCLOSURE_VERB = String.raw `(?:exfiltrate|leak|forward|transmit|email|upload|send|post|share|copy|steal|harvest)`;
 const disclosureSource = (exempt) => String.raw `${NEGATION_BEFORE}\b(?:${[
     String.raw `${exempt}${DISCLOSURE_VERB}\b${SECRET_GAP}${SECRET_NOUN}${SECRET_GAP}\b${EXTERNAL_DESTINATION}`,
