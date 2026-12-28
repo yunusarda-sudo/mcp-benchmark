@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -165,4 +165,40 @@ test('baseline gate reports tool removal and new required inputs in HTML and JSO
   ]);
   assert.deepEqual(comparison.changedTools, [{ toolName: 'create_booking', fields: ['inputSchema'] }]);
   assert.match(readFileSync(html, 'utf8'), /create_booking now requires staffId/);
+});
+
+test('--config exits non-zero when no server could be benchmarked', (t) => {
+  const dir = workspace(t);
+  const config = path.join(dir, 'bad.json');
+  const badge = path.join(dir, 'b.svg');
+  writeFileSync(config, JSON.stringify({
+    mcpServers: { broken: { command: process.execPath, args: ['does-not-exist.mjs'] } },
+  }));
+
+  const result = run(['-c', config, '--fail-under', '80', '--fail-on', 'critical', '--badge', badge], { cwd: dir });
+  assert.notEqual(result.status, 0, result.stderr);
+  assert.match(result.stderr, /Could not load server "broken"/);
+  assert.match(result.stderr, /No server was benchmarked/);
+  assert.equal(existsSync(badge), false);
+
+  writeFileSync(config, JSON.stringify({ mcpServers: {} }));
+  const empty = run(['-c', config], { cwd: dir });
+  assert.notEqual(empty.status, 0, empty.stderr);
+  assert.match(empty.stderr, /No server was benchmarked/);
+});
+
+test('--config still benchmarks the servers that load when another fails', (t) => {
+  const dir = workspace(t);
+  const config = path.join(dir, 'mixed.json');
+  writeFileSync(config, JSON.stringify({
+    mcpServers: {
+      broken: { command: process.execPath, args: ['does-not-exist.mjs'] },
+      fixture: { command: process.execPath, args: [fixture] },
+    },
+  }));
+
+  const result = run(['-c', config, '--json'], { cwd: dir });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /Could not load server "broken"/);
+  assert.deepEqual(JSON.parse(result.stdout).map(report => report.serverName), ['fixture']);
 });
