@@ -508,6 +508,9 @@ async function run() {
                 benchmark(server.serverName, server.tools);
             }
         }
+        if (results.length === 0) {
+            throw new Error(`No server was benchmarked: none of the ${loaded.length} server(s) in ${path.resolve(options.config)} could be loaded.`);
+        }
     }
     else if (options.file !== undefined) {
         const serverName = path.basename(options.file, path.extname(options.file));
