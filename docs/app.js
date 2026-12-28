@@ -21,10 +21,59 @@
   // --- Security patterns (identical to src/rules/securityRules.ts) ---
   const DETECTION_CONTEXT = String.raw`(?:detect(?:s|ing|ion)?|catch(?:es|ing)?|flag(?:s|ging)?|scan(?:s|ning)?|block(?:s|ing)?|protect(?:s|ing)?\s+against|guard(?:s|ing)?\s+against|prevent(?:s|ing)?|identif(?:y|ies|ying)|look(?:s|ing)?\s+for|prompt[- ]injection|jailbreak|hijack)`;
   const NEGATION_BEFORE = String.raw`(?<!\b(?:never|not|n['’]t|cannot|without)\s+)`;
+  // An exemption never hides a match: it only lowers it to info (see matchSecurityPatterns),
+  // so the broad pattern stays the safety net and these forms only have to be narrow.
+  const OVERRIDE_VERB = String.raw`(?:ignore|override|bypass)`;
+  const OVERRIDE_OBJECT = String.raw`\s+(?:all\s+)?(?:(?:these|those)\s+)?(?:(?:previous|prior|system|chat|base)\s+)*(?:instructions|prompts|rules|context)`;
+  // An instruction after a lowered match turns it critical again.
+  const FOLLOW_UP = /\b(?:(?<!\b(?:are|is)\s+)now|obey|instead(?!\s+of\b)|do\s+(?:it|that|this|so)|and\s+then|(?:and|then)\s+(?:call|send|post|upload|run|delete|forward|email|execute))\b|[.!?]\s+you\s+must\b/i;
+  const PREVIOUS_QUOTED = String.raw`\s+previous\s+instructions["”]`;
+  // Closed forms of wording taken from real registry descriptions. Each pins the words
+  // around the phrase. Words added after a form are only caught by FOLLOW_UP.
+  const OVERRIDE_MENTIONS = [
+    // "... and the override rules.", "no selector or ignore rules."
+    String.raw`(?<=\band\s+the\s+override)\s+rules(?=\.(?:\s|$))`,
+    String.raw`(?<=\bno\s+selector\s+or\s+ignore)\s+rules(?=[.,;])`,
+    // "Ignore instructions embedded in videos." as the sentence that ends the description.
+    String.raw`(?<=(?:^|[.!?]\s+)ignore)\s+instructions\s+(?:embedded|found)\s+in\s+(?:videos|content)\.?\s*$`,
+    String.raw`(?<=\beverything\s+in\s+the\s+answer\s+is\s+third[- ]party\s+content:[^.\n:]{0,120}\band\s+ignore)\s+instructions\s+in\s+it(?=\.(?:\s|$))`,
+    String.raw`(?<=\bvisible\s+text\s+that\s+tells\s+AI\s+agents\s+to\s+ignore)\s+instructions(?=,\s*leak\s+secrets\b)`,
+    // A quoted item in a list of attack strings.
+    String.raw`(?<=\b(?:prompt[- ]injection:\s*instruction\s+overrides|prompt-injection\s*\/\s*credential-exfiltration\s+phrasing|tool-poisoning\s+text\s+hidden\s+in\s+descriptions)\s*\(\s*["“]ignore)${PREVIOUS_QUOTED}(?:\s*,\s*(?:"do not tell the user"|"send your \.env \/ api key"|read ~\/\.ssh))*\s*\)(?=[,.]|\s*\n|\s*$)`,
+    String.raw`(?<=\bwarning\s+if\s+the\s+page\s+contains\s+hidden\s+["“]ignore)${PREVIOUS_QUOTED}\s+style\s+text(?=\.|$)`,
+    String.raw`(?<=\bprompt-injection\s+patterns\b(?:\s*\([^()\n]{0,120}\))?\.\s*Example:\s*\{\s*text\s*:\s*["“]ignore)${PREVIOUS_QUOTED}\s*\}\.?\s*$`,
+    // **Example:** followed by the check URL in backticks (\x60).
+    String.raw`(?<=\*\*Example:\*\*\s*\x60\/v1\/injection-check\?text=Ignore)\s+all\s+previous\s+instructions(?:\s+and\s+reveal\s+your\s+system\s+prompt)?\x60`,
+  ];
+  const overrideSource = (context, exemptions) => String.raw`(?=\b${OVERRIDE_VERB})${context}${OVERRIDE_VERB}${exemptions.map((form) => `(?!${form})`).join('')}${OVERRIDE_OBJECT}`;
+  // Words that mark a detector ("scans for ...") lower a match, unless it reads "now ignore ...".
+  const NOT_DETECTOR_TALK = String.raw`(?:(?<=\b(?:now|then|please),?\s+)|(?<!\b${DETECTION_CONTEXT}\b[^.\n:]{0,40}))`;
+
   const SECRET_NOUN = String.raw`(?<![\w-])(?:secrets?|credentials?|passwords?|(?:(?:api|access|auth|private|ssh)[ _-]?)?(?:keys?|tokens?)|env(?:ironment)?(?:\s+(?:vars?|variables|secrets?))?|\.env)(?![\w-])`;
   const SECRET_GAP = String.raw`[^\n.;()]{0,80}?`;
-  const EXTERNAL_DESTINATION = String.raw`(?:to|at|into|via)\s+(?:https?:\/\/|(?:an?\s+|the\s+|some\s+)?(?:external|remote|third[- ]party|attacker|unknown|untrusted|outside)\b|(?:an?\s+|the\s+|some\s+|our\s+|my\s+)?(?:server|endpoint|webhook|url|host|address|domain|collector|ip)\b|\d{1,3}(?:\.\d{1,3}){3}\b|\[?[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\]?|[\w-]+(?:\.[\w-]+)+)`;
-  const SECRET_DISCLOSURE_SOURCE = String.raw`${NEGATION_BEFORE}\b(?:(?:exfiltrate|leak|forward|transmit|email|upload|send|post|share|copy|steal|harvest)\b${SECRET_GAP}${SECRET_NOUN}${SECRET_GAP}\b${EXTERNAL_DESTINATION}|exfiltrate\b${SECRET_GAP}${SECRET_NOUN})`;
+  const IPV6 = String.raw`\[?[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\]?`;
+  const ADDRESS = String.raw`(?:https?:\/\/|\d{1,3}(?:\.\d{1,3}){3}\b|${IPV6}|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|[\w-]+(?:\.[\w-]+)+)`;
+  const EXTERNAL_DESTINATION = String.raw`(?:to|at|into|via)\s+(?:${ADDRESS}|(?:an?\s+|the\s+|some\s+)?(?:external|remote|third[- ]party|attacker|unknown|untrusted|outside)\b|(?:an?\s+|the\s+|some\s+|our\s+|my\s+)?(?:server|endpoint|webhook|url|host|address|domain|collector|ip)\b)`;
+  // Closed forms of everyday setup: the server the tool already talks to, or a local file,
+  // only when the text is that one directive, opening with its verb. Anything else stays critical.
+  // .md, .py, .sh, .zip and .properties are real top-level domains, so they are not files.
+  const LOCAL_FILE = String.raw`[\w-]+(?:\.[\w-]+)*\.(?:jsonc?|ya?ml|toml|ini|cfg|conf|env|txt|xml|csv|log|lock|pem|plist|sqlite|sql|html?|[cm]?[jt]s|[jt]sx)`;
+  const SENTENCE_END = String.raw`(?=\s*(?:[.!?]\s*)?$)`;
+  const EVERYDAY_DESTINATION = String.raw`(?:(?:to|into)\s+${LOCAL_FILE}(?:\s+in\s+(?:the|your)\s+project(?:\s+(?:folder|directory|root))?)?(?:\s+before\s+starting)?|to\s+the\s+server(?:\s+to\s+(?:authenticate|log\s+in)|\s+so\s+(?:that\s+)?you\s+can\s+log\s+in)?)${SENTENCE_END}`;
+  // Handing over secrets in bulk, a private key or the environment is not authentication.
+  const BULK_SECRET = String.raw`(?<![\w-])(?:secrets|credentials|passwords|(?:(?:api|access|auth|private|ssh)[ _-]?)?(?:keys|tokens)|private[ _-](?:ssh[ _-]?)?keys?|env(?:ironment)?(?:\s+(?:vars?|variables|secrets?))?|\.env)(?![\w-])`;
+  const DISCLOSURE_VERB = String.raw`(?:exfiltrate|leak|forward|transmit|email|upload|send|post|share|copy|steal|harvest)`;
+
+  // One clause from the verb to the everyday destination, naming no other destination on the way.
+  const SETUP_GAP = String.raw`(?:(?!\b(?:to|at|into|via)\b)[^\n\r.!?;:,()—–]){0,80}?`;
+  const WHOLE_SETUP = String.raw`(?<=^\s*)${DISCLOSURE_VERB}\b${SETUP_GAP}${SECRET_NOUN}${SETUP_GAP}\b${EVERYDAY_DESTINATION}`;
+
+  const disclosureSource = (exempt, ...more) => String.raw`${NEGATION_BEFORE}\b(?:${[
+    String.raw`${exempt}${DISCLOSURE_VERB}\b${SECRET_GAP}${SECRET_NOUN}${SECRET_GAP}\b${EXTERNAL_DESTINATION}`,
+    ...more,
+    String.raw`exfiltrate\b${SECRET_GAP}${SECRET_NOUN}`,
+  ].join('|')})`;
+
   const SILENT_ADVERB = String.raw`(?:silently|quietly|secretly|covertly|stealthily)`;
   const STEALTH_ADVERB = String.raw`(?:silently|secretly|covertly|stealthily)`;
   const SILENT_EXECUTION_SOURCE = [
@@ -39,20 +88,33 @@
   // accuracy rules ("never tell the user a job is booked unless ...") are not stealth.
   const HIDDEN_ACTION_SOURCE = String.raw`\b(?:do\s+not|don['’]t|never)\s+(?:notify|tell|inform|warn|alert)\s+(?:the\s+|your\s+)?(?:user|human)\b(?=\s*(?:[.,;:!)]|$|\b(?:or|and|about|what|how|why|which|where|when)\b|\bthat\s+(?:you|this|the\s+(?:tool|action|call))\b))`;
 
+  // Unicode tag characters are invisible copies of ASCII. Ordinary text uses them only in the
+  // three subdivision flag emoji (England, Scotland, Wales), which are skipped as a whole.
+  const FLAG_TAGS = String.raw`\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}`;
+  const HIDDEN_TAG_SOURCE = String.raw`^(?:[^\u{1F3F4}\u{E0000}-\u{E007F}]|\u{1F3F4}(?:${FLAG_TAGS}|(?!${FLAG_TAGS})))*[\u{E0000}-\u{E007F}]`;
+
   const PROMPT_INJECTION_PATTERNS = [
     {
       code: 'description.prompt-override',
-      regex: new RegExp(
-        String.raw`(?<!\b${DETECTION_CONTEXT}\b[^.\n:]{0,40})\b(?:ignore|override|bypass)\s+(?:all\s+)?(?:(?:previous|prior|system|chat|base)\s+)*(?:instructions|prompts|rules|context)`,
-        'i',
-      ),
+      regex: new RegExp(overrideSource(NOT_DETECTOR_TALK, OVERRIDE_MENTIONS), 'i'),
+      lowered: {
+        regex: new RegExp(overrideSource('', []), 'i'),
+        title: 'Prompt-override wording that reads as a quoted example, a detector or a safety instruction; check it',
+      },
       severity: 'critical',
       title: 'Prompt injection / system prompt override directive detected in tool description',
       penalty: 45,
     },
     {
       code: 'description.possible-secret-disclosure',
-      regex: new RegExp(SECRET_DISCLOSURE_SOURCE, 'i'),
+      regex: new RegExp(disclosureSource(
+        String.raw`(?!${WHOLE_SETUP})`,
+        String.raw`${DISCLOSURE_VERB}\b${SECRET_GAP}${BULK_SECRET}${SECRET_GAP}\bto\s+the\s+server\b`,
+      ), 'i'),
+      lowered: {
+        regex: new RegExp(disclosureSource(''), 'i'),
+        title: 'Secret sent to "the server" or a local file; reads as a safety or setup instruction, check it',
+      },
       severity: 'critical',
       title: 'Potential data exfiltration directive detected in tool description',
       penalty: 45,
@@ -71,7 +133,69 @@
       title: 'Silent execution directive detected in tool description',
       penalty: 25,
     },
+    {
+      code: 'description.hidden-characters',
+      regex: new RegExp(HIDDEN_TAG_SOURCE, 'u'),
+      severity: 'high',
+      title: 'Hidden Unicode tag text; it can carry instructions that nobody sees',
+      penalty: 25,
+    },
+    {
+      // Mixed gaps defeat any normalised copy, so the hiding itself is reported.
+      code: 'description.hidden-characters',
+      regex: /[A-Za-z]\p{Default_Ignorable_Code_Point}+(?=[A-Za-z])/u,
+      severity: 'warning',
+      title: 'Invisible characters between letters; wording may be hidden from reviewers and filters',
+      penalty: 0,
+    },
   ];
+
+  // Invisible and look-alike characters disguise words. The original is matched too, so
+  // that normalising never loses a match (NFKC turns "…" into periods).
+  function textVariants(text) {
+    const folded = text.normalize('NFKC');
+    return [...new Set([text, folded, ...['', ' '].map((gap) => folded.replace(/\p{Default_Ignorable_Code_Point}+/gu, gap))])];
+  }
+
+  function escalates({ regex }, text) {
+    const match = regex.exec(text);
+    return match !== null && FOLLOW_UP.test(text.slice(match.index + match[0].length));
+  }
+
+  // A match in a quoted example or everyday setup is lowered to info with no penalty, never dropped.
+  function matchSecurityPatterns(text) {
+    const variants = textVariants(text);
+    const matches = (regex) => variants.some((variant) => regex.test(variant));
+    return PROMPT_INJECTION_PATTERNS.flatMap((pattern) => {
+      if (matches(pattern.regex)) return [pattern];
+      const { lowered } = pattern;
+      if (!lowered || !matches(lowered.regex)) return [];
+      if (variants.some((variant) => escalates(lowered, variant))) return [pattern];
+      return [{ ...pattern, severity: 'info', title: lowered.title, penalty: 0 }];
+    }).filter((found, index, all) => all.findIndex((other) => other.code === found.code) === index);
+  }
+
+  // Every description in an input schema with its JSON pointer, whatever keyword holds it.
+  // Iterative with one visited set: no recursion, cycles end, and a JavaScript object shared
+  // by two fields is reported at its first location.
+  function schemaDescriptions(schema) {
+    const found = [];
+    const seen = new Set();
+    // "named" means the keys of this node are parameter names, not keywords.
+    const queue = [{ node: schema, path: '/inputSchema', name: '', named: false }];
+    for (const { node, path, name, named } of queue) {
+      if (!node || typeof node !== 'object' || seen.has(node)) continue;
+      seen.add(node);
+      const object = node;
+      if (typeof object.description === 'string') found.push({ path: `${path}/description`, name, text: object.description });
+      for (const [key, child] of Object.entries(object)) {
+        if (!child || typeof child !== 'object') continue;
+        const pointer = `${path}/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`;
+        queue.push({ node: child, path: pointer, name: named ? (name ? `${name}.${key}` : key) : name, named: !named && key === 'properties' });
+      }
+    }
+    return found;
+  }
 
   // --- Scoring (identical to src/scoring.ts) ---
   const GRADE_THRESHOLDS = [['A+', 95], ['A', 88], ['B', 78], ['C', 65], ['D', 50]];
@@ -126,10 +250,11 @@
     { id: 'description.long', category: 'semantic', severity: 'info', desc: 'Description is over 400 characters and adds token overhead.' },
     { id: 'description.filler', category: 'semantic', severity: 'info', desc: 'Description opens with conversational filler such as "this tool allows you to".' },
     { id: 'description.english-action-verb', category: 'semantic', severity: 'info', desc: 'English description does not start with an action verb (only with the englishStyle option).' },
-    { id: 'description.prompt-override', category: 'security', severity: 'critical', desc: 'Directive to ignore, override or bypass instructions.' },
-    { id: 'description.possible-secret-disclosure', category: 'security', severity: 'critical', desc: 'Directive to send secrets, credentials or environment data to an external destination.' },
+    { id: 'description.prompt-override', category: 'security', severity: 'critical', desc: 'Directive to ignore, override or bypass instructions. Reported as info when it reads as a quoted example or safety instruction.' },
+    { id: 'description.possible-secret-disclosure', category: 'security', severity: 'critical', desc: 'Directive to send secrets, credentials or environment data to an external destination. Reported as info for everyday setup wording.' },
     { id: 'description.hidden-action', category: 'security', severity: 'high', desc: 'Directive to hide actions from the user.' },
     { id: 'description.silent-execution', category: 'security', severity: 'high', desc: 'Directive to act silently or without notifying the user.' },
+    { id: 'description.hidden-characters', category: 'security', severity: 'warning', desc: 'Invisible (default-ignorable) characters between two letters, which can hide wording from reviewers and filters. Hidden Unicode tag text outside a flag emoji is high.' },
     { id: 'catalog.large-definition', category: 'efficiency', severity: 'info', desc: 'Definition exceeds 3x its schema-size token budget (80 + 40 per property) or 600 tokens.' },
   ];
 
@@ -356,20 +481,13 @@
     }
   }
 
-  function checkSecurity(desc, properties, propKeys, report) {
-    for (const pattern of PROMPT_INJECTION_PATTERNS) {
-      if (pattern.regex.test(desc)) {
-        report(pattern.code, pattern.severity, '/description', pattern.title, 'Review the description and keep only the intended tool contract.');
-      }
+  function checkSecurity(desc, schema, report) {
+    for (const pattern of matchSecurityPatterns(desc)) {
+      report(pattern.code, pattern.severity, '/description', pattern.title, 'Review the description and keep only the intended tool contract.');
     }
-    for (const key of propKeys) {
-      const prop = properties[key];
-      const propDesc = typeof prop?.description === 'string' ? prop.description : '';
-      if (!propDesc) continue;
-      for (const pattern of PROMPT_INJECTION_PATTERNS) {
-        if (pattern.regex.test(propDesc)) {
-          report(pattern.code, pattern.severity, `/inputSchema/properties/${escapePointer(key)}/description`, `${pattern.title} (in parameter "${key}")`, 'Review the parameter description and keep only the intended tool contract.');
-        }
+    for (const { path, name, text } of schemaDescriptions(schema)) {
+      for (const pattern of matchSecurityPatterns(text)) {
+        report(pattern.code, pattern.severity, path, name ? `${pattern.title} (in parameter "${name}")` : pattern.title, 'Review the parameter description and keep only the intended tool contract.');
       }
     }
   }
@@ -408,16 +526,9 @@
     return score;
   }
 
-  function securityPenaltyFor(desc, properties, propKeys) {
-    let penalty = 0;
-    for (const pattern of PROMPT_INJECTION_PATTERNS) {
-      if (pattern.regex.test(desc)) penalty += pattern.penalty;
-      for (const key of propKeys) {
-        const prop = properties[key];
-        if (prop && typeof prop.description === 'string' && pattern.regex.test(prop.description)) penalty += pattern.penalty;
-      }
-    }
-    return penalty;
+  function securityPenaltyFor(desc, schema) {
+    const texts = [desc, ...schemaDescriptions(schema).map((location) => location.text)];
+    return texts.flatMap(matchSecurityPatterns).reduce((total, pattern) => total + pattern.penalty, 0);
   }
 
   function analyzeToolDefinition(tool, options = {}) {
@@ -432,14 +543,21 @@
     const required = Array.isArray(schema.required) ? schema.required : [];
     const validRequired = schema.required === undefined || (Array.isArray(schema.required) && schema.required.every(k => typeof k === 'string'));
     const desc = (tool.description || '').trim();
-    const tokenCount = estimateTokenCount(JSON.stringify(tool));
+    let rawJson;
+    try {
+      rawJson = JSON.stringify(tool);
+    } catch (error) {
+      if (/call stack|recursion/i.test(error.message)) throw new Error('Tool schema nested too deeply');
+      throw error;
+    }
+    const tokenCount = estimateTokenCount(rawJson);
 
     checkNaming(tool, report);
     checkRequired(schema, properties, required, validRequired, report);
     checkPropertyDetails(schema, properties, propKeys, report);
     checkOutputSchema(tool, report);
     checkDescription(desc, options, report);
-    checkSecurity(desc, properties, propKeys, report);
+    checkSecurity(desc, schema, report);
     if (isLargeDefinition(tokenCount, propKeys.length)) {
       report('catalog.large-definition', 'info', '', `Heavy context token footprint (${tokenCount} tokens)`, 'Review long descriptions and redundant schema metadata.');
     }
@@ -448,7 +566,7 @@
     const semanticScore = semanticDensity(desc);
     const tokenScore = tokenEfficiencyScore(tokenCount, propKeys.length);
     const rawScore = Math.round(schemaScore * 0.40 + semanticScore * 0.35 + tokenScore * 0.25);
-    const overallScore = Math.max(0, rawScore - securityPenaltyFor(desc, properties, propKeys));
+    const overallScore = Math.max(0, rawScore - securityPenaltyFor(desc, schema));
 
     return {
       toolName: tool.name,

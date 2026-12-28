@@ -60,7 +60,9 @@ test('every code emitted on the registry, presets and hostile probes is in RULES
       assert.ok(rule, `emitted code ${d.code} is missing from RULES`);
       seen.set(d.code, true);
       // schema.required-without-property is warning, or critical on closed schemas.
-      if (d.code !== 'schema.required-without-property') assert.equal(d.severity, rule.severity, d.code);
+      // The two critical security rules report info for quoted examples and everyday setup.
+      const lowered = d.severity === 'info' && rule.category === 'security' && rule.severity === 'critical';
+      if (d.code !== 'schema.required-without-property' && !lowered) assert.equal(d.severity, rule.severity, d.code);
     }
   }
   assert.ok(seen.size >= 20, `probe corpus only exercised ${seen.size} codes`);
