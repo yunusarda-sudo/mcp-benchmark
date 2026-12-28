@@ -35,7 +35,7 @@ node dist/cli.js --submit my-tools.json \
   --category "Productivity & Notes" \
   --repo "https://github.com/my-org/my-awesome-mcp"
 ```
-This writes `registry/servers/manual-<slug>.json` with `"source": { "type": "manual", "submittedAt": "..." }`, conforming to [`registry/schema.json`](registry/schema.json). The leaderboard labels these as manual entries. Open a pull request with the file.
+This writes `registry/servers/manual-<slug>.json` with `"source": { "type": "manual", "submittedAt": "..." }`, conforming to [`registry/schema.json`](registry/schema.json). The leaderboard labels these as manual entries. Open a pull request with the file. The Validate Server Submission workflow checks added or changed registry files against the schema (including provenance and timestamps) and fails with the filename and field for invalid entries.
 
 ---
 
