@@ -5,6 +5,10 @@ import {
   StreamableHTTPClientTransport,
   StreamableHTTPError,
 } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { ResultSchema, ToolSchema } from '@modelcontextprotocol/sdk/types.js';
+import { commandSecrets, envSecrets } from './safeText.js';
+import { relayStderr } from './stderrRelay.js';
+import { assertToolDefinition } from './toolDefinition.js';
 import { McpToolDefinition } from './types.js';
 import { VERSION } from './version.js';
 
@@ -26,9 +30,23 @@ async function listAllTools(client: Client): Promise<McpToolDefinition[]> {
   const seenCursors = new Set<string>();
   let cursor: string | undefined;
   do {
-    const page = await client.listTools(cursor === undefined ? undefined : { cursor });
+    // Not client.listTools(): the SDK rejects the whole list over one field that a rule should report.
+    const page = await client.request(
+      { method: 'tools/list', params: cursor === undefined ? undefined : { cursor } },
+      ResultSchema
+    );
+    if (!Array.isArray(page.tools)) {
+      throw new Error('MCP server returned a tools/list response without a "tools" array.');
+    }
     for (const tool of page.tools) {
-      tools.push(tool);
+      assertToolDefinition(tool, tools.length);
+      // A well-formed tool keeps the SDK's parsed shape, so unknown fields do not change its token count.
+      // Its inputSchema stays raw: the SDK drops a parameter named __proto__, hiding its text from the rules.
+      const parsed = ToolSchema.safeParse(tool);
+      tools.push(parsed.success ? { ...parsed.data, inputSchema: tool.inputSchema } : tool);
+    }
+    if (page.nextCursor !== undefined && typeof page.nextCursor !== 'string') {
+      throw new Error('MCP server returned a non-string tools/list cursor.');
     }
     cursor = page.nextCursor;
     if (cursor !== undefined) {
@@ -45,21 +63,27 @@ async function listAllTools(client: Client): Promise<McpToolDefinition[]> {
  * tool definitions. The transport is always closed before returning, even when
  * the server fails to start or errors during the handshake. `env` is added to
  * the small default environment (PATH, HOME, ...); nothing else is inherited.
+ * The server's stderr is relayed line by line after `[name]`, with control characters
+ * escaped and secret `env` values and credential arguments masked.
  */
 export async function fetchToolsFromStdioServer(
   command: string,
   args: string[] = [],
   timeoutMs: number = 20000,
-  env?: Record<string, string>
+  env?: Record<string, string>,
+  name: string = command.split(/[\\/]/).pop()!
 ): Promise<McpToolDefinition[]> {
   // Merged here because older SDK versions replace the defaults, losing PATH, when env is set.
-  const transport = new StdioClientTransport({ command, args, env: { ...getDefaultEnvironment(), ...env } });
+  const transport = new StdioClientTransport({ command, args, env: { ...getDefaultEnvironment(), ...env }, stderr: 'pipe' });
+  const stderr = relayStderr(transport, [...envSecrets(env), ...commandSecrets([command, ...args.map(String)])], name);
   const client = new Client(CLIENT_INFO);
 
   try {
     return await withTimeout(
       (async () => {
-        await client.connect(transport);
+        const connecting = client.connect(transport); // spawns the process before its first await
+        stderr.watchExit();
+        await connecting;
         return await listAllTools(client);
       })(),
       timeoutMs,
@@ -67,6 +91,7 @@ export async function fetchToolsFromStdioServer(
     );
   } finally {
     await transport.close();
+    await stderr.flush();
   }
 }
 

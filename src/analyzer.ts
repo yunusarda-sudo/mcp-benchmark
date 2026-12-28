@@ -3,7 +3,10 @@ import {
   ALL_RULES,
   RuleContext,
   hasValidPropertyType,
+  createTypeChecker,
   PROMPT_INJECTION_PATTERNS,
+  matchSecurityPatterns,
+  schemaDescriptions,
   FLUFF_PATTERNS,
   IMPERATIVE_ACTION_VERBS,
 } from './rules/index.js';
@@ -30,7 +33,13 @@ export function analyzeToolDefinition(tool: McpToolDefinition, options: Analysis
   const validRequired = schema.required === undefined
     || (Array.isArray(schema.required) && schema.required.every(key => typeof key === 'string'));
   const desc = (tool.description || '').trim();
-  const rawJson = JSON.stringify(tool);
+  let rawJson: string;
+  try {
+    rawJson = JSON.stringify(tool);
+  } catch (error) {
+    if (/call stack|recursion/i.test((error as Error).message)) throw new Error('Tool schema nested too deeply');
+    throw error;
+  }
   const tokenCount = estimateTokenCount(rawJson);
 
   const context: RuleContext = {
@@ -64,9 +73,10 @@ export function analyzeToolDefinition(tool: McpToolDefinition, options: Analysis
     let describedPropsCount = 0;
     let enumConstrainedCount = 0;
 
+    const isTypedProp = createTypeChecker(schema);
     for (const key of propKeys) {
       const prop = properties[key];
-      if (hasValidPropertyType(prop)) {
+      if (isTypedProp(prop)) {
         typedCount++;
       }
       if (prop && (prop.description || prop.title)) {
@@ -123,18 +133,9 @@ export function analyzeToolDefinition(tool: McpToolDefinition, options: Analysis
   const tokenScore = tokenEfficiencyScore(tokenCount, propKeys.length);
 
   // 4. Security & Prompt-Injection Hygiene
-  let securityPenalty = 0;
-  for (const pattern of PROMPT_INJECTION_PATTERNS) {
-    if (pattern.regex.test(desc)) {
-      securityPenalty += pattern.penalty;
-    }
-    for (const key of propKeys) {
-      const prop = properties[key];
-      if (prop && typeof prop.description === 'string' && pattern.regex.test(prop.description)) {
-        securityPenalty += pattern.penalty;
-      }
-    }
-  }
+  const securityPenalty = [desc, ...schemaDescriptions(schema).map((location) => location.text)]
+    .flatMap(matchSecurityPatterns)
+    .reduce((total, pattern) => total + pattern.penalty, 0);
 
   // Weighted Tool Quality Index (TQI)
   const rawScore = Math.round(

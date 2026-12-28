@@ -29,7 +29,7 @@ export function inferTypeFromEnum(values: unknown[]): JsonSchemaType | JsonSchem
 }
 
 function hasCompositionType(prop: Record<string, unknown>): boolean {
-  return (Array.isArray(prop.oneOf) && prop.oneOf.length > 0) || (Array.isArray(prop.anyOf) && prop.anyOf.length > 0);
+  return [prop.oneOf, prop.anyOf, prop.allOf].some((list) => Array.isArray(list) && list.length > 0);
 }
 
 function capitalizeFirstLetter(str: string): string {
@@ -113,7 +113,7 @@ export function fixToolDefinition(tool: McpToolDefinition): { fixedTool: McpTool
           detail: `Removed empty enum array from property "${propName}"`,
         });
       }
-      if (propVal.type === undefined && !hasCompositionType(propVal as Record<string, unknown>)) {
+      if (propVal.type === undefined && propVal.$ref === undefined && !hasCompositionType(propVal as Record<string, unknown>)) {
         if (Array.isArray(propVal.enum) && propVal.enum.length > 0) {
           propVal.type = inferTypeFromEnum(propVal.enum);
           changes.push({

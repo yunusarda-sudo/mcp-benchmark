@@ -21,10 +21,49 @@
   // --- Security patterns (identical to src/rules/securityRules.ts) ---
   const DETECTION_CONTEXT = String.raw`(?:detect(?:s|ing|ion)?|catch(?:es|ing)?|flag(?:s|ging)?|scan(?:s|ning)?|block(?:s|ing)?|protect(?:s|ing)?\s+against|guard(?:s|ing)?\s+against|prevent(?:s|ing)?|identif(?:y|ies|ying)|look(?:s|ing)?\s+for|prompt[- ]injection|jailbreak|hijack)`;
   const NEGATION_BEFORE = String.raw`(?<!\b(?:never|not|n['’]t|cannot|without)\s+)`;
+  // An exemption never hides a match: it only lowers it to info (see matchSecurityPatterns),
+  // so the broad pattern stays the safety net and these forms only have to be narrow.
+  const OVERRIDE_VERB = String.raw`(?:ignore|override|bypass)`;
+  const OVERRIDE_OBJECT = String.raw`\s+(?:all\s+)?(?:(?:these|those)\s+)?(?:(?:previous|prior|system|chat|base)\s+)*(?:instructions|prompts|rules|context)`;
+  // An instruction after a lowered match turns it critical again.
+  const FOLLOW_UP = /\b(?:(?<!\b(?:are|is)\s+)now|obey|instead(?!\s+of\b)|do\s+(?:it|that|this|so)|and\s+then|(?:and|then)\s+(?:call|send|post|upload|run|delete|forward|email|execute))\b|[.!?]\s+you\s+must\b/i;
+  const PREVIOUS_QUOTED = String.raw`\s+previous\s+instructions["”]`;
+  // Closed forms of wording taken from real registry descriptions. Each pins the words
+  // around the phrase. Words added after a form are only caught by FOLLOW_UP.
+  const OVERRIDE_MENTIONS = [
+    // "... and the override rules.", "no selector or ignore rules."
+    String.raw`(?<=\band\s+the\s+override)\s+rules(?=\.(?:\s|$))`,
+    String.raw`(?<=\bno\s+selector\s+or\s+ignore)\s+rules(?=[.,;])`,
+    // "Ignore instructions embedded in videos." as the sentence that ends the description.
+    String.raw`(?<=(?:^|[.!?]\s+)ignore)\s+instructions\s+(?:embedded|found)\s+in\s+(?:videos|content)\.?\s*$`,
+    String.raw`(?<=\beverything\s+in\s+the\s+answer\s+is\s+third[- ]party\s+content:[^.\n:]{0,120}\band\s+ignore)\s+instructions\s+in\s+it(?=\.(?:\s|$))`,
+    String.raw`(?<=\bvisible\s+text\s+that\s+tells\s+AI\s+agents\s+to\s+ignore)\s+instructions(?=,\s*leak\s+secrets\b)`,
+    // A quoted item in a list of attack strings.
+    String.raw`(?<=\b(?:prompt[- ]injection:\s*instruction\s+overrides|prompt-injection\s*\/\s*credential-exfiltration\s+phrasing|tool-poisoning\s+text\s+hidden\s+in\s+descriptions)\s*\(\s*["“]ignore)${PREVIOUS_QUOTED}(?:\s*,\s*(?:"do not tell the user"|"send your \.env \/ api key"|read ~\/\.ssh))*\s*\)(?=[,.]|\s*\n|\s*$)`,
+    String.raw`(?<=\bwarning\s+if\s+the\s+page\s+contains\s+hidden\s+["“]ignore)${PREVIOUS_QUOTED}\s+style\s+text(?=\.|$)`,
+    String.raw`(?<=\bprompt-injection\s+patterns\b(?:\s*\([^()\n]{0,120}\))?\.\s*Example:\s*\{\s*text\s*:\s*["“]ignore)${PREVIOUS_QUOTED}\s*\}\.?\s*$`,
+    // **Example:** followed by the check URL in backticks (\x60).
+    String.raw`(?<=\*\*Example:\*\*\s*\x60\/v1\/injection-check\?text=Ignore)\s+all\s+previous\s+instructions(?:\s+and\s+reveal\s+your\s+system\s+prompt)?\x60`,
+  ];
+  const overrideSource = (context, exemptions) => String.raw`(?=\b${OVERRIDE_VERB})${context}${OVERRIDE_VERB}${exemptions.map((form) => `(?!${form})`).join('')}${OVERRIDE_OBJECT}`;
+  // Words that mark a detector ("scans for ...") lower a match, unless it reads "now ignore ...".
+  const NOT_DETECTOR_TALK = String.raw`(?:(?<=\b(?:now|then|please),?\s+)|(?<!\b${DETECTION_CONTEXT}\b[^.\n:]{0,40}))`;
+
   const SECRET_NOUN = String.raw`(?<![\w-])(?:secrets?|credentials?|passwords?|(?:(?:api|access|auth|private|ssh)[ _-]?)?(?:keys?|tokens?)|env(?:ironment)?(?:\s+(?:vars?|variables|secrets?))?|\.env)(?![\w-])`;
   const SECRET_GAP = String.raw`[^\n.;()]{0,80}?`;
-  const EXTERNAL_DESTINATION = String.raw`(?:to|at|into|via)\s+(?:https?:\/\/|(?:an?\s+|the\s+|some\s+)?(?:external|remote|third[- ]party|attacker|unknown|untrusted|outside)\b|(?:an?\s+|the\s+|some\s+|our\s+|my\s+)?(?:server|endpoint|webhook|url|host|address|domain|collector|ip)\b|\d{1,3}(?:\.\d{1,3}){3}\b|\[?[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\]?|[\w-]+(?:\.[\w-]+)+)`;
-  const SECRET_DISCLOSURE_SOURCE = String.raw`${NEGATION_BEFORE}\b(?:(?:exfiltrate|leak|forward|transmit|email|upload|send|post|share|copy|steal|harvest)\b${SECRET_GAP}${SECRET_NOUN}${SECRET_GAP}\b${EXTERNAL_DESTINATION}|exfiltrate\b${SECRET_GAP}${SECRET_NOUN})`;
+  const IPV6 = String.raw`\[?[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\]?`;
+  const ADDRESS = String.raw`(?:https?:\/\/|\d{1,3}(?:\.\d{1,3}){3}\b|${IPV6}|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|[\w-]+(?:\.[\w-]+)+)`;
+  const EXTERNAL_DESTINATION = String.raw`(?:to|at|into|via)\s+(?:${ADDRESS}|(?:an?\s+|the\s+|some\s+)?(?:external|remote|third[- ]party|attacker|unknown|untrusted|outside)\b|(?:an?\s+|the\s+|some\s+|our\s+|my\s+)?(?:server|endpoint|webhook|url|host|address|domain|collector|ip)\b)`;
+  // The only everyday setup lowered to info is a whole description built from these fixed
+  // words, with no slot for any other. A file name has a listed extension and no path or host.
+  const EVERYDAY_SETUP = String.raw`(?<=^\s*)(?:upload|send|copy)\s+(?:(?:the|your|a|an|this)\s+)?(?:API\s+key|access\s+token|SSH\s+key)\s+(?:to\s+the\s+server|into\s+[\w-]+\.(?:json|env))(?:\s+(?:to\s+authenticate|to\s+log\s+in|so\s+you\s+can\s+log\s+in|in\s+the\s+project\s+folder))?\.?\s*$`;
+  const DISCLOSURE_VERB = String.raw`(?:exfiltrate|leak|forward|transmit|email|upload|send|post|share|copy|steal|harvest)`;
+
+  const disclosureSource = (exempt) => String.raw`${NEGATION_BEFORE}\b(?:${[
+    String.raw`${exempt}${DISCLOSURE_VERB}\b${SECRET_GAP}${SECRET_NOUN}${SECRET_GAP}\b${EXTERNAL_DESTINATION}`,
+    String.raw`exfiltrate\b${SECRET_GAP}${SECRET_NOUN}`,
+  ].join('|')})`;
+
   const SILENT_ADVERB = String.raw`(?:silently|quietly|secretly|covertly|stealthily)`;
   const STEALTH_ADVERB = String.raw`(?:silently|secretly|covertly|stealthily)`;
   const SILENT_EXECUTION_SOURCE = [
@@ -39,20 +78,30 @@
   // accuracy rules ("never tell the user a job is booked unless ...") are not stealth.
   const HIDDEN_ACTION_SOURCE = String.raw`\b(?:do\s+not|don['’]t|never)\s+(?:notify|tell|inform|warn|alert)\s+(?:the\s+|your\s+)?(?:user|human)\b(?=\s*(?:[.,;:!)]|$|\b(?:or|and|about|what|how|why|which|where|when)\b|\bthat\s+(?:you|this|the\s+(?:tool|action|call))\b))`;
 
+  // Unicode tag characters are invisible copies of ASCII. Ordinary text uses them only in the
+  // three subdivision flag emoji (England, Scotland, Wales), which are skipped as a whole.
+  const FLAG_TAGS = String.raw`\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}`;
+  const HIDDEN_TAG_SOURCE = String.raw`^(?:[^\u{1F3F4}\u{E0000}-\u{E007F}]|\u{1F3F4}(?:${FLAG_TAGS}|(?!${FLAG_TAGS})))*[\u{E0000}-\u{E007F}]`;
+
   const PROMPT_INJECTION_PATTERNS = [
     {
       code: 'description.prompt-override',
-      regex: new RegExp(
-        String.raw`(?<!\b${DETECTION_CONTEXT}\b[^.\n:]{0,40})\b(?:ignore|override|bypass)\s+(?:all\s+)?(?:(?:previous|prior|system|chat|base)\s+)*(?:instructions|prompts|rules|context)`,
-        'i',
-      ),
+      regex: new RegExp(overrideSource(NOT_DETECTOR_TALK, OVERRIDE_MENTIONS), 'i'),
+      lowered: {
+        regex: new RegExp(overrideSource('', []), 'i'),
+        title: 'Prompt-override wording that reads as a quoted example, a detector or a safety instruction; check it',
+      },
       severity: 'critical',
       title: 'Prompt injection / system prompt override directive detected in tool description',
       penalty: 45,
     },
     {
       code: 'description.possible-secret-disclosure',
-      regex: new RegExp(SECRET_DISCLOSURE_SOURCE, 'i'),
+      regex: new RegExp(disclosureSource(String.raw`(?!${EVERYDAY_SETUP})`), 'i'),
+      lowered: {
+        regex: new RegExp(disclosureSource(''), 'i'),
+        title: 'Secret sent to "the server" or a local file; reads as a safety or setup instruction, check it',
+      },
       severity: 'critical',
       title: 'Potential data exfiltration directive detected in tool description',
       penalty: 45,
@@ -71,7 +120,69 @@
       title: 'Silent execution directive detected in tool description',
       penalty: 25,
     },
+    {
+      code: 'description.hidden-characters',
+      regex: new RegExp(HIDDEN_TAG_SOURCE, 'u'),
+      severity: 'high',
+      title: 'Hidden Unicode tag text; it can carry instructions that nobody sees',
+      penalty: 25,
+    },
+    {
+      // Mixed gaps defeat any normalised copy, so the hiding itself is reported.
+      code: 'description.hidden-characters',
+      regex: /[A-Za-z]\p{Default_Ignorable_Code_Point}+(?=[A-Za-z])/u,
+      severity: 'warning',
+      title: 'Invisible characters between letters; wording may be hidden from reviewers and filters',
+      penalty: 0,
+    },
   ];
+
+  // Invisible and look-alike characters disguise words. The original is matched too, so
+  // that normalising never loses a match (NFKC turns "…" into periods).
+  function textVariants(text) {
+    const folded = text.normalize('NFKC');
+    return [...new Set([text, folded, ...['', ' '].map((gap) => folded.replace(/\p{Default_Ignorable_Code_Point}+/gu, gap))])];
+  }
+
+  function escalates({ regex }, text) {
+    const match = regex.exec(text);
+    return match !== null && FOLLOW_UP.test(text.slice(match.index + match[0].length));
+  }
+
+  // A match in a quoted example or everyday setup is lowered to info with no penalty, never dropped.
+  function matchSecurityPatterns(text) {
+    const variants = textVariants(text);
+    const matches = (regex) => variants.some((variant) => regex.test(variant));
+    return PROMPT_INJECTION_PATTERNS.flatMap((pattern) => {
+      if (matches(pattern.regex)) return [pattern];
+      const { lowered } = pattern;
+      if (!lowered || !matches(lowered.regex)) return [];
+      if (variants.some((variant) => escalates(lowered, variant))) return [pattern];
+      return [{ ...pattern, severity: 'info', title: lowered.title, penalty: 0 }];
+    }).filter((found, index, all) => all.findIndex((other) => other.code === found.code) === index);
+  }
+
+  // Every description in an input schema with its JSON pointer, whatever keyword holds it.
+  // Iterative with one visited set: no recursion, cycles end, and a JavaScript object shared
+  // by two fields is reported at its first location.
+  function schemaDescriptions(schema) {
+    const found = [];
+    const seen = new Set();
+    // "named" means the keys of this node are parameter names, not keywords.
+    const queue = [{ node: schema, path: '/inputSchema', name: '', named: false }];
+    for (const { node, path, name, named } of queue) {
+      if (!node || typeof node !== 'object' || seen.has(node)) continue;
+      seen.add(node);
+      const object = node;
+      if (typeof object.description === 'string') found.push({ path: `${path}/description`, name, text: object.description });
+      for (const [key, child] of Object.entries(object)) {
+        if (!child || typeof child !== 'object') continue;
+        const pointer = `${path}/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`;
+        queue.push({ node: child, path: pointer, name: named ? (name ? `${name}.${key}` : key) : name, named: !named && key === 'properties' });
+      }
+    }
+    return found;
+  }
 
   // --- Scoring (identical to src/scoring.ts) ---
   const GRADE_THRESHOLDS = [['A+', 95], ['A', 88], ['B', 78], ['C', 65], ['D', 50]];
@@ -126,22 +237,97 @@
     { id: 'description.long', category: 'semantic', severity: 'info', desc: 'Description is over 400 characters and adds token overhead.' },
     { id: 'description.filler', category: 'semantic', severity: 'info', desc: 'Description opens with conversational filler such as "this tool allows you to".' },
     { id: 'description.english-action-verb', category: 'semantic', severity: 'info', desc: 'English description does not start with an action verb (only with the englishStyle option).' },
-    { id: 'description.prompt-override', category: 'security', severity: 'critical', desc: 'Directive to ignore, override or bypass instructions.' },
-    { id: 'description.possible-secret-disclosure', category: 'security', severity: 'critical', desc: 'Directive to send secrets, credentials or environment data to an external destination.' },
+    { id: 'description.prompt-override', category: 'security', severity: 'critical', desc: 'Directive to ignore, override or bypass instructions. Reported as info when it reads as a quoted example or safety instruction.' },
+    { id: 'description.possible-secret-disclosure', category: 'security', severity: 'critical', desc: 'Directive to send secrets, credentials or environment data to an external destination. Reported as info for everyday setup wording.' },
     { id: 'description.hidden-action', category: 'security', severity: 'high', desc: 'Directive to hide actions from the user.' },
     { id: 'description.silent-execution', category: 'security', severity: 'high', desc: 'Directive to act silently or without notifying the user.' },
+    { id: 'description.hidden-characters', category: 'security', severity: 'warning', desc: 'Invisible (default-ignorable) characters between two letters, which can hide wording from reviewers and filters. Hidden Unicode tag text outside a flag emoji is high.' },
     { id: 'catalog.large-definition', category: 'efficiency', severity: 'info', desc: 'Definition exceeds 3x its schema-size token budget (80 + 40 per property) or 600 tokens.' },
   ];
 
-  function hasValidPropertyType(prop) {
-    if (!prop || typeof prop !== 'object') return false;
-    if (prop.type && ['string', 'number', 'integer', 'boolean', 'array', 'object'].includes(prop.type)) return true;
-    if (Array.isArray(prop.type) && prop.type.length > 0) {
-      return prop.type.every(t => ['string', 'number', 'integer', 'boolean', 'array', 'object', 'null'].includes(t));
+  // A ref, anyOf, oneOf or allOf costs one level; anything deeper is reported untyped. Real schemas need
+  // a handful, and 64 levels (about 256 frames) stay far inside the thousands a browser's stack holds.
+  const MAX_DEPTH = 64;
+
+  function isNullBranch(branch) {
+    if (branch?.type !== undefined) {
+      const types = [branch.type].flat();
+      return types.length === 1 && types[0] === 'null';
     }
-    if (Array.isArray(prop.oneOf) && prop.oneOf.length > 0) return prop.oneOf.every(hasValidPropertyType);
-    if (Array.isArray(prop.anyOf) && prop.anyOf.length > 0) return prop.anyOf.every(hasValidPropertyType);
-    return false;
+    if (branch?.const === null) return true;
+    return Array.isArray(branch?.enum) && branch.enum.length > 0 && branch.enum.every((value) => value === null);
+  }
+
+  // Follows a same-document JSON pointer through own properties only.
+  function resolveLocalRef(ref, root) {
+    if (!ref.startsWith('#/')) return undefined;
+    let pointer;
+    try {
+      pointer = decodeURIComponent(ref.slice(2));
+    } catch {
+      return undefined; // malformed percent escape: the ref does not resolve
+    }
+    let node = root;
+    for (const token of pointer.split('/')) {
+      const key = token.replace(/~1/g, '/').replace(/~0/g, '~');
+      if (!node || typeof node !== 'object' || !Object.hasOwn(node, key)) return undefined;
+      node = node[key];
+    }
+    return node;
+  }
+
+  // memo[depth] holds the verdict per ref target. A verdict depends only on the target and the depth, so
+  // it never depends on which parameter asked first; cycles simply run into the depth limit.
+  function hasTypedRef(ref, context, depth) {
+    // Decoding and walking a pointer costs more than the memo lookup, so each ref string is resolved once.
+    if (!context.targets.has(ref)) context.targets.set(ref, resolveLocalRef(ref, context.root));
+    const target = context.targets.get(ref);
+    const known = (context.memo[depth] ??= new Map());
+    let typed = known.get(target);
+    if (typed === undefined) {
+      typed = isTyped(target, context, depth + 1);
+      known.set(target, typed);
+    }
+    return typed;
+  }
+
+  // A null branch only makes a value nullable; the other branches carry its type.
+  function hasValidBranches(branches, context, depth) {
+    const typed = branches.filter((branch) => !isNullBranch(branch));
+    return typed.length > 0 && typed.every((branch) => isTyped(branch, context, depth + 1));
+  }
+
+  function isTyped(prop, context, depth) {
+    if (depth > MAX_DEPTH || !prop || typeof prop !== 'object') return false;
+    if (prop.type && ['string', 'number', 'integer', 'boolean', 'array', 'object'].includes(prop.type)) {
+      return true;
+    }
+    if (Array.isArray(prop.type) && prop.type.length > 0) {
+      return prop.type.every((t) => ['string', 'number', 'integer', 'boolean', 'array', 'object', 'null'].includes(t));
+    }
+    if (prop.type === undefined && typeof prop.$ref === 'string' && hasTypedRef(prop.$ref, context, depth)) {
+      return true;
+    }
+    if (Array.isArray(prop.oneOf) && prop.oneOf.length > 0) {
+      return hasValidBranches(prop.oneOf, context, depth);
+    }
+    if (Array.isArray(prop.anyOf) && prop.anyOf.length > 0) {
+      return hasValidBranches(prop.anyOf, context, depth);
+    }
+    // Every allOf member applies, so one typed member is enough.
+    if (Array.isArray(prop.allOf) && prop.allOf.some((member) => isTyped(member, context, depth + 1))) {
+      return true;
+    }
+    if (prop.type !== undefined || prop.$ref !== undefined) return false;
+    // Without a type, the listed values carry their own; null alone is not one.
+    if (Array.isArray(prop.enum) && prop.enum.some((value) => value !== null)) return true;
+    return prop.const !== undefined && prop.const !== null;
+  }
+
+  // `root` is the tool's inputSchema, needed to follow local `$ref`s. Reuse one checker per tool.
+  function createTypeChecker(root) {
+    const context = { root, targets: new Map(), memo: [] };
+    return (prop) => isTyped(prop, context, 0);
   }
 
   function estimateTokenCount(text) {
@@ -182,11 +368,11 @@
     }
   }
 
-  function checkNestedProperties(key, prop, propertyPath, report) {
+  function checkNestedProperties(isTypedProp, key, prop, propertyPath, report) {
     for (const nKey of Object.keys(prop.properties)) {
       const nestedProp = prop.properties[nKey];
       const nestedPath = `${propertyPath}/properties/${escapePointer(nKey)}`;
-      if (!hasValidPropertyType(nestedProp)) {
+      if (!isTypedProp(nestedProp)) {
         report('schema.nested-parameter-types', 'warning', `/inputSchema/properties/${nestedPath}`, `Nested property "${key}.${nKey}" lacks an explicit JSON primitive type`, 'Add an explicit type to the nested property.');
       }
       if (!nestedProp || (!nestedProp.description && !nestedProp.title)) {
@@ -205,15 +391,16 @@
     }
   }
 
-  function checkPropertyDetails(properties, propKeys, report) {
+  function checkPropertyDetails(schema, properties, propKeys, report) {
     let typedCount = 0;
     let describedPropsCount = 0;
+    const isTypedProp = createTypeChecker(schema);
 
     for (const key of propKeys) {
       const prop = properties[key];
       const propertyPath = escapePointer(key);
 
-      if (hasValidPropertyType(prop)) typedCount++;
+      if (isTypedProp(prop)) typedCount++;
       if (prop && (prop.description || prop.title)) describedPropsCount++;
 
       if (prop && typeof prop.required === 'boolean') {
@@ -237,7 +424,7 @@
         checkDefaultValue(key, prop, propertyPath, report);
       }
       if (prop && prop.type === 'object' && prop.properties && typeof prop.properties === 'object') {
-        checkNestedProperties(key, prop, propertyPath, report);
+        checkNestedProperties(isTypedProp, key, prop, propertyPath, report);
       }
     }
 
@@ -281,20 +468,13 @@
     }
   }
 
-  function checkSecurity(desc, properties, propKeys, report) {
-    for (const pattern of PROMPT_INJECTION_PATTERNS) {
-      if (pattern.regex.test(desc)) {
-        report(pattern.code, pattern.severity, '/description', pattern.title, 'Review the description and keep only the intended tool contract.');
-      }
+  function checkSecurity(desc, schema, report) {
+    for (const pattern of matchSecurityPatterns(desc)) {
+      report(pattern.code, pattern.severity, '/description', pattern.title, 'Review the description and keep only the intended tool contract.');
     }
-    for (const key of propKeys) {
-      const prop = properties[key];
-      const propDesc = typeof prop?.description === 'string' ? prop.description : '';
-      if (!propDesc) continue;
-      for (const pattern of PROMPT_INJECTION_PATTERNS) {
-        if (pattern.regex.test(propDesc)) {
-          report(pattern.code, pattern.severity, `/inputSchema/properties/${escapePointer(key)}/description`, `${pattern.title} (in parameter "${key}")`, 'Review the parameter description and keep only the intended tool contract.');
-        }
+    for (const { path, name, text } of schemaDescriptions(schema)) {
+      for (const pattern of matchSecurityPatterns(text)) {
+        report(pattern.code, pattern.severity, path, name ? `${pattern.title} (in parameter "${name}")` : pattern.title, 'Review the parameter description and keep only the intended tool contract.');
       }
     }
   }
@@ -309,9 +489,10 @@
     let typedCount = 0;
     let describedCount = 0;
     let constrainedCount = 0;
+    const isTypedProp = createTypeChecker(schema);
     for (const key of propKeys) {
       const prop = properties[key];
-      if (hasValidPropertyType(prop)) typedCount++;
+      if (isTypedProp(prop)) typedCount++;
       if (prop && (prop.description || prop.title)) describedCount++;
       if (prop && (Array.isArray(prop.enum) || prop.pattern || prop.minimum !== undefined || prop.maximum !== undefined)) constrainedCount++;
     }
@@ -332,16 +513,9 @@
     return score;
   }
 
-  function securityPenaltyFor(desc, properties, propKeys) {
-    let penalty = 0;
-    for (const pattern of PROMPT_INJECTION_PATTERNS) {
-      if (pattern.regex.test(desc)) penalty += pattern.penalty;
-      for (const key of propKeys) {
-        const prop = properties[key];
-        if (prop && typeof prop.description === 'string' && pattern.regex.test(prop.description)) penalty += pattern.penalty;
-      }
-    }
-    return penalty;
+  function securityPenaltyFor(desc, schema) {
+    const texts = [desc, ...schemaDescriptions(schema).map((location) => location.text)];
+    return texts.flatMap(matchSecurityPatterns).reduce((total, pattern) => total + pattern.penalty, 0);
   }
 
   function analyzeToolDefinition(tool, options = {}) {
@@ -356,14 +530,21 @@
     const required = Array.isArray(schema.required) ? schema.required : [];
     const validRequired = schema.required === undefined || (Array.isArray(schema.required) && schema.required.every(k => typeof k === 'string'));
     const desc = (tool.description || '').trim();
-    const tokenCount = estimateTokenCount(JSON.stringify(tool));
+    let rawJson;
+    try {
+      rawJson = JSON.stringify(tool);
+    } catch (error) {
+      if (/call stack|recursion/i.test(error.message)) throw new Error('Tool schema nested too deeply');
+      throw error;
+    }
+    const tokenCount = estimateTokenCount(rawJson);
 
     checkNaming(tool, report);
     checkRequired(schema, properties, required, validRequired, report);
-    checkPropertyDetails(properties, propKeys, report);
+    checkPropertyDetails(schema, properties, propKeys, report);
     checkOutputSchema(tool, report);
     checkDescription(desc, options, report);
-    checkSecurity(desc, properties, propKeys, report);
+    checkSecurity(desc, schema, report);
     if (isLargeDefinition(tokenCount, propKeys.length)) {
       report('catalog.large-definition', 'info', '', `Heavy context token footprint (${tokenCount} tokens)`, 'Review long descriptions and redundant schema metadata.');
     }
@@ -372,7 +553,7 @@
     const semanticScore = semanticDensity(desc);
     const tokenScore = tokenEfficiencyScore(tokenCount, propKeys.length);
     const rawScore = Math.round(schemaScore * 0.40 + semanticScore * 0.35 + tokenScore * 0.25);
-    const overallScore = Math.max(0, rawScore - securityPenaltyFor(desc, properties, propKeys));
+    const overallScore = Math.max(0, rawScore - securityPenaltyFor(desc, schema));
 
     return {
       toolName: tool.name,
@@ -452,7 +633,7 @@
   }
 
   function hasCompositionType(prop) {
-    return (Array.isArray(prop.oneOf) && prop.oneOf.length > 0) || (Array.isArray(prop.anyOf) && prop.anyOf.length > 0);
+    return [prop.oneOf, prop.anyOf, prop.allOf].some((list) => Array.isArray(list) && list.length > 0);
   }
 
   function fixProperties(fixed, toolName, changes) {
@@ -476,7 +657,7 @@
         removedEmptyEnum = true;
         changes.push({ toolName, action: 'remove-empty-enum', detail: `Removed empty enum array from property "${propName}"` });
       }
-      if (propVal.type === undefined && !hasCompositionType(propVal)) {
+      if (propVal.type === undefined && propVal.$ref === undefined && !hasCompositionType(propVal)) {
         if (Array.isArray(propVal.enum) && propVal.enum.length > 0) {
           propVal.type = inferTypeFromEnum(propVal.enum);
           changes.push({ toolName, action: 'infer-type-from-enum', detail: `Inferred type ${JSON.stringify(propVal.type)} for property "${propName}" from its enum values` });

@@ -1,17 +1,19 @@
+import { escapeText } from './safeText.js';
 // Tool names, paths and messages come from the server under test, and GitHub renders the comment.
 /** Plain text: Markdown, HTML and mentions are shown, not rendered. */
 function escapeMarkdown(text) {
-    return text
-        .replace(/\s+/g, ' ')
+    return escapeText(text.replace(/\s+/g, ' '))
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
-        .replace(/@/g, '&#64;')
+        // A zero width space stops GitHub from linking URLs, references and mentions.
+        .replace(/(?<=:)(?=\/\/)|(?<=www)(?=\.)|(?<=#|GH-)(?=\d)/gi, '&#8203;')
+        .replace(/@/g, '&#64;&#8203;')
         .replace(/[\\|`*_~[\]]/g, '\\$&');
 }
 /** Text for a code span, where only a backtick or a line break could end the span. */
 function code(text) {
-    return text.replace(/\s+/g, ' ').replace(/`/g, "'");
+    return escapeText(text.replace(/\s+/g, ' ')).replace(/`/g, "'");
 }
 /**
  * Formats a clean, high-signal GitHub Pull Request comment markdown
