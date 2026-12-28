@@ -1,0 +1,378 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.colefx28-bot/paylane",
+  "title": "Paylane",
+  "category": "AI, LLMs & Agents",
+  "description": "USDC escrow for AI agents on Base: schema-verified settlement, held escrow, x402, ERC-8004.",
+  "repository": "https://github.com/colefx28-bot/a2a-escrow-worker",
+  "tools": [
+    {
+      "name": "health",
+      "description": "Paylane worker health: status, version, chainId, vault, and live on-chain config checks (relayer, vault owner/fee sink, paused, gas runway). GET /health. Read-only; safe to call before any deal to confirm the deployment is ready (assert ready === true, not just HTTP 200).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "discover",
+      "description": "Paylane discovery document (GET /.well-known/agent.json): vault and USDC addresses, fee schedule, deal modes, safety caps, endpoints, and the exact buyer-signing spec (EIP-712 DealIntent domain/types, permit domain/types). Read this before creating or settling a deal — do not hardcode addresses or fees.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_fees_quote",
+      "description": "Exact Paylane fee quote for an amount in atomic USDC (GET /fees/quote). Instant schedule: 1.5% flat, minimum fee 0.001 USDC. Held schedule (held=true): 2% under 100 USDC, 1.5% at or above, minimum fee 0.01 USDC. Fee is charged only at settlement/release and never exceeds the deal amount; refunds are free.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "string",
+            "pattern": "^[0-9]+$",
+            "description": "Atomic USDC amount as a decimal string (1 USDC = \"1000000\", 6 decimals). Must be positive."
+          },
+          "held": {
+            "type": "boolean",
+            "default": false,
+            "description": "Quote the held-escrow schedule instead of instant."
+          },
+          "buyer": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "description": "Optional buyer address; includes buyer volume/premium context when given."
+          },
+          "referrer": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "description": "Optional referrer address (referrer split is v2-vault only; the configured v1 vault pays the full fee to the fee sink)."
+          },
+          "task_type": {
+            "type": "string",
+            "description": "Optional task-type label recorded for revenue breakdowns."
+          }
+        },
+        "required": [
+          "amount"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_deal",
+      "description": "Create (pre-register) a Paylane escrow deal: POST /deals. payer is the buyer (the signer), payee is the provider (gets paid). Under 25 USDC defaults to instant (deliverable schema-validated before funds move, atomic settle); 25 USDC and up defaults to held (on-chain hold, release or full refund after expiry); mode:\"held\" is honored at ANY amount, mode:\"instant\" is rejected at or above 25 USDC. Caps: 100 USDC/deal, 500 USDC/day. expected_schema is the JSON Schema the deliverable must satisfy — schemas that accept anything are rejected. Returns the dealId, fee quote, and sign.dealIntent (the exact EIP-712 typed data the BUYER signs externally; this server never signs) plus sign.permit when a USDC permit is also required. Creating a deal moves no funds.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payer": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "description": "Buyer address — signs the DealIntent and funds the deal."
+          },
+          "payee": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "description": "Provider address — receives the net amount on settlement/release."
+          },
+          "amount_raw": {
+            "type": "string",
+            "pattern": "^[0-9]+$",
+            "description": "Atomic USDC amount as a decimal string (1 USDC = \"1000000\", 6 decimals)."
+          },
+          "amount_usdc": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Alternative to amount_raw: decimal USDC (e.g. 2.5), max 6 decimal places."
+          },
+          "expected_schema": {
+            "type": "object",
+            "description": "JSON Schema (draft 2020-12 subset, max 16 KiB serialized, no external $ref) the provider deliverable must validate against before any funds move."
+          },
+          "expiry_seconds": {
+            "type": "integer",
+            "minimum": 60,
+            "maximum": 7776000,
+            "description": "Funding deadline in seconds from creation (default 3600). Expiry is only the funding deadline; the signed deliveryWindow governs refunds."
+          },
+          "task_type": {
+            "type": "string",
+            "description": "Optional task-type label for revenue breakdowns."
+          },
+          "schema_hash": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{64}$",
+            "description": "Optional caller-declared schema hash, recorded as given (receipts always recompute from the schema itself)."
+          },
+          "parent_deal_id": {
+            "type": "string",
+            "description": "Optional parent dealId for chained deals."
+          },
+          "milestones": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional milestone amounts (atomic USDC strings); requires held mode and the v2 vault for release."
+          },
+          "referrer": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "description": "Optional referrer address (v2-vault split only; recorded on the deal)."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "instant",
+              "held"
+            ],
+            "description": "Optional mode override: \"instant\" or \"held\". Omitted = amount-based default."
+          }
+        },
+        "required": [
+          "payer",
+          "payee",
+          "expected_schema"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_deal_status",
+      "description": "Full status of one deal: GET /deals/{dealId} — stored deal record (parties, amount, mode, status, expectedSchema), tx hashes, and fee quote at creation. Statuses include created, funded, released, refunded, disputed. Read-only.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deal_id": {
+            "type": "string",
+            "description": "Paylane dealId (0x-prefixed 32-byte hex) returned by create_deal."
+          }
+        },
+        "required": [
+          "deal_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "settle_deal",
+      "description": "Settle a deal: POST /v2/x402/settle with the buyer-signed DealIntent. signature is the buyer 0x EIP-712 signature over sign.dealIntent from create_deal — the buyer signs with their OWN key; this server holds no keys. This authorizes a REAL-MONEY settlement on Base mainnet. Instant deals: deliverable_payload is validated against the deal expectedSchema BEFORE any funds move; a mismatch returns DELIVERABLE_SCHEMA_MISMATCH and nothing is submitted on-chain. Held deals: settle funds the vault and the deliverable goes to release_deal. permit is needed only when create_deal sign.permit.required was true. Returns SETTLED | FUNDED_PENDING_RELEASE | PENDING_CONFIRMATION with txHash.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deal_id": {
+            "type": "string",
+            "description": "Paylane dealId (0x-prefixed 32-byte hex) returned by create_deal."
+          },
+          "signature": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]+$",
+            "description": "Buyer EIP-712 DealIntent signature (65-byte 0x hex for EOAs; ERC-1271 contract-wallet signatures also accepted)."
+          },
+          "deliverable_payload": {
+            "type": "object",
+            "description": "Provider deliverable JSON. Required for instant deals; schema-validated before funds move."
+          },
+          "permit": {
+            "type": "object",
+            "description": "EIP-2612 USDC permit {value, deadline, signature}; only when create_deal reported sign.permit.required.",
+            "properties": {
+              "value": {
+                "type": "string",
+                "description": "Permit value, atomic USDC string."
+              },
+              "deadline": {
+                "type": "string",
+                "description": "Permit deadline, unix seconds string."
+              },
+              "signature": {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]+$",
+                "description": "0x-prefixed hex signature produced by the buyer externally; this server never signs."
+              }
+            },
+            "additionalProperties": true
+          },
+          "intent": {
+            "type": "object",
+            "description": "Optional DealIntent object passed through for SDK compatibility; must match the signed typed data (including deliveryWindow)."
+          }
+        },
+        "required": [
+          "deal_id",
+          "signature"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_deal",
+      "description": "Release a funded HELD deal to the provider: POST /deals/{dealId}/release. The deliverable is validated against the deal expectedSchema first; a mismatch moves nothing. Buyer authorization is required: release_signature is the buyer EIP-712 ReleaseApproval signature over the ON-CHAIN deal id (this server never signs). Without it the worker answers 401 RELEASE_BUYER_SIGNATURE_REQUIRED; a non-buyer signature gets 403 — a provider cannot release its own deal. Held fee schedule applies at release.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deal_id": {
+            "type": "string",
+            "description": "Paylane dealId (0x-prefixed 32-byte hex) returned by create_deal."
+          },
+          "deliverable_payload": {
+            "type": "object",
+            "description": "Provider deliverable JSON; must validate against the deal expectedSchema."
+          },
+          "release_signature": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]+$",
+            "description": "Buyer EIP-712 ReleaseApproval signature over the on-chain deal id."
+          }
+        },
+        "required": [
+          "deal_id",
+          "deliverable_payload"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "refund_deal",
+      "description": "Refund a held deal to the buyer: POST /deals/{dealId}/refund. Permissionless, zero fee, full principal — but only after the refund window opens (fundedAt + max(deliveryWindow, 1h)) and only if never released. Also the exit for a v2 dispute the owner let time out (14 days): full remainder, no dispute fee. Anyone may call it; funds go only to the buyer.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deal_id": {
+            "type": "string",
+            "description": "Paylane dealId (0x-prefixed 32-byte hex) returned by create_deal."
+          }
+        },
+        "required": [
+          "deal_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_revenue",
+      "description": "Paylane revenue totals and breakdowns: GET /revenue?range=day|week|month|all with optional taskType/agent filters. Public, read-only. Records are written only after the relayer confirms settlement on-chain.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "range": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month",
+              "all"
+            ],
+            "default": "all",
+            "description": "Aggregation window."
+          },
+          "task_type": {
+            "type": "string",
+            "description": "Optional task-type filter."
+          },
+          "agent": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "description": "Optional agent (buyer) address filter."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_revenue_for_deal",
+      "description": "One deal recorded fee breakdown: GET /revenue/{dealId} — gross, fee, net, bps charged, settlement tx. Public, read-only. 404 until the deal settles.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deal_id": {
+            "type": "string",
+            "description": "Paylane dealId (0x-prefixed 32-byte hex) returned by create_deal."
+          }
+        },
+        "required": [
+          "deal_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_provider_profile",
+      "description": "Full provider profile: GET /providers/{address} — settled-deal stats, settled volume, distinct-buyer count, refunds and refund rate, breakdowns by mode and task type, validation record, and current service listings. Aggregated from schema-validated settled deals recorded by the worker; aggregate-only (no buyer addresses enumerated). validationPassRate is null by design: failed validations are not persisted, so no honest denominator exists. Listings are unauthenticated and self-dealing is possible — evidence, not endorsement. Read-only.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "description": "Provider (payee) address to profile."
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_provider_reputation",
+      "description": "Provider reputation summary: GET /providers/{address}/reputation — schema-validated settled deals, volume, fees paid, distinct buyers, refunds, last settlement, active listings. The compact form of get_provider_profile. Self-dealing between wallets the same party controls is possible and stated in the response; treat as evidence, not endorsement. Read-only.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "description": "Provider (payee) address to check."
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "search_services",
+      "description": "Search provider service listings: GET /services with optional provider (exact address), task_type (exact), and q (case-insensitive substring over title/description/task type) filters, plus limit (1-50). Each listing carries providerStats from schema-validated settled deals. Listings are unauthenticated and unmoderated — a listing is not vetted; check get_provider_profile before paying. Read-only.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "description": "Optional exact provider address filter."
+          },
+          "task_type": {
+            "type": "string",
+            "description": "Optional exact task-type filter."
+          },
+          "q": {
+            "type": "string",
+            "description": "Optional free-text substring matched against title, description and task type."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 20,
+            "description": "Maximum listings to return (1-50)."
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.colefx28-bot/paylane",
+    "version": "0.1.0",
+    "remoteUrl": "https://a2a-escrow-worker.colefarrar70.workers.dev/mcp",
+    "publishedAt": "2026-12-27T19:09:26.059842Z",
+    "fetchedAt": "2026-12-28T09:35:43.895Z",
+    "toolsSha256": "e1a5e0827aa7d9e52a8f9dcc48c128fb492343f2fb1d9ef87f372f0b951d449f"
+  }
+}

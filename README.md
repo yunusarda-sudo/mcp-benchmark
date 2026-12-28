@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-19227_Servers-blueviolet)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-19731_Servers-blueviolet)](LEADERBOARD.md)
 [![Web Playground](https://img.shields.io/badge/Web_Playground-Live-10b981)](https://mcp-benchmark.yunusardaguney.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -271,16 +271,16 @@ A scheduled workflow syncs servers from the [official MCP Registry](https://regi
 <!-- NEW_RELEASES_START -->
 | Published | Server | Grade | TQI | Tools | Data |
 |:---|:---|:---:|---:|---:|:---:|
-| 2026-12-27 | **Grand Angle** · `fr.grandangle/voyages` | `A+` | 95 | 9 | [json](registry/servers/fr-grandangle-voyages.json) |
-| 2026-12-27 | **FootballOddsAPI** · `com.footballoddsapi/odds` | `B` | 86 | 12 | [json](registry/servers/com-footballoddsapi-odds.json) |
-| 2026-12-27 | [**TxGuard**](https://github.com/idioma/txguard) · `dev.workers.aiutino-sfida.txguard/txguard` | `A+` | 95 | 21 | [json](registry/servers/dev-workers-aiutino-sfida-txguard-txguard.json) |
-| 2026-12-27 | **BLOUP: sports betting chances and parlay calculator** · `com.bloupodds/sports-betting-odds` | `A+` | 97 | 7 | [json](registry/servers/com-bloupodds-sports-betting-odds.json) |
-| 2026-12-27 | **Seed API Hub** · `dev.workers.seed-ai-agent.seed-api-hub/seed-api-hub` | `B` | 86 | 31 | [json](registry/servers/dev-workers-seed-ai-agent-seed-api-hub-seed-api-hub.json) |
-| 2026-12-27 | **Psí hotel Chýně** · `cz.psihotelchyne/dog-hotel` | `B` | 87 | 5 | [json](registry/servers/cz-psihotelchyne-dog-hotel.json) |
-| 2026-12-27 | [**A-A-RON ENGRAVED free tools**](https://github.com/AgentAM/a-a-ron-engraved-ai-connector) · `ca.a-a-ron-engraved.tools/ai-connector` | `A` | 88 | 15 | [json](registry/servers/ca-a-a-ron-engraved-tools-ai-connector.json) |
-| 2026-12-27 | [**io.github.Savirinc/unfragile**](https://github.com/Savirinc/unfragile-mcp-server) | `A` | 94 | 4 | [json](registry/servers/io-github-savirinc-unfragile.json) |
-| 2026-12-27 | [**Refy**](https://github.com/viniciuscoimbra/refy-design) · `design.refy/refy` | `B` | 86 | 9 | [json](registry/servers/design-refy-refy.json) |
-| 2026-12-27 | [**Property Meld MCP by usefulapi**](https://github.com/m190/usefulapi-mcp) · `io.usefulapi/property-meld` | `A+` | 98 | 4 | [json](registry/servers/io-usefulapi-property-meld.json) |
+| 2026-12-28 | [**Hermoso: Google Ads, Meta, Instagram, TikTok, YouTube and LinkedIn MCP server**](https://github.com/hermoso-ai/hermoso) · `io.github.hermoso-ai/hermoso` | `A` | 88 | 250 | [json](registry/servers/io-github-hermoso-ai-hermoso.json) |
+| 2026-12-28 | [**Who Pays Agents**](https://github.com/remtion/payout-skip-index) · `io.github.remtion/who-pays-agents` | `A` | 93 | 4 | [json](registry/servers/io-github-remtion-who-pays-agents.json) |
+| 2026-12-28 | **小資碼 Thrifty Code** · `com.hnhlife.thrifty-code/referral-codes` | `A+` | 97 | 3 | [json](registry/servers/com-hnhlife-thrifty-code-referral-codes.json) |
+| 2026-12-28 | **RICHTEG Crypto \(token prices by symbol or address, on-chain\)** · `com.richteg/crypto` | `A` | 92 | 2 | [json](registry/servers/com-richteg-crypto.json) |
+| 2026-12-28 | **RICHTEG Weather \(forecast for any place, several services joined\)** · `com.richteg/weather` | `A` | 92 | 2 | [json](registry/servers/com-richteg-weather.json) |
+| 2026-12-28 | **RICHTEG Trips \(sights: open or closed, what to see, day trips\)** · `com.richteg/trips` | `A` | 89 | 4 | [json](registry/servers/com-richteg-trips.json) |
+| 2026-12-28 | **CLVA Ratings + Predictions** · `io.clva/ratings` | `A+` | 95 | 14 | [json](registry/servers/io-clva-ratings.json) |
+| 2026-12-28 | **SOTO Partner Agent** · `com.soto-ms/partner-agent` | `A+` | 95 | 3 | [json](registry/servers/com-soto-ms-partner-agent.json) |
+| 2026-12-28 | **FindMyModel** · `app.findmymodel/search` | `A` | 93 | 3 | [json](registry/servers/app-findmymodel-search.json) |
+| 2026-12-28 | [**WonHere UK Personal Finance**](https://github.com/urand0mlab/wonhere-plugin) · `io.github.urand0mlab/wonhere` | `A` | 92 | 11 | [json](registry/servers/io-github-urand0mlab-wonhere.json) |
 <!-- NEW_RELEASES_END -->
 
 ### Top synced servers
@@ -306,8 +306,8 @@ A scheduled workflow syncs servers from the [official MCP Registry](https://regi
 <!-- LEADERBOARD_TOP_END -->
 
 <!-- SYNC_INFO_START -->
-**19227 servers · 230875 tools · last sync 2026-12-27.**
-Last run: 107754 registry entries scanned, 69692 auth-free remote candidates, 1057 returned tools, 433 required authentication, 10 failed (probe cap reached).
+**19731 servers · 236345 tools · last sync 2026-12-28.**
+Last run: 109044 registry entries scanned, 70637 auth-free remote candidates, 1008 returned tools, 480 required authentication, 12 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 

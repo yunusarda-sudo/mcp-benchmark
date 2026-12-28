@@ -8,7 +8,7 @@
   "tools": [
     {
       "name": "strale_ping",
-      "description": "Checks that the Strale API is reachable and the MCP server is running. Call this before a series of capability executions to verify connectivity, or when troubleshooting connection issues. Returns server status, version, tool count, capability count, solution count, and a timestamp. No API key required.",
+      "description": "Checks that the MCP server is running. Returns server status, version, tool count, the number of capabilities and solutions loaded from the Strale API at start, and a timestamp. It does not call the API, so it does not show the API is reachable now; zero capabilities means the catalogue failed to load at start. No API key required.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -44,11 +44,60 @@
           "max_price_cents": {
             "type": "number",
             "description": "Maximum price in EUR cents. Default: 200 (€2.00). Execution fails if capability costs more."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 255,
+            "description": "Only for a retry: the idempotency_key that an earlier call returned. With the same inputs, within 90 days, it returns that call's result without a second charge. Leave it out for a new call."
           }
         },
         "required": [
           "slug",
           "inputs"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "strale_execute_batch",
+      "description": "Runs one paid Strale capability over up to 100 inputs in a single request, for example 50 VAT numbers or 30 company registry lookups. Every input is validated before anything runs, and one invalid input refuses the whole batch at no charge. The quote is the capability's price times the number of inputs; it must not exceed max_total_price_cents and the wallet must cover it. Items run five at a time; each completed item is charged its price, a failed item is not, and items not started within the 90-second budget come back as not_run, uncharged, to resend. Results come back in input order. Free and asynchronous capabilities cannot be batched; use strale_execute for those. Requires an API key with a funded wallet. Set dry_run to get the quote without running anything.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "Capability slug from strale_search results, e.g. 'vat-validate' or 'uk-company-data'."
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": {}
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "1 to 100 input objects, each matching the capability's input fields."
+          },
+          "max_total_price_cents": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "description": "Most the whole batch may cost, in EUR cents. Must be at least the capability's price_cents times the number of inputs."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 255,
+            "description": "Optional. Resending the same batch with the same key returns the recorded results without charging again."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Validate and quote without reserving or charging anything."
+          }
+        },
+        "required": [
+          "slug",
+          "inputs",
+          "max_total_price_cents"
         ],
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
@@ -144,82 +193,16 @@
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
-    },
-    {
-      "name": "strale_web3_assurance",
-      "description": "Returns a decision-ready answer about an on-chain counterparty (wallet, smart contract, token, DeFi protocol, or bridge) in a single call. Surfaces verdict (proceed/review/block/insufficient_evidence), reason_codes (machine-parsable UPPERCASE_SNAKE_CASE), critical_flags, suggested_action, evidence map (sanctions, mixer-graded, scam-cluster, wallet-history, token-safety, contract-verification, protocol-risk, EAS attestations, ERC-8004 reputation, more), and a sidecar audit_url. Two modes: 'outbound' (agent vetting recipient pre-payment, full evaluator set, 8s budget) or 'reverse-call' (service publisher gating an inbound x402 buyer in real-time, critical evaluators only, limited evaluator set). Use before any agent transacts on-chain — sending value, swapping, staking, minting, bridging, or interacting with a contract.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "target": {
-            "type": "string",
-            "description": "On-chain target. EVM wallet/contract/token (0x...), Solana address, or DeFi protocol slug (e.g. 'aave', 'uniswap-v3')."
-          },
-          "target_type": {
-            "type": "string",
-            "enum": [
-              "wallet",
-              "contract",
-              "token",
-              "protocol",
-              "bridge",
-              "domain"
-            ],
-            "description": "Target kind. Inferred when omitted: 0x... → wallet (default), .eth/.sol → wallet, slug → protocol."
-          },
-          "chain": {
-            "type": "string",
-            "description": "Chain. EVM: 'ethereum' (default), 'base', 'polygon', 'arbitrum', 'optimism', 'bsc'. Or 'solana'."
-          },
-          "action": {
-            "type": "string",
-            "enum": [
-              "send_payment",
-              "swap",
-              "stake",
-              "mint",
-              "interact",
-              "bridge"
-            ],
-            "description": "Optional intended action. When provided, enables pre-trade simulation (outbound mode) and tunes verdict severity."
-          },
-          "amount_usd": {
-            "type": "number",
-            "description": "Optional amount in USD. Sharpens verdict for high-value flows."
-          },
-          "mode": {
-            "type": "string",
-            "enum": [
-              "outbound",
-              "reverse-call"
-            ],
-            "description": "Default 'outbound' (agent → recipient, 8s budget, all evidence). Use 'reverse-call' when you are an x402 service publisher gating an inbound buyer (critical evidence only, limited evaluator set)."
-          },
-          "agent_id": {
-            "type": "string",
-            "description": "Optional ERC-8004 agent identifier for the calling agent."
-          },
-          "caller_jurisdiction": {
-            "type": "string",
-            "description": "Optional ISO country code for jurisdiction-aware verdict (US, EU, UK, etc.)."
-          }
-        },
-        "required": [
-          "target"
-        ],
-        "additionalProperties": false,
-        "$schema": "http://json-schema.org/draft-07/schema#"
-      }
     }
   ],
   "source": {
     "type": "registry",
     "registry": "registry.modelcontextprotocol.io",
     "name": "io.github.strale-io/strale",
-    "version": "0.2.13",
+    "version": "0.3.0",
     "remoteUrl": "https://api.strale.io/mcp?src=mcp-registry",
-    "publishedAt": "2026-12-19T22:28:13.3748Z",
-    "fetchedAt": "2026-12-20T07:49:44.334Z",
-    "toolsSha256": "3a614bc575706011f7d9b5528ceaddf3ecddfad098febae26e9d12d00a1de3ec"
+    "publishedAt": "2026-12-28T01:23:12.91008Z",
+    "fetchedAt": "2026-12-28T09:35:43.895Z",
+    "toolsSha256": "e167f607da491290e96e894dc8c775e4c1474a7dff8bf01cc0139e62e4b8e445"
   }
 }
