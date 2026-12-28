@@ -8,8 +8,19 @@ import { CatalogComparison, compareToolCatalogs } from './compare.js';
 import { generateHtmlReport } from './htmlReport.js';
 import { fixToolCatalog } from './fixer.js';
 import { generateSarifReport } from './sarif.js';
-import { loadToolsFromConfig } from './configLoader.js';
+import { loadToolsFromConfig, readConfigServers, redactEntryError } from './configLoader.js';
 import { generateSvgBadge } from './badge.js';
+import { assertToolDefinition, isRecord } from './toolDefinition.js';
+import {
+  commandSecrets,
+  displayCommand,
+  errorText,
+  escapeText,
+  headerSecrets,
+  inertJson,
+  redactError,
+  redactUrl,
+} from './safeText.js';
 import { estimateTokenEconomics, formatTokenEconomicsMarkdown } from './costEstimator.js';
 import { formatPrComment } from './prComment.js';
 import { McpToolDefinition, ServerBenchmarkResult } from './types.js';
@@ -158,11 +169,10 @@ const DATASETS: Record<string, McpToolDefinition[]> = {
 };
 
 function markdownText(value: string): string {
-  return value
+  return escapeText(value.replace(/\r?\n|\r/g, ' '))
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/\r?\n|\r/g, ' ')
     .replace(/[\\|`*_\[\]]/g, '\\$&');
 }
 
@@ -369,10 +379,6 @@ function readOptions(args: string[]) {
   };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function readToolFile(file: string): McpToolDefinition[] {
   const filePath = path.resolve(file);
   let input: unknown;
@@ -398,25 +404,12 @@ function readToolFile(file: string): McpToolDefinition[] {
     throw new Error('Expected a tool array, a { "tools": [...] } object, or a tools/list JSON-RPC response.');
   }
 
-  for (const [index, tool] of tools.entries()) {
-    const location = `Tool ${index + 1}`;
-    if (!isRecord(tool) || typeof tool.name !== 'string' || !tool.name.trim()) {
-      throw new Error(`${location} must have a non-empty name.`);
-    }
-    if (tool.description !== undefined && typeof tool.description !== 'string') {
-      throw new Error(`${location} description must be a string.`);
-    }
-    const schema = tool.inputSchema;
-    if (schema === undefined) continue;
-    if (!isRecord(schema)) throw new Error(`${location} inputSchema must be an object.`);
-    if (schema.properties !== undefined && !isRecord(schema.properties)) {
-      throw new Error(`${location} inputSchema.properties must be an object.`);
-    }
-    if (schema.required !== undefined && (!Array.isArray(schema.required) || !schema.required.every(key => typeof key === 'string'))) {
-      throw new Error(`${location} inputSchema.required must be an array of strings.`);
-    }
-  }
+  tools.forEach(assertToolDefinition);
   return tools as McpToolDefinition[];
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 async function run() {
@@ -466,9 +459,9 @@ async function run() {
       repository,
       tools,
     });
-    console.error(`✅ Server registered at ${registeredPath}`);
+    console.error(`✅ Server registered at ${escapeText(registeredPath)}`);
     const bench = benchmarkServerTools(serverName, tools, analysis);
-    console.log(`\n🏆 Benchmark Result for ${serverName}: Grade ${bench.grade} (${bench.overallTQI}/100 TQI)`);
+    console.log(`\n🏆 Benchmark Result for ${escapeText(serverName)}: Grade ${bench.grade} (${bench.overallTQI}/100 TQI)`);
     console.log(`   Tokens: ${bench.totalTokens} (${bench.averageTokensPerTool} tok/tool)`);
     console.log(`   Strictness: ${bench.averageSchemaStrictness}% · Density: ${bench.averageSemanticDensity}% · Efficiency: ${bench.averageTokenEfficiency}%`);
     updateReadmeLeaderboard();
@@ -481,13 +474,13 @@ async function run() {
     if (options.write) {
       const targetPath = options.write === '__DEFAULT__' ? path.resolve(options.file) : path.resolve(options.write);
       fs.writeFileSync(targetPath, JSON.stringify({ tools: fixedTools }, null, 2), 'utf-8');
-      console.error(`✨ Fixed ${changes.length} issue(s) across ${fixedTools.length} tool(s). Saved to ${targetPath}`);
+      console.error(`✨ Fixed ${changes.length} issue(s) across ${fixedTools.length} tool(s). Saved to ${escapeText(targetPath)}`);
     } else {
       console.error(`✨ Fixed ${changes.length} issue(s) across ${fixedTools.length} tool(s). (Pass --write to save)`);
     }
     if (changes.length > 0) {
       for (const change of changes) {
-        console.error(`  - [${change.toolName}] ${change.action}: ${change.detail}`);
+        console.error(`  - [${escapeText(change.toolName)}] ${change.action}: ${escapeText(change.detail)}`);
       }
     }
   }
@@ -495,6 +488,9 @@ async function run() {
   const baseline = options.baseline === undefined ? undefined : readToolFile(options.baseline);
   const results: ServerBenchmarkResult[] = [];
   let comparison: CatalogComparison | undefined;
+  const failedServers: string[] = [];
+  const quoteNames = (names: string[]) => names.map(name => `"${escapeText(name)}"`).join(', ');
+  const shownCommand = options.cmd === undefined ? undefined : displayCommand(options.cmd, splitCommand(options.cmd));
   const benchmark = (name: string, tools: McpToolDefinition[]) => {
     if (baseline) comparison = compareToolCatalogs(baseline, tools, analysis);
     results.push(benchmarkServerTools(name, tools, analysis));
@@ -504,23 +500,47 @@ async function run() {
     const [command, ...cmdArgs] = splitCommand(options.cmd);
     if (!command) throw new Error('--cmd requires a non-empty executable name.');
     const { fetchToolsFromStdioServer } = await import('./liveClient.js');
-    benchmark(options.cmd, await fetchToolsFromStdioServer(command, cmdArgs));
+    // benchmark() is inside: its errors quote tool names, which a server may fill with a secret.
+    try {
+      benchmark(shownCommand!, await fetchToolsFromStdioServer(command, cmdArgs, undefined, undefined, shownCommand));
+    } catch (error) {
+      throw new Error(redactError(errorMessage(error), undefined, commandSecrets([command, ...cmdArgs])));
+    }
   } else if (options.url !== undefined) {
     const { fetchToolsFromRemoteServer } = await import('./liveClient.js');
-    benchmark(options.url, await fetchToolsFromRemoteServer(options.url, options.headers));
+    const { url } = options;
+    try {
+      benchmark(redactUrl(url), await fetchToolsFromRemoteServer(url, options.headers));
+    } catch (error) {
+      throw new Error(redactError(errorMessage(error), url, headerSecrets(options.headers)));
+    }
   } else if (options.config !== undefined) {
+    // Each server would overwrite the comparison, leaving the gates to check only the last one.
+    const serverCount = baseline ? Object.keys(readConfigServers(options.config)).length : 0;
+    if (serverCount > 1) {
+      throw new Error(`--baseline compares one catalog, but the config lists ${serverCount} servers. Use a config with one server.`);
+    }
     const loaded = await loadToolsFromConfig(options.config);
     for (const server of loaded) {
       if (server.error) {
-        console.error(`⚠️ Could not load server "${server.serverName}": ${server.error}`);
+        console.error(`⚠️ Could not load server "${escapeText(server.serverName)}": ${errorText(server.error)}`);
+        failedServers.push(server.serverName);
       } else {
-        benchmark(server.serverName, server.tools);
+        try {
+          benchmark(server.serverName, server.tools);
+        } catch (error) {
+          const entry = readConfigServers(options.config)[server.serverName];
+          throw new Error(redactEntryError(errorMessage(error), entry));
+        }
       }
     }
     if (results.length === 0) {
-      throw new Error(
-        `No server was benchmarked: none of the ${loaded.length} server(s) in ${path.resolve(options.config)} could be loaded.`
-      );
+      // Thrown before any report, badge or comment is written; --json consumers still get valid JSON.
+      if (options.json) console.log('[]');
+      const reason = loaded.length === 0
+        ? 'the config lists no servers'
+        : `all ${loaded.length} server(s) failed to load: ${quoteNames(failedServers)}`;
+      throw new Error(`No server was benchmarked: ${reason}.`);
     }
   } else if (options.file !== undefined) {
     const serverName = path.basename(options.file, path.extname(options.file));
@@ -528,11 +548,14 @@ async function run() {
   } else if (options.ecosystem) {
     const registryDir = options['registry-dir'] ? path.resolve(options['registry-dir']) : PACKAGE_REGISTRY_DIR;
     if (!options['registry-dir'] && !fs.existsSync(registryDir)) {
-      throw new Error(
-        'The npm package does not include the registry data that --ecosystem needs. Download it and pass its path:\n' +
+      // Printed here: the top-level handler puts every error on one line.
+      console.error(
+        'Error: The npm package does not include the registry data that --ecosystem needs. Download it and pass its path:\n' +
           '  git clone --depth 1 https://github.com/yunusarda-sudo/mcp-benchmark.git\n' +
           '  mcp-benchmark --ecosystem --registry-dir mcp-benchmark/registry/servers'
       );
+      process.exitCode = 1;
+      return;
     }
     const { servers } = loadRegistry(registryDir);
     if (Object.keys(servers).length === 0) throw new Error(`No registry entries with source provenance found in ${registryDir}.`);
@@ -545,7 +568,7 @@ async function run() {
 
   const markdown = (comparison ? formatComparison(comparison) : '') + formatMarkdownLeaderboard(results);
   if (options.json) {
-    console.log(JSON.stringify(comparison ? { comparison, benchmark: results } : results, null, 2));
+    console.log(inertJson(comparison ? { comparison, benchmark: results } : results));
   } else {
     console.log(markdown);
   }
@@ -553,20 +576,21 @@ async function run() {
   if (options.html !== undefined) {
     const resolvedHtmlPath = path.resolve(options.html);
     fs.writeFileSync(resolvedHtmlPath, generateHtmlReport(results, comparison), 'utf-8');
-    console.error(`📄 HTML report written to ${resolvedHtmlPath}`);
+    console.error(`📄 HTML report written to ${escapeText(resolvedHtmlPath)}`);
   }
   if (options.sarif !== undefined) {
     const resolvedSarifPath = path.resolve(options.sarif);
-    const sourceUri = options.file || options.cmd || options.url || options.config || 'bundled-datasets';
+    const sourceUri = options.file || shownCommand
+      || (options.url && redactUrl(options.url)) || options.config || 'bundled-datasets';
     fs.writeFileSync(resolvedSarifPath, generateSarifReport(results, sourceUri), 'utf-8');
-    console.error(`🛡️ SARIF report written to ${resolvedSarifPath}`);
+    console.error(`🛡️ SARIF report written to ${escapeText(resolvedSarifPath)}`);
   }
   if (options.badge !== undefined) {
     const resolvedBadgePath = path.resolve(options.badge);
     const avgScore = results.length > 0 ? Math.round(results.reduce((sum, r) => sum + r.overallTQI, 0) / results.length) : 0;
     const grade = gradeFromScore(avgScore);
     fs.writeFileSync(resolvedBadgePath, generateSvgBadge(avgScore, grade), 'utf-8');
-    console.error(`🛡️ SVG quality badge written to ${resolvedBadgePath}`);
+    console.error(`🛡️ SVG quality badge written to ${escapeText(resolvedBadgePath)}`);
   }
 
   if (options.cost) {
@@ -590,11 +614,28 @@ async function run() {
     const candidateBenchmark = results[0] ?? benchmarkServerTools('candidate', [], analysis);
     const prCommentMd = formatPrComment(comparison, candidateBenchmark, baselineBenchmark);
     fs.writeFileSync(resolvedPrCommentPath, prCommentMd, 'utf-8');
-    console.error(`💬 GitHub PR comment written to ${resolvedPrCommentPath}`);
+    console.error(`💬 GitHub PR comment written to ${escapeText(resolvedPrCommentPath)}`);
   }
 
   if (process.env.GITHUB_STEP_SUMMARY) {
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown, 'utf-8');
+  }
+
+  const gated = options.failUnder !== null || options.failOn.length > 0;
+  if (failedServers.length && gated) {
+    console.error(`CI Gate Failed: ${failedServers.length} server(s) could not be loaded and were not checked: ${quoteNames(failedServers)}.`);
+    process.exitCode = 1;
+  }
+
+  const emptyServers = results.filter(result => result.toolsAnalyzed === 0).map(result => result.serverName);
+  if (emptyServers.length) {
+    const summary = `${emptyServers.length} server(s) returned no tools: ${quoteNames(emptyServers)}.`;
+    if (gated) {
+      console.error(`CI Gate Failed: ${summary}`);
+      process.exitCode = 1;
+    } else {
+      console.error(`⚠️ ${summary}`);
+    }
   }
 
   const minScore = Math.min(...results.map(result => result.overallTQI));
@@ -625,6 +666,12 @@ async function run() {
 try {
   await run();
 } catch (error) {
-  console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
+  // Messages quote server replies, file contents and names, so none is printed as it is.
+  // Node's option errors keep their lines, none of which may start with `::`, a CI command.
+  const message = errorMessage(error);
+  const safe = String((error as { code?: unknown } | undefined)?.code).startsWith('ERR_PARSE_ARGS')
+    ? message.split('\n').map(line => errorText(line).replace(/^(\s*):(?=:)/, '$1\\u003a')).join('\n')
+    : errorText(message);
+  console.error(`Error: ${safe}`);
   process.exitCode = 1;
 }

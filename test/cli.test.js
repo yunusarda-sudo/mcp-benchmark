@@ -167,6 +167,153 @@ test('baseline gate reports tool removal and new required inputs in HTML and JSO
   assert.match(readFileSync(html, 'utf8'), /create_booking now requires staffId/);
 });
 
+const broken = { command: process.execPath, args: ['does-not-exist.mjs'] };
+const working = { command: process.execPath, args: [fixture] };
+
+function writeConfig(dir, mcpServers) {
+  const file = path.join(dir, 'mcp.json');
+  writeFileSync(file, JSON.stringify({ mcpServers }));
+  return file;
+}
+
+test('--config fails and writes no result files when no server is benchmarked', (t) => {
+  const dir = workspace(t);
+  const outputs = ['report.html', 'report.sarif', 'badge.svg', 'comment.md', 'summary.md'].map(name => path.join(dir, name));
+  const [html, sarif, badge, comment, summary] = outputs;
+  for (const [servers, reason] of [[{ broken }, /all 1 server\(s\) failed to load: "broken"/], [{}, /config lists no servers/]]) {
+    const result = run([
+      '-c', writeConfig(dir, servers), '--baseline', sample, '--html', html, '--sarif', sarif,
+      '--badge', badge, '--pr-comment', comment, '--cost',
+    ], { env: { ...process.env, GITHUB_STEP_SUMMARY: summary } });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Error: No server was benchmarked/);
+    assert.match(result.stderr, reason);
+    assert.equal(result.stdout, '');
+    assert.deepEqual(outputs.filter(file => existsSync(file)), []);
+  }
+});
+
+test('--config --json prints an empty list when no server is benchmarked', (t) => {
+  const dir = workspace(t);
+  for (const servers of [{ broken }, {}]) {
+    const result = run(['-c', writeConfig(dir, servers), '--json']);
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), []);
+  }
+});
+
+test('a gate fails when any configured server could not be loaded', (t) => {
+  const dir = workspace(t);
+  const config = writeConfig(dir, { working, broken });
+
+  for (const gate of [['--fail-under', '0'], ['--fail-on', 'critical']]) {
+    const result = run(['-c', config, '--json', ...gate]);
+    assert.equal(result.status, 1, `${gate}: ${result.stderr}`);
+    assert.match(result.stderr, /CI Gate Failed: 1 server\(s\) could not be loaded and were not checked: "broken"/);
+    assert.equal(JSON.parse(result.stdout)[0].serverName, 'working');
+  }
+
+  const ungated = run(['-c', config, '--json']);
+  assert.equal(ungated.status, 0, ungated.stderr);
+  assert.match(ungated.stderr, /Could not load server "broken"/);
+  assert.equal(JSON.parse(ungated.stdout).length, 1);
+});
+
+test('a malformed server entry does not stop the other servers', (t) => {
+  const dir = workspace(t);
+  const malformed = [
+    { url: 'http://127.0.0.1:9/mcp', headers: null }, { ...working, args: 5 }, { url: 5 }, { url: {} },
+  ];
+  for (const bad of malformed) {
+    const result = run(['-c', writeConfig(dir, { bad, working }), '--json']);
+    assert.equal(result.status, 0, `${JSON.stringify(bad)}: ${result.stderr}`);
+    assert.match(result.stderr, /Could not load server "bad"/);
+    assert.deepEqual(JSON.parse(result.stdout).map(report => report.serverName), ['working']);
+  }
+
+  const nullEnv = run(['-c', writeConfig(dir, { working: { ...working, env: null } }), '--json']);
+  assert.equal(nullEnv.status, 0, nullEnv.stderr);
+  assert.equal(JSON.parse(nullEnv.stdout).length, 1);
+});
+
+test('URL errors are redacted on Node versions without URL.canParse', (t) => {
+  const dir = workspace(t);
+  const preload = path.join(dir, 'old-node.cjs');
+  writeFileSync(preload, 'delete URL.canParse;');
+  const result = run(['--url', 'http://127.0.0.1:9/mcp?key=PRIVATEvalue'], {
+    env: { ...process.env, NODE_OPTIONS: `--require ${preload}` },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /127\.0\.0\.1:9\/mcp|fetch failed/);
+  assert.doesNotMatch(result.stderr, /canParse|PRIVATE/);
+});
+
+test('a tool definition nested too deeply to serialize is named in a one-line error', (t) => {
+  const file = path.join(workspace(t), 'tools.json');
+  const depth = 100_000;
+  writeFileSync(file, `[{"name":"deep","inputSchema":${'{"not":'.repeat(depth)}{}${'}'.repeat(depth)}}]`);
+  const result = run(['-f', file]);
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr, 'Error: Tool 1 ("deep") is too deeply nested to analyze.\n');
+});
+
+const rawFixture = fileURLToPath(new URL('../fixtures/raw-mcp-server.mjs', import.meta.url));
+const emptyPages = JSON.stringify([{ tools: [] }]);
+
+test('--baseline rejects a config with several servers before contacting any of them', (t) => {
+  const dir = workspace(t);
+  const marker = path.join(dir, 'started');
+  const spy = { command: process.execPath, args: ['-e', `require('fs').writeFileSync(${JSON.stringify(marker)}, '')`] };
+  const result = run(['-c', writeConfig(dir, { first: spy, second: spy }), '--baseline', sample, '--fail-on', 'critical']);
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, 'Error: --baseline compares one catalog, but the config lists 2 servers. Use a config with one server.\n');
+  assert.equal(existsSync(marker), false);
+
+  const single = run(['-c', writeConfig(dir, { working }), '--baseline', sample, '--json']);
+  assert.equal(single.status, 0, single.stderr);
+  assert.ok(JSON.parse(single.stdout).comparison.removedTools.length > 0);
+});
+
+test('a gate fails on a source with no tools, which otherwise only warns', (t) => {
+  const dir = workspace(t);
+  const file = path.join(dir, 'empty.json');
+  writeFileSync(file, '[]');
+  const empty = { command: process.execPath, args: [rawFixture, emptyPages] };
+  const sources = [
+    [['-f', file], 'empty'],
+    [['--cmd', `"${process.execPath}" "${rawFixture}" '${emptyPages}'`], 'raw-mcp-server'],
+    [['-c', writeConfig(dir, { working, hollow: empty })], '"hollow"'],
+  ];
+
+  for (const [source, name] of sources) {
+    for (const gate of [['--fail-under', '0'], ['--fail-on', 'critical']]) {
+      const result = run([...source, '--json', ...gate]);
+      assert.equal(result.status, 1, `${source} ${gate}: ${result.stderr}`);
+      assert.match(result.stderr, /CI Gate Failed: 1 server\(s\) returned no tools/);
+      assert.ok(result.stderr.includes(name), result.stderr);
+      assert.ok(JSON.parse(result.stdout).some(server => server.toolsAnalyzed === 0));
+    }
+    const ungated = run([...source, '--json']);
+    assert.equal(ungated.status, 0, ungated.stderr);
+    assert.match(ungated.stderr, /returned no tools/);
+    assert.doesNotMatch(ungated.stderr, /CI Gate Failed/);
+    assert.ok(JSON.parse(ungated.stdout).some(server => server.toolsAnalyzed === 0));
+  }
+});
+
+test('errors name the tool, escaped and capped', (t) => {
+  const file = path.join(workspace(t), 'tools.json');
+  const name = `evil\n\u001b[2J\u007f\u009b\u202e\u2028${'x'.repeat(5000)}`;
+  writeFileSync(file, JSON.stringify([{ name, description: 5 }]));
+  const result = run(['-f', file]);
+  assert.equal(result.status, 1);
+  assert.ok(result.stderr.startsWith('Error: Tool 1 ("evil\\n\\u001b[2J\\u007f\\u009b\\u202e\\u2028xxx'), result.stderr);
+  assert.ok(result.stderr.endsWith('x…\n'), result.stderr);
+  assert.doesNotMatch(result.stderr.trimEnd(), /[\p{C}\p{Zl}\p{Zp}]/u);
+  assert.ok(result.stderr.length < 1100);
+});
+
 test('--config exits non-zero when no server could be benchmarked', (t) => {
   const dir = workspace(t);
   const config = path.join(dir, 'bad.json');

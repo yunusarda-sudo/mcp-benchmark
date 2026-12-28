@@ -1,5 +1,5 @@
     // Single source of truth for the version shown on the page and written to SARIF.
-    const SITE_VERSION = '1.4.0';
+    const SITE_VERSION = '1.5.0';
     const REPO_URL = 'https://github.com/yunusarda-sudo/mcp-benchmark';
     const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500';
     const TAB_ACTIVE_DESKTOP = `tab-btn whitespace-nowrap px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all bg-emerald-500 text-white shadow-sm ${FOCUS_RING}`;

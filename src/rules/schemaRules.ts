@@ -1,21 +1,95 @@
 import { RuleDefinition, RuleContext } from './types.js';
 import { ToolDiagnostic } from '../types.js';
 
-export function hasValidPropertyType(prop: any): boolean {
-  if (!prop || typeof prop !== 'object') return false;
+// A ref, anyOf, oneOf or allOf costs one level; anything deeper is reported untyped. Real schemas need
+// a handful, and 64 levels (about 256 frames) stay far inside the thousands a browser's stack holds.
+const MAX_DEPTH = 64;
+
+function isNullBranch(branch: any): boolean {
+  if (branch?.type !== undefined) {
+    const types = [branch.type].flat();
+    return types.length === 1 && types[0] === 'null';
+  }
+  if (branch?.const === null) return true;
+  return Array.isArray(branch?.enum) && branch.enum.length > 0 && branch.enum.every((value: unknown) => value === null);
+}
+
+// Follows a same-document JSON pointer through own properties only.
+function resolveLocalRef(ref: string, root: any): any {
+  if (!ref.startsWith('#/')) return undefined;
+  let pointer: string;
+  try {
+    pointer = decodeURIComponent(ref.slice(2));
+  } catch {
+    return undefined; // malformed percent escape: the ref does not resolve
+  }
+  let node = root;
+  for (const token of pointer.split('/')) {
+    const key = token.replace(/~1/g, '/').replace(/~0/g, '~');
+    if (!node || typeof node !== 'object' || !Object.hasOwn(node, key)) return undefined;
+    node = node[key];
+  }
+  return node;
+}
+
+// memo[depth] holds the verdict per ref target. A verdict depends only on the target and the depth, so
+// it never depends on which parameter asked first; cycles simply run into the depth limit.
+type TypeContext = { root: unknown; targets: Map<string, unknown>; memo: Map<unknown, boolean>[] };
+
+function hasTypedRef(ref: string, context: TypeContext, depth: number): boolean {
+  // Decoding and walking a pointer costs more than the memo lookup, so each ref string is resolved once.
+  if (!context.targets.has(ref)) context.targets.set(ref, resolveLocalRef(ref, context.root));
+  const target = context.targets.get(ref);
+  const known = (context.memo[depth] ??= new Map());
+  let typed = known.get(target);
+  if (typed === undefined) {
+    typed = isTyped(target, context, depth + 1);
+    known.set(target, typed);
+  }
+  return typed;
+}
+
+// A null branch only makes a value nullable; the other branches carry its type.
+function hasValidBranches(branches: any[], context: TypeContext, depth: number): boolean {
+  const typed = branches.filter((branch) => !isNullBranch(branch));
+  return typed.length > 0 && typed.every((branch) => isTyped(branch, context, depth + 1));
+}
+
+function isTyped(prop: any, context: TypeContext, depth: number): boolean {
+  if (depth > MAX_DEPTH || !prop || typeof prop !== 'object') return false;
   if (prop.type && ['string', 'number', 'integer', 'boolean', 'array', 'object'].includes(prop.type)) {
     return true;
   }
   if (Array.isArray(prop.type) && prop.type.length > 0) {
     return prop.type.every((t: any) => ['string', 'number', 'integer', 'boolean', 'array', 'object', 'null'].includes(t));
   }
+  if (prop.type === undefined && typeof prop.$ref === 'string' && hasTypedRef(prop.$ref, context, depth)) {
+    return true;
+  }
   if (Array.isArray(prop.oneOf) && prop.oneOf.length > 0) {
-    return prop.oneOf.every(hasValidPropertyType);
+    return hasValidBranches(prop.oneOf, context, depth);
   }
   if (Array.isArray(prop.anyOf) && prop.anyOf.length > 0) {
-    return prop.anyOf.every(hasValidPropertyType);
+    return hasValidBranches(prop.anyOf, context, depth);
   }
-  return false;
+  // Every allOf member applies, so one typed member is enough.
+  if (Array.isArray(prop.allOf) && prop.allOf.some((member: any) => isTyped(member, context, depth + 1))) {
+    return true;
+  }
+  if (prop.type !== undefined || prop.$ref !== undefined) return false;
+  // Without a type, the listed values carry their own; null alone is not one.
+  if (Array.isArray(prop.enum) && prop.enum.some((value: unknown) => value !== null)) return true;
+  return prop.const !== undefined && prop.const !== null;
+}
+
+/** `root` is the tool's inputSchema, needed to follow local `$ref`s. Reuse one checker per tool. */
+export function createTypeChecker(root?: unknown): (prop: any) => boolean {
+  const context: TypeContext = { root, targets: new Map(), memo: [] };
+  return (prop) => isTyped(prop, context, 0);
+}
+
+export function hasValidPropertyType(prop: any, root?: unknown): boolean {
+  return createTypeChecker(root)(prop);
 }
 
 export const rootTypeRule: RuleDefinition = {
@@ -90,12 +164,13 @@ export const propertyDetailsRule: RuleDefinition = {
     const diagnostics: ToolDiagnostic[] = [];
     let typedCount = 0;
     let describedPropsCount = 0;
+    const isTypedProp = createTypeChecker(ctx.tool.inputSchema);
 
     for (const key of ctx.propKeys) {
       const prop = ctx.properties[key];
       const propertyPath = key.replace(/~/g, '~0').replace(/\//g, '~1');
 
-      if (hasValidPropertyType(prop)) typedCount++;
+      if (isTypedProp(prop)) typedCount++;
       if (prop && (prop.description || prop.title)) describedPropsCount++;
 
       // Boolean required in property definition
@@ -177,7 +252,7 @@ export const propertyDetailsRule: RuleDefinition = {
         for (const nKey of nestedKeys) {
           const nestedProp = prop.properties[nKey];
           const nestedPath = `${propertyPath}/properties/${nKey.replace(/~/g, '~0').replace(/\//g, '~1')}`;
-          if (!hasValidPropertyType(nestedProp)) {
+          if (!isTypedProp(nestedProp)) {
             diagnostics.push({
               code: 'schema.nested-parameter-types',
               severity: 'warning',

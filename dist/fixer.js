@@ -28,7 +28,7 @@ export function inferTypeFromEnum(values) {
     return list.length === 1 ? list[0] : list;
 }
 function hasCompositionType(prop) {
-    return (Array.isArray(prop.oneOf) && prop.oneOf.length > 0) || (Array.isArray(prop.anyOf) && prop.anyOf.length > 0);
+    return [prop.oneOf, prop.anyOf, prop.allOf].some((list) => Array.isArray(list) && list.length > 0);
 }
 function capitalizeFirstLetter(str) {
     if (!str)
@@ -110,7 +110,7 @@ export function fixToolDefinition(tool) {
                     detail: `Removed empty enum array from property "${propName}"`,
                 });
             }
-            if (propVal.type === undefined && !hasCompositionType(propVal)) {
+            if (propVal.type === undefined && propVal.$ref === undefined && !hasCompositionType(propVal)) {
                 if (Array.isArray(propVal.enum) && propVal.enum.length > 0) {
                     propVal.type = inferTypeFromEnum(propVal.enum);
                     changes.push({

@@ -1,4 +1,4 @@
-import { ALL_RULES, hasValidPropertyType, PROMPT_INJECTION_PATTERNS, FLUFF_PATTERNS, IMPERATIVE_ACTION_VERBS, } from './rules/index.js';
+import { ALL_RULES, hasValidPropertyType, createTypeChecker, PROMPT_INJECTION_PATTERNS, matchSecurityPatterns, schemaDescriptions, FLUFF_PATTERNS, IMPERATIVE_ACTION_VERBS, } from './rules/index.js';
 import { gradeFromScore, tokenEfficiencyScore } from './scoring.js';
 export { hasValidPropertyType, PROMPT_INJECTION_PATTERNS, FLUFF_PATTERNS, IMPERATIVE_ACTION_VERBS, };
 export function estimateTokenCount(text) {
@@ -15,7 +15,15 @@ export function analyzeToolDefinition(tool, options = {}) {
     const validRequired = schema.required === undefined
         || (Array.isArray(schema.required) && schema.required.every(key => typeof key === 'string'));
     const desc = (tool.description || '').trim();
-    const rawJson = JSON.stringify(tool);
+    let rawJson;
+    try {
+        rawJson = JSON.stringify(tool);
+    }
+    catch (error) {
+        if (/call stack|recursion/i.test(error.message))
+            throw new Error('Tool schema nested too deeply');
+        throw error;
+    }
     const tokenCount = estimateTokenCount(rawJson);
     const context = {
         tool,
@@ -43,9 +51,10 @@ export function analyzeToolDefinition(tool, options = {}) {
         let typedCount = 0;
         let describedPropsCount = 0;
         let enumConstrainedCount = 0;
+        const isTypedProp = createTypeChecker(schema);
         for (const key of propKeys) {
             const prop = properties[key];
-            if (hasValidPropertyType(prop)) {
+            if (isTypedProp(prop)) {
                 typedCount++;
             }
             if (prop && (prop.description || prop.title)) {
@@ -99,18 +108,9 @@ export function analyzeToolDefinition(tool, options = {}) {
     // 3. Context Token Footprint Efficiency (0 - 100)
     const tokenScore = tokenEfficiencyScore(tokenCount, propKeys.length);
     // 4. Security & Prompt-Injection Hygiene
-    let securityPenalty = 0;
-    for (const pattern of PROMPT_INJECTION_PATTERNS) {
-        if (pattern.regex.test(desc)) {
-            securityPenalty += pattern.penalty;
-        }
-        for (const key of propKeys) {
-            const prop = properties[key];
-            if (prop && typeof prop.description === 'string' && pattern.regex.test(prop.description)) {
-                securityPenalty += pattern.penalty;
-            }
-        }
-    }
+    const securityPenalty = [desc, ...schemaDescriptions(schema).map((location) => location.text)]
+        .flatMap(matchSecurityPatterns)
+        .reduce((total, pattern) => total + pattern.penalty, 0);
     // Weighted Tool Quality Index (TQI)
     const rawScore = Math.round(schemaScore * 0.40 +
         semanticScore * 0.35 +

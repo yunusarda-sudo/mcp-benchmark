@@ -186,7 +186,7 @@ test('parseJsonc allows comments and trailing commas without touching strings', 
 });
 
 test('JSONC configs are discovered and loaded, and unparseable ones warn with their path', (t) => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-jsonc-'));
+  const tempDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-jsonc-')));
   const home = path.join(tempDir, 'home');
   const project = path.join(tempDir, 'project');
   const vscodeConfig = path.join(project, '.vscode', 'mcp.json');
@@ -217,4 +217,20 @@ test('JSONC configs are discovered and loaded, and unparseable ones warn with th
   assert.equal(discovered.status, 0, discovered.stderr);
   assert.match(discovered.stdout, /No active MCP client configuration files found/);
   assert.ok(discovered.stderr.includes(`Warning: could not parse MCP config at ${vscodeConfig}`), discovered.stderr);
+});
+
+test('a broken config is reported without quoting its content', (t) => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-broken-'));
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const config = path.join(project, '.mcp.json');
+  const env = { ...process.env, HOME: project, USERPROFILE: project, APPDATA: project };
+  const cliPath = path.resolve('dist/cli.js');
+  for (const value of ['PRIVATEvalue', '"PRIVATEvalue" "x"', '"PRIVATEvalue']) {
+    fs.writeFileSync(config, `{"mcpServers":{"a":{"env":{"K": ${value}}}}}`);
+    for (const args of [['--discover'], ['-c', config]]) {
+      const { stderr } = spawnSync(process.execPath, [cliPath, ...args], { encoding: 'utf8', cwd: project, env });
+      assert.match(stderr, /\.mcp\.json: \S/);
+      assert.doesNotMatch(stderr, /PRIV/);
+    }
+  }
 });
