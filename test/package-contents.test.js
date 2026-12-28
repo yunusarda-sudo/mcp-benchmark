@@ -5,8 +5,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-test('the npm package leaves out the registry data and keeps what the CLI needs', () => {
-  const result = spawnSync('npm pack --dry-run --json --ignore-scripts', { encoding: 'utf8', shell: true });
+test('the npm package leaves out the registry data and keeps what the CLI needs', (t) => {
+  // Packed from a copy without scripts: npm 10 runs "prepare" despite --ignore-scripts, which rewrites dist/ under the other tests.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-benchmark-pack-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { scripts, ...pkg } = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(pkg));
+  for (const entry of pkg.files) fs.cpSync(entry, path.join(dir, entry), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'registry', 'servers'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'registry', 'servers', 'example.json'), '{}');
+
+  const result = spawnSync('npm pack --dry-run --json', { cwd: dir, encoding: 'utf8', shell: true });
   assert.equal(result.status, 0, result.stderr);
   const [{ files, unpackedSize }] = JSON.parse(result.stdout);
   const paths = files.map((file) => file.path);
