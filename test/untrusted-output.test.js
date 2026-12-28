@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { redactError } from '../dist/safeText.js';
+import { envSecrets, redactError } from '../dist/safeText.js';
 import { generateSarifReport, PROMPT_INJECTION_PATTERNS } from '../dist/index.js';
 
 const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
@@ -495,6 +495,56 @@ test('ordinary env values stay readable in errors and stderr, and the rest is ma
     for (const value of Object.values(ordinary)) assert.ok(line.includes(value), `${value}: ${line}`);
     assert.ok(line.includes('@db.example.com:5432/app'), line);
     for (const secret of [password, opaque, key, dotted]) assert.ok(!line.includes(secret), line);
+  }
+});
+
+test('a URL under a neutral env name keeps only its scheme, host and port', async (t) => {
+  const { file, run } = workspace(t);
+  const [team, token] = [randomUUID(), randomUUID()];
+  const url = new URL(`https://hooks.example.com:8443/services/${team}/${token}`);
+  // Starts like a path, but has the signs of base64.
+  const env = { NOTIFY_URL: url.href, SEED: `/${randomUUID()}+${randomUUID()}==` };
+  const script = `
+    const url = new URL(process.env.NOTIFY_URL);
+    const echoed = [url.href, 'path ' + url.pathname, 'id ' + url.pathname.split('/').pop(), process.env.SEED].join(' ');
+    process.stderr.write(echoed + '\\n');
+    import { createInterface } from 'node:readline';
+    createInterface({ input: process.stdin }).on('line', (line) => {
+      const { id } = JSON.parse(line);
+      console.log(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: echoed } }));
+    });
+  `;
+  const config = file('c.json', { mcpServers: { a: { ...noisyServer(file, script), env } } });
+  const { stderr } = await run(['-c', config]);
+  for (const pattern of [/^\[a\] .*$/m, /Could not load server .*$/m]) {
+    const line = stderr.match(pattern)?.[0];
+    assert.ok(line.includes('https://hooks.example.com:8443*** path *** id *** ***'), line);
+  }
+  for (const secret of [team, token, env.SEED]) assert.ok(!stderr.includes(secret), stderr);
+});
+
+test('an env value is masked whole when in doubt, and a plain path is not', () => {
+  const rows = [
+    // [name, value, masked]
+    ['ENDPOINT', 'http://[bad/c2VjcmV0dmFsdWU', true],
+    ['SEED', '/c2VjcmV0dmFsdWU', true],
+    ['SEED', '/c2VjcmV0dmFsdWU/', true],
+    ['SEED', '//c2VjcmV0/dmFsdWU', true],
+    ['SEED', '/c2VjcmV0/dmFs@dWU', true],
+    ['SEED', '/c2VjcmV0/dmFsdWU=', true],
+    ['SEED', '/c2VjcmV0/dmF+sdWU', true],
+    ['SEED', '/c2VjcmV0/dmF?sdWU', true],
+    ['DIR', '/srv/app-data/store', false],
+    ['DIR', '/server.js', false],
+    ['DIR', './server.js', false],
+    ['DIR', '../certs/dev', false],
+    ['DIR', '~/.config/app', false],
+    ['DIR', 'C:\\app\\data', false],
+    ['SLACK_WEBHOOK', 'localhost', true],
+    ['SENTRY_DSN', 'localhost', true],
+  ];
+  for (const [name, value, masked] of rows) {
+    assert.deepEqual(envSecrets({ [name]: value }), masked ? [value] : [], `${name}=${value}`);
   }
 });
 

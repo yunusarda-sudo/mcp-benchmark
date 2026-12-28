@@ -26,7 +26,7 @@ export declare function commandSecrets(words: string[]): string[];
 export declare function displayCommand(command: string, words: string[]): string;
 /**
  * The `env` values of a server to mask. Under a name like a credential, the value whatever it is.
- * Under another name, the userinfo and query of a URL, or else a value that does not look ordinary.
+ * Under another name, all of a URL but its scheme, host and port, or else a value that does not look ordinary.
  */
 export declare function envSecrets(env?: Record<string, unknown>): string[];
 /**

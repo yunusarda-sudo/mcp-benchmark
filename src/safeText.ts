@@ -6,10 +6,9 @@ export const MIN_SECRET_LENGTH = 6;
 
 /** The `##` of a log command for GitHub Actions (`##[`) or Azure Pipelines (`##vso[`). */
 const LOG_COMMAND = /##(?=(?:vso)?\[)/gi;
-const SECRET_NAME = /key|token|secret|pass|pwd|auth|credential|bearer|cookie/i;
-/** Env values that are no secret: filesystem paths, host names and addresses, and common settings. */
+const SECRET_NAME = /key|token|secret|pass|pwd|auth|credential|bearer|cookie|webhook|dsn/i;
+/** Env values that are no secret, apart from filesystem paths: host names and addresses, and common settings. */
 const ORDINARY_VALUE = [
-  /^(?:\.{0,2}\/|~\/|[A-Za-z]:\\)/,
   /^(?:localhost|(?:\d{1,3}\.){3}\d{1,3}|(?:[a-z0-9-]+\.)+[a-z]{2,})(?::\d+)?$/,
   /^(?:production|development|staging|testing|verbose|warning|critical|silent|default|enabled|disabled|sandbox|preview)$/i,
 ];
@@ -188,15 +187,30 @@ export function displayCommand(command: string, words: string[]): string {
 }
 
 /**
+ * Whether the whole value is plainly a path: not `//…`, without the signs of a URL or of base64,
+ * and with two segments or a file extension, as `/c2VjcmV0` may be a secret.
+ */
+function isPath(value: string): boolean {
+  const rest = /^(?!\/\/)(?:\.{0,2}\/|~\/|[A-Za-z]:[\\/])([^@=+?]*)$/.exec(value)?.[1];
+  const segments = rest?.split(/[\\/]/).filter(Boolean) ?? [];
+  return segments.length > 1 || /\.[A-Za-z0-9]{1,8}$/.test(segments[0] ?? '');
+}
+
+/**
  * The `env` values of a server to mask. Under a name like a credential, the value whatever it is.
- * Under another name, the userinfo and query of a URL, or else a value that does not look ordinary.
+ * Under another name, all of a URL but its scheme, host and port, or else a value that does not look ordinary.
  */
 export function envSecrets(env: Record<string, unknown> = {}): string[] {
   return Object.entries(env).flatMap(([name, raw]) => {
     const value = String(raw);
-    if (SECRET_NAME.test(name)) return [value];
-    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) return urlSecrets(value);
-    return ORDINARY_VALUE.some(pattern => pattern.test(value)) ? [] : [value];
+    if (SECRET_NAME.test(name) || (value.includes('://') && !URL.canParse(value))) return [value];
+    const url = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*([^?#]*)/i.exec(value);
+    if (url) {
+      // Webhook URLs carry the token in the path, which may be echoed whole or one segment at a time.
+      const paths = [url[1], URL.canParse(value) ? new URL(value).pathname : ''];
+      return [...urlSecrets(value), ...paths, ...paths.flatMap(path => path.split('/'))];
+    }
+    return isPath(value) || ORDINARY_VALUE.some(pattern => pattern.test(value)) ? [] : [value];
   });
 }
 
