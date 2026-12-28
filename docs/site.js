@@ -1,11 +1,6 @@
     // Single source of truth for the version shown on the page and written to SARIF.
     const SITE_VERSION = '1.5.0';
     const REPO_URL = 'https://github.com/yunusarda-sudo/mcp-benchmark';
-    const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500';
-    const TAB_ACTIVE_DESKTOP = `tab-btn whitespace-nowrap px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all bg-emerald-500 text-white shadow-sm ${FOCUS_RING}`;
-    const TAB_IDLE_DESKTOP = `tab-btn whitespace-nowrap px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all text-slate-400 hover:text-white ${FOCUS_RING}`;
-    const TAB_ACTIVE_MOBILE = `flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold text-center whitespace-nowrap bg-emerald-500 text-white ${FOCUS_RING}`;
-    const TAB_IDLE_MOBILE = `flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold text-center whitespace-nowrap text-slate-400 hover:text-white ${FOCUS_RING}`;
 
     // Small DOM helper: every piece of dynamic text goes through textContent.
     function el(tag, className, text) {
@@ -17,23 +12,9 @@
 
     // Toast Notification System
     function showToast(message, type = 'success') {
-      const container = document.getElementById('toast-container');
-      let bg = 'bg-emerald-500 text-white border-emerald-400';
-      if (type === 'error') bg = 'bg-rose-500 text-white border-rose-400';
-      if (type === 'info') bg = 'bg-cyan-500 text-white border-cyan-400';
-
-      const toast = el('div', `pointer-events-auto px-4 py-2.5 rounded-xl shadow-2xl text-xs font-semibold flex items-center gap-2 border transition-all duration-300 transform translate-y-2 opacity-0 ${bg}`);
-      toast.append(el('span', '', type === 'error' ? '⚠️' : '✨'), el('span', '', message));
-      container.appendChild(toast);
-
-      requestAnimationFrame(() => {
-        toast.classList.remove('translate-y-2', 'opacity-0');
-      });
-
-      setTimeout(() => {
-        toast.classList.add('opacity-0', 'translate-y-2');
-        setTimeout(() => toast.remove(), 300);
-      }, 3200);
+      const toast = el('div', type === 'error' ? 'toast error' : 'toast', type === 'error' ? `Error: ${message}` : message);
+      document.getElementById('toast-container').appendChild(toast);
+      setTimeout(() => toast.remove(), 3500);
     }
 
     async function copyText(text) {
@@ -46,37 +27,45 @@
       }
     }
 
-    async function copyCliCommand() {
-      const ok = await copyText('npx mcp-benchmark -f tools.json --cost');
-      if (!ok) return;
-      const label = document.getElementById('copy-cli-text');
-      label.textContent = 'Copied!';
-      showToast('CLI command copied to clipboard!');
+    const motionReduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    // Copy buttons next to the install snippets.
+    async function copySnippet(button, sourceId) {
+      const label = button.firstElementChild;
+      if (!(await copyText(document.getElementById(sourceId).textContent))) return;
+      label.textContent = 'Copied';
+      showToast('Copied to clipboard.');
       setTimeout(() => { label.textContent = 'Copy'; }, 2000);
     }
 
     // Tab Switching
-    function switchTab(tab) {
-      ['auditor', 'leaderboard', 'rules'].forEach(t => {
-        const desktopBtn = document.getElementById(`nav-${t}`);
-        const mobileBtn = document.getElementById(`mobile-nav-${t}`);
-        const content = document.getElementById(`tab-${t}-content`);
-        const active = t === tab;
+    const TABS = ['auditor', 'leaderboard', 'rules'];
 
-        if (desktopBtn) {
-          desktopBtn.className = active ? TAB_ACTIVE_DESKTOP : TAB_IDLE_DESKTOP;
-          desktopBtn.setAttribute('aria-selected', String(active));
-          desktopBtn.tabIndex = active ? 0 : -1;
-        }
-        if (mobileBtn) {
-          mobileBtn.className = active ? TAB_ACTIVE_MOBILE : TAB_IDLE_MOBILE;
-          mobileBtn.setAttribute('aria-selected', String(active));
-          mobileBtn.tabIndex = active ? 0 : -1;
-        }
-        content.classList.toggle('hidden', !active);
+    function switchTab(tab) {
+      TABS.forEach(t => {
+        const button = document.getElementById(`nav-${t}`);
+        const active = t === tab;
+        button.setAttribute('aria-selected', String(active));
+        button.tabIndex = active ? 0 : -1;
+        document.getElementById(`tab-${t}-content`).classList.toggle('hidden', !active);
       });
-      if (tab === 'leaderboard') renderLeaderboard(document.getElementById('leaderboard-search').value);
+      if (tab === 'leaderboard') {
+        renderLeaderboard(currentSearchText());
+        ensureRegistry();
+      }
       if (tab === 'rules') renderRules();
+      if (tab === 'auditor') drawLeaders();
+    }
+
+    // Arrow, Home and End keys move between tabs (roving tabindex).
+    function onTabKeydown(e) {
+      const index = TABS.findIndex(t => e.target.id === `nav-${t}`);
+      const step = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: TABS.length - 1 }[e.key];
+      if (index === -1 || step === undefined) return;
+      e.preventDefault();
+      const next = TABS[(step + TABS.length) % TABS.length];
+      switchTab(next);
+      document.getElementById(`nav-${next}`).focus();
     }
 
     // Auditor State
@@ -122,11 +111,11 @@
     function renderPresetChips() {
       presetChips.replaceChildren(...Object.entries(PRESET_LABELS).map(([name, label]) => {
         const result = presetScore(name);
-        const chip = el('button', 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-slate-200 transition');
+        const chip = el('button');
         chip.type = 'button';
         chip.dataset.preset = name;
         chip.append(el('span', '', label));
-        if (result) chip.append(el('span', `font-bold ${gradeTextClass(result.grade)}`, result.grade));
+        if (result) chip.append(el('b', '', result.grade));
         chip.addEventListener('click', () => loadPreset(name));
         return chip;
       }));
@@ -136,12 +125,15 @@
       currentSource = { label, kind };
     }
 
-    function renderSourceStatus(toolCount) {
+    function renderSourceStatus(toolCount, result) {
       const kindLabel = { example: 'Example', registry: 'Registry', file: 'File', pasted: 'Pasted' }[currentSource.kind] || '';
+      const link = el('a', '', 'See the result');
+      link.href = '#result';
       sourceStatus.replaceChildren(
-        el('span', 'text-slate-500', 'Auditing '),
-        el('strong', 'text-white font-semibold', currentSource.label),
-        el('span', 'ml-2 px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] uppercase tracking-wide text-slate-400', kindLabel),
+        'Auditing ',
+        el('strong', '', currentSource.label),
+        el('span', 'kind', ` (${kindLabel.toLowerCase()}): grade ${result.grade}, ${result.overallTQI} of 100.`),
+        link,
       );
       document.getElementById('char-count').textContent = `${toolCount} tool${toolCount === 1 ? '' : 's'}`;
     }
@@ -173,12 +165,12 @@
         jsonError.textContent = '';
         currentAuditResult = result;
         renderScorecard(result);
-        renderSourceStatus(tools.length);
+        renderSourceStatus(tools.length, result);
       } catch (err) {
         resetScorecard();
         document.getElementById('char-count').textContent = '0 tools';
         jsonError.textContent = err.message;
-        sourceStatus.replaceChildren(el('span', 'text-rose-400', `Can't read this JSON: ${err.message}`));
+        sourceStatus.replaceChildren(el('strong', '', `Can't read this JSON: ${err.message}`));
         if (!editorDrawer.open) editorDrawer.open = true;
       }
     }
@@ -188,55 +180,29 @@
       autoAuditTimer = setTimeout(runAudit, AUTO_AUDIT_DELAY_MS);
     }
 
+    function showResult(hasResult) {
+      document.getElementById('result-body').classList.toggle('hidden', !hasResult);
+      document.getElementById('result-empty').classList.toggle('hidden', hasResult);
+    }
+
     function resetScorecard() {
       currentAuditResult = null;
-      document.getElementById('score-grade').textContent = '—';
-      document.getElementById('score-grade').className = 'text-3xl font-black text-slate-500';
-      document.getElementById('score-tqi').textContent = '— / 100';
-      document.getElementById('gauge-circle').style.strokeDashoffset = 264;
-      [['strictness'], ['density'], ['efficiency']].forEach(([k]) => {
-        document.getElementById(`metric-${k}`).textContent = '—';
-        document.getElementById(`bar-${k}`).style.width = '0%';
-      });
-      document.getElementById('token-total').textContent = '—';
+      showResult(false);
       updateCostEstimate();
-      document.getElementById('findings-count').textContent = '0 issues';
       document.getElementById('findings-list').replaceChildren();
       btnAutoFix.disabled = true;
     }
 
     function buildFindingItem(f) {
-      let badgeColor = 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20';
-      if (f.severity === 'critical') badgeColor = 'bg-rose-500/10 text-rose-400 border-rose-500/20';
-      if (f.severity === 'high') badgeColor = 'bg-orange-500/10 text-orange-400 border-orange-500/20';
-      if (f.severity === 'info') badgeColor = 'bg-blue-500/10 text-blue-400 border-blue-500/20';
-
-      const item = el('div', 'p-3 rounded-xl bg-slate-950/80 border border-slate-800 text-xs space-y-1');
-      const head = el('div', 'flex items-center justify-between gap-2');
-      head.append(
-        el('span', 'font-mono text-slate-200 font-bold', f.code),
-        el('span', `px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${badgeColor}`, f.severity)
-      );
+      const severity = SEVERITY_ORDER.includes(f.severity) ? f.severity : 'warning';
+      const item = el('div', 'finding');
       item.append(
-        head,
-        el('p', 'text-slate-400', f.message),
-        el('p', 'text-emerald-400/90 font-medium text-[11px]', `💡 ${f.suggestion}`)
+        el('span', `severity ${severity}`, f.severity),
+        el('code', '', f.code),
+        el('p', '', f.message),
+        el('p', 'suggestion', `Fix: ${f.suggestion}`)
       );
       return item;
-    }
-
-    function gradeTextClass(grade) {
-      if (grade === 'A+' || grade === 'A') return 'text-emerald-400';
-      if (grade === 'B') return 'text-cyan-400';
-      if (grade === 'C') return 'text-yellow-400';
-      return 'text-rose-400';
-    }
-
-    function gradeBarClass(grade) {
-      if (grade === 'A+' || grade === 'A') return 'bg-emerald-500';
-      if (grade === 'B') return 'bg-cyan-500';
-      if (grade === 'C') return 'bg-yellow-500';
-      return 'bg-rose-500';
     }
 
     const MAX_ISSUES_SHOWN_OPEN = 6;
@@ -248,28 +214,22 @@
       const grade = lib.gradeFromScore(score);
       const issues = tool.diagnostics || [];
 
-      const row = el('details', 'tool-row group rounded-xl border border-slate-800 bg-slate-950/60 open:bg-slate-950/90');
+      const row = el('details', 'ticket');
       // Rows are sorted worst-first: always expand the worst one, others only when short.
       row.open = issues.length > 0 && (index === 0 || issues.length <= MAX_ISSUES_SHOWN_OPEN);
-      const summary = el('summary', 'cursor-pointer list-none grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_9rem_5rem_6rem] items-center gap-x-4 gap-y-1 px-3 py-2.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500');
-      const name = el('span', 'font-mono text-sm text-slate-100 truncate', tool.toolName);
-      name.title = tool.toolName;
-      const scoreCell = el('span', 'flex items-center gap-2');
-      const track = el('span', 'hidden sm:block flex-1 h-1.5 rounded-full bg-slate-800 overflow-hidden');
-      const fill = el('span', `block h-full rounded-full ${gradeBarClass(grade)}`);
-      fill.style.width = `${score}%`;
-      track.append(fill);
-      scoreCell.append(el('span', `font-bold text-sm ${gradeTextClass(grade)}`, grade), el('span', 'text-xs text-slate-400 font-mono', String(score)), track);
+      const summary = el('summary');
+      const gradeCell = el('span', 'ticket-grade');
+      gradeCell.append(el('span', 'stamp mini', grade), el('span', '', `${score} / 100`));
       const issueText = issues.length === 0 ? 'No issues' : `${issues.length} issue${issues.length === 1 ? '' : 's'}`;
       summary.append(
-        name,
-        scoreCell,
-        el('span', 'hidden sm:block text-xs text-slate-500 font-mono text-right', `${tool.tokenCount} tok`),
-        el('span', `col-span-2 sm:col-span-1 text-xs sm:text-right ${issues.length ? 'text-amber-300' : 'text-emerald-400/80'}`, issueText),
+        el('span', 'ticket-name', tool.toolName),
+        gradeCell,
+        el('span', 'ticket-tokens', `${tool.tokenCount} tok`),
+        el('span', issues.length ? 'ticket-issues has' : 'ticket-issues', issueText),
       );
       row.append(summary);
       if (issues.length) {
-        const body = el('div', 'px-3 pb-3 space-y-2');
+        const body = el('div', 'finding-list');
         const rank = d => SEVERITY_ORDER.indexOf(d.severity) === -1 ? SEVERITY_ORDER.length : SEVERITY_ORDER.indexOf(d.severity);
         [...issues].sort((a, b) => rank(a) - rank(b)).forEach(d => body.appendChild(buildFindingItem(d)));
         row.append(body);
@@ -288,8 +248,7 @@
       const visible = onlyIssuesToggle.checked ? sorted.filter(t => (t.diagnostics || []).length) : sorted;
 
       if (totalIssues === 0) {
-        const ok = el('div', 'p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs');
-        ok.textContent = `✅ All ${result.tools.length} tool definition(s) pass every check.`;
+        const ok = el('div', 'sheet all-clear', `All ${result.tools.length} tool definition(s) pass every check.`);
         findingsList.replaceChildren(ok, ...visible.map(buildAuditToolRow));
         return;
       }
@@ -297,24 +256,10 @@
     }
 
     function renderScorecard(result) {
+      showResult(true);
       document.getElementById('score-grade').textContent = result.grade;
       document.getElementById('score-tqi').textContent = `${result.overallTQI} / 100`;
 
-      // Gauge Circle
-      const circle = document.getElementById('gauge-circle');
-      const maxOffset = 264;
-      const progress = result.overallTQI / 100;
-      circle.style.strokeDashoffset = maxOffset - (maxOffset * progress);
-
-      // Grade color
-      let strokeColor = '#10b981';
-      if (result.grade === 'B') strokeColor = '#06b6d4';
-      else if (result.grade === 'C') strokeColor = '#eab308';
-      else if (result.grade === 'D' || result.grade === 'F') strokeColor = '#f43f5e';
-      document.getElementById('score-grade').className = `text-3xl font-black ${gradeTextClass(result.grade)}`;
-      circle.style.stroke = strokeColor;
-
-      // Bars
       document.getElementById('metric-strictness').textContent = `${result.averageSchemaStrictness}%`;
       document.getElementById('bar-strictness').style.width = `${result.averageSchemaStrictness}%`;
 
@@ -354,7 +299,7 @@
       modelCostSelector.replaceChildren(group, option(CUSTOM_MODEL_ID, 'Other provider · custom $/M'));
       modelCostSelector.value = DEFAULT_MODEL_ID;
       const source = document.getElementById('cost-price-source');
-      const link = el('a', 'underline hover:text-slate-300', 'Anthropic pricing');
+      const link = el('a', '', 'Anthropic pricing');
       link.href = PRICES_SOURCE_URL;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
@@ -388,7 +333,7 @@
 
     function updateCostEstimate() {
       if (!currentAuditResult) {
-        COST_FIELD_IDS.forEach(id => { document.getElementById(id).textContent = '—'; });
+        COST_FIELD_IDS.forEach(id => { document.getElementById(id).textContent = ''; });
         return;
       }
       const pricing = selectedPricing();
@@ -432,7 +377,7 @@
         const fixedRaw = window.McpBenchmark.replaceTools(raw, fixedTools);
         jsonInput.value = JSON.stringify(fixedRaw, null, 2);
         runAudit();
-        showToast(changeCount ? `✨ Repaired ${changeCount} schema issue(s). Remaining findings need a human edit.` : 'Nothing auto-fixable here; the remaining findings need a human edit.', changeCount ? 'success' : 'info');
+        showToast(changeCount ? `Repaired ${changeCount} schema issue(s). Remaining findings need a human edit.` : 'Nothing auto-fixable here; the remaining findings need a human edit.', changeCount ? 'success' : 'info');
       } catch (e) {
         showToast('Invalid JSON: ' + e.message, 'error');
       }
@@ -443,7 +388,7 @@
       try {
         const raw = JSON.parse(jsonInput.value);
         jsonInput.value = JSON.stringify(raw, null, 2);
-        showToast('JSON formatted successfully!');
+        showToast('JSON formatted.');
       } catch (e) {
         showToast('Cannot format: invalid JSON syntax', 'error');
       }
@@ -474,7 +419,7 @@
       const grade = currentAuditResult.grade;
       const tqi = currentAuditResult.overallTQI;
       const badgeMd = `[![MCP Quality](https://img.shields.io/badge/MCP%20Quality-${encodeURIComponent(grade)}%20(${tqi}%2F100)-${badgeColorForGrade(grade)}?style=flat)](${REPO_URL})`;
-      if (await copyText(badgeMd)) showToast('Markdown Badge copied to clipboard!');
+      if (await copyText(badgeMd)) showToast('Markdown badge copied to clipboard.');
     });
 
     function sarifLevel(severity) {
@@ -522,7 +467,7 @@
       a.download = 'mcp-benchmark.sarif';
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showToast('SARIF report downloaded!');
+      showToast('SARIF report downloaded.');
     });
 
     jsonInput.addEventListener('input', () => {
@@ -566,6 +511,61 @@
       dropOverlay.classList.add('hidden');
       loadFile(e.dataTransfer.files[0]);
     });
+
+    // --- registry loader (run by test/site-assets.test.js) ---
+    // ecosystem-data.js is about 28 MB: request it once, on first use; a failure can be retried.
+    function createRegistryLoader(doc, win) {
+      let pending = null;
+      return function loadRegistry() {
+        if (win.ECOSYSTEM_DATA) return Promise.resolve(win.ECOSYSTEM_DATA);
+        if (!pending) {
+          pending = new Promise((resolve, reject) => {
+            const script = doc.createElement('script');
+            const fail = () => { script.remove(); pending = null; reject(new Error('The registry list did not load.')); };
+            script.src = 'ecosystem-data.js';
+            script.onload = () => (win.ECOSYSTEM_DATA ? resolve(win.ECOSYSTEM_DATA) : fail());
+            script.onerror = fail;
+            doc.head.appendChild(script);
+          });
+        }
+        return pending;
+      };
+    }
+    // --- end registry loader ---
+
+    const loadRegistry = createRegistryLoader(document, window);
+    let registryState = 'idle'; // idle | loading | error | ready
+
+    function buildRetryButton(focusAfter) {
+      const button = el('button', 'btn', 'Retry loading');
+      button.type = 'button';
+      button.addEventListener('click', () => {
+        document.getElementById(focusAfter).focus();
+        ensureRegistry();
+      });
+      return button;
+    }
+
+    function setRegistryState(state) {
+      registryState = state;
+      const status = document.getElementById('registry-status');
+      if (state === 'loading') status.replaceChildren('Loading the registry list…');
+      else if (state === 'error') status.replaceChildren('The registry list did not load.', buildRetryButton('audit-search'));
+      else status.replaceChildren();
+
+      if (state === 'ready') {
+        renderLeaderboardHeader();
+        renderLeaderboardSummary();
+        if (document.activeElement === auditSearch) renderSearchResults();
+      }
+      renderLeaderboard(currentSearchText());
+    }
+
+    function ensureRegistry() {
+      if (registryState === 'loading' || registryState === 'ready') return;
+      setRegistryState('loading');
+      loadRegistry().then(() => setRegistryState('ready'), () => setRegistryState('error'));
+    }
 
     // Registry search (combobox)
     const auditSearch = document.getElementById('audit-search');
@@ -612,19 +612,24 @@
     }
 
     function renderSearchResults() {
+      // Until the list arrives the status line under the field says why there are no matches.
+      if (registryState !== 'ready' || !auditSearch.value.trim()) {
+        searchMatches = [];
+        closeSearchResults();
+        return;
+      }
       searchMatches = findServers(auditSearch.value);
-      if (!auditSearch.value.trim()) { closeSearchResults(); return; }
       if (!searchMatches.length) {
-        auditResults.replaceChildren(el('li', 'px-3 py-2 text-xs text-slate-400', 'No registry server matches. Try a tool name, or upload your own JSON.'));
+        auditResults.replaceChildren(el('li', '', 'No registry server matches. Try a tool name, or upload your own JSON.'));
       } else {
         auditResults.replaceChildren(...searchMatches.map((server, i) => {
-          const li = el('li', 'flex items-center justify-between gap-3 px-3 py-2 rounded-lg cursor-pointer text-sm aria-selected:bg-slate-800 hover:bg-slate-800');
+          const li = el('li');
           li.id = `audit-match-${i}`;
           li.setAttribute('role', 'option');
           li.setAttribute('aria-selected', 'false');
-          const left = el('span', 'min-w-0');
-          left.append(el('span', 'block text-slate-100 truncate', server.title || server.name), el('span', 'block text-[11px] text-slate-500 font-mono truncate', `${server.name} · ${server.toolsCount} tools`));
-          li.append(left, el('span', `shrink-0 font-bold ${gradeTextClass(server.grade)}`, `${server.grade} · ${server.tqi}`));
+          const left = el('span');
+          left.append(el('span', 'match-name', server.title || server.name), el('span', 'match-meta', `${server.name} · ${server.toolsCount} tools`));
+          li.append(left, el('span', 'match-grade', `${server.grade} · ${server.tqi}`));
           li.addEventListener('mousedown', (e) => { e.preventDefault(); chooseServer(server); });
           return li;
         }));
@@ -634,7 +639,8 @@
       activeMatch = -1;
     }
 
-    auditSearch.addEventListener('input', renderSearchResults);
+    auditSearch.addEventListener('focus', () => { ensureRegistry(); renderSearchResults(); });
+    auditSearch.addEventListener('input', () => { ensureRegistry(); renderSearchResults(); });
     auditSearch.addEventListener('blur', () => setTimeout(closeSearchResults, 100));
     auditSearch.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowDown' && searchMatches.length) { e.preventDefault(); highlightMatch((activeMatch + 1) % searchMatches.length); }
@@ -651,29 +657,6 @@
     const PAGE_SIZE = 50;
     const LEADERBOARD_COLUMNS = 10;
 
-    const PILL_IDLE = `cat-pill px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 transition cursor-pointer whitespace-nowrap text-xs ${FOCUS_RING}`;
-    const PILL_ACTIVE = `cat-pill px-3 py-1.5 rounded-lg bg-emerald-500 text-white font-bold shadow-md transition cursor-pointer whitespace-nowrap text-xs ${FOCUS_RING}`;
-
-    const CATEGORY_META = {
-      'AI, LLMs & Agents': { icon: '🤖', badge: 'bg-purple-500/10 text-purple-400 border-purple-500/20 hover:bg-purple-500/20' },
-      'Developer Tools & DevOps': { icon: '🛠️', badge: 'bg-blue-500/10 text-blue-400 border-blue-500/20 hover:bg-blue-500/20' },
-      'Databases & Storage': { icon: '🗄️', badge: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20 hover:bg-emerald-500/20' },
-      'Vector DBs & AI Search': { icon: '⚡', badge: 'bg-teal-500/10 text-teal-400 border-teal-500/20 hover:bg-teal-500/20' },
-      'Finance, Crypto & Web3': { icon: '💰', badge: 'bg-amber-500/10 text-amber-400 border-amber-500/20 hover:bg-amber-500/20' },
-      'Security & Identity': { icon: '🛡️', badge: 'bg-rose-500/10 text-rose-400 border-rose-500/20 hover:bg-rose-500/20' },
-      'Web Scraping & Automation': { icon: '🕸️', badge: 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20 hover:bg-indigo-500/20' },
-      'Observability & Analytics': { icon: '📊', badge: 'bg-sky-500/10 text-sky-400 border-sky-500/20 hover:bg-sky-500/20' },
-      'Communication & Alerting': { icon: '💬', badge: 'bg-violet-500/10 text-violet-400 border-violet-500/20 hover:bg-violet-500/20' },
-      'Productivity & Notes': { icon: '📝', badge: 'bg-lime-500/10 text-lime-400 border-lime-500/20 hover:bg-lime-500/20' },
-      'E-Commerce & Retail': { icon: '🛍️', badge: 'bg-orange-500/10 text-orange-400 border-orange-500/20 hover:bg-orange-500/20' },
-      'Design, UI & 3D Media': { icon: '🎨', badge: 'bg-pink-500/10 text-pink-400 border-pink-500/20 hover:bg-pink-500/20' },
-      'Healthcare & Wellness': { icon: '🏥', badge: 'bg-red-500/10 text-red-400 border-red-500/20 hover:bg-red-500/20' },
-      'Jobs, Career & Learning': { icon: '💼', badge: 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20 hover:bg-yellow-500/20' },
-      'Travel, Maps & Navigation': { icon: '🗺️', badge: 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20 hover:bg-cyan-500/20' },
-      'Social, Media & Knowledge': { icon: '🌐', badge: 'bg-fuchsia-500/10 text-fuchsia-400 border-fuchsia-500/20 hover:bg-fuchsia-500/20' },
-      'Other': { icon: '📦', badge: 'bg-slate-500/10 text-slate-400 border-slate-500/20 hover:bg-slate-500/20' },
-    };
-
     function currentSearchText() {
       return document.getElementById('leaderboard-search').value;
     }
@@ -684,14 +667,9 @@
       const select = document.getElementById('category-select');
       if (select) select.value = cat;
 
-      const container = document.getElementById('category-filters');
-      if (container) {
-        container.querySelectorAll('.cat-pill').forEach(b => {
-          const isTarget = b.getAttribute('data-cat') === cat;
-          b.className = isTarget ? PILL_ACTIVE : PILL_IDLE;
-          b.setAttribute('aria-pressed', String(isTarget));
-        });
-      }
+      document.querySelectorAll('#category-filters button').forEach(b => {
+        b.setAttribute('aria-pressed', String(b.getAttribute('data-cat') === cat));
+      });
       renderLeaderboard(currentSearchText());
     }
 
@@ -700,56 +678,37 @@
       const sync = window.ECOSYSTEM_SYNC && window.ECOSYSTEM_SYNC.lastSync;
       const summary = document.getElementById('leaderboard-summary');
       summary.replaceChildren();
-      summary.append(`Evaluating ${list.length} remote servers with live `, el('code', '', 'tools/list'), ' data from the official MCP Registry.');
-      if (sync) summary.append(` · last synced ${String(sync).slice(0, 10)}`);
+      summary.append(`${list.length.toLocaleString('en-US')} remote servers with live `, el('code', '', 'tools/list'), ' data from the official MCP Registry.');
+      if (sync) summary.append(` Snapshot of ${String(sync).slice(0, 10)}. `);
+      const report = el('a', '', 'Read the report');
+      report.href = `${REPO_URL}/blob/main/reports/2026-12-mcp-tool-definitions.md`;
+      summary.append(report);
 
-      const countText = String(list.length);
-      document.getElementById('header-server-count').textContent = countText;
-      document.getElementById('mobile-lb-count').textContent = countText;
+      document.getElementById('header-server-count').textContent = `(${list.length.toLocaleString('en-US')})`;
     }
 
     function renderLeaderboardSummary() {
       const list = window.ECOSYSTEM_DATA || [];
       const counts = new Map();
       list.forEach(item => counts.set(item.category, (counts.get(item.category) || 0) + 1));
+      const byCount = [...counts.entries()].sort((a, b) => b[1] - a[1]);
 
       // 1. Populate Dropdown Selector
       const select = document.getElementById('category-select');
-      if (select) {
-        select.replaceChildren();
-        const allOpt = document.createElement('option');
-        allOpt.value = 'all';
-        allOpt.textContent = `📂 All Categories (${list.length})`;
-        select.appendChild(allOpt);
+      const option = (value, text) => { const o = el('option', null, text); o.value = value; return o; };
+      select.replaceChildren(option('all', `All categories (${list.length})`), ...byCount.map(([cat, count]) => option(cat, `${cat} (${count})`)));
+      select.value = activeCategory;
+      select.onchange = (e) => selectCategory(e.target.value);
 
-        [...counts.entries()].sort((a, b) => b[1] - a[1]).forEach(([cat, count]) => {
-          const opt = document.createElement('option');
-          opt.value = cat;
-          const meta = CATEGORY_META[cat] || { icon: '📁' };
-          opt.textContent = `${meta.icon} ${cat} (${count})`;
-          if (cat === activeCategory) opt.selected = true;
-          select.appendChild(opt);
-        });
-
-        select.onchange = (e) => selectCategory(e.target.value);
-      }
-
-      // 2. Populate Pill Filter Bar
-      const container = document.getElementById('category-filters');
-      container.replaceChildren();
-
-      [['all', list.length], ...[...counts.entries()].sort((a, b) => b[1] - a[1])].forEach(([cat, count]) => {
-        const btn = document.createElement('button');
+      // 2. Populate the category filter bar
+      document.getElementById('category-filters').replaceChildren(...[['all', list.length], ...byCount].map(([cat, count]) => {
+        const btn = el('button', '', `${cat === 'all' ? 'All' : cat} (${count})`);
         btn.type = 'button';
         btn.setAttribute('data-cat', cat);
         btn.setAttribute('aria-pressed', String(cat === activeCategory));
-        btn.className = cat === activeCategory ? PILL_ACTIVE : PILL_IDLE;
-        const meta = CATEGORY_META[cat];
-        const icon = meta ? `${meta.icon} ` : (cat === 'all' ? '📂 ' : '');
-        btn.textContent = `${icon}${cat === 'all' ? 'All' : cat} (${count})`;
         btn.addEventListener('click', () => selectCategory(cat));
-        container.appendChild(btn);
-      });
+        return btn;
+      }));
     }
 
     function sortLeaderboard(col) {
@@ -770,63 +729,72 @@
     }
 
     function buildLeaderboardRow(r) {
-      let badgeColor = 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20';
-      if (r.grade === 'B') badgeColor = 'text-cyan-400 bg-cyan-500/10 border-cyan-500/20';
-      if (r.grade === 'C') badgeColor = 'text-yellow-400 bg-yellow-500/10 border-yellow-500/20';
-      if (r.grade === 'D' || r.grade === 'F') badgeColor = 'text-rose-400 bg-rose-500/10 border-rose-500/20';
+      const row = el('tr');
+      const cell = (label, child) => {
+        const td = el('td');
+        if (label) td.dataset.label = label;
+        td.append(child);
+        row.appendChild(td);
+        return td;
+      };
 
-      const row = el('tr', 'hover:bg-slate-800/40 transition border-b border-slate-800/40');
-
-      row.appendChild(el('td', 'py-3 px-3 text-center font-bold text-slate-400', r.rank));
+      cell('Rank', String(r.rank));
 
       // Server Info
-      const nameCell = el('td', 'py-3 px-4 font-sans');
-      const titleBtn = el('button', `font-bold text-white block text-xs text-left hover:text-emerald-400 cursor-pointer rounded ${FOCUS_RING}`, r.title || r.name);
+      const titleBtn = el('button', 'server-name', r.title || r.name);
       titleBtn.type = 'button';
       titleBtn.addEventListener('click', () => openServerModal(r));
-      nameCell.append(titleBtn, el('span', 'block text-[11px] text-slate-500 font-normal', `${r.name} · ${r.toolsCount} tools`));
-      row.appendChild(nameCell);
+      cell(null, titleBtn).append(el('span', 'server-meta', `${r.name} · ${r.toolsCount} tools`));
 
-      // Category pill button
-      const catTd = el('td', 'py-3 px-3 text-center font-sans');
-      const catMeta = CATEGORY_META[r.category] || CATEGORY_META['Other'];
-      const catBtn = el('button', `inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium border transition cursor-pointer ${catMeta.badge} ${FOCUS_RING}`);
+      const catBtn = el('button', 'server-category', r.category || 'Other');
       catBtn.type = 'button';
-      catBtn.append(el('span', '', catMeta.icon), ' ', el('span', '', r.category || 'Other'));
       catBtn.title = `Filter by ${r.category || 'Other'}`;
       catBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         selectCategory(r.category || 'Other');
       });
-      catTd.appendChild(catBtn);
-      row.appendChild(catTd);
+      cell('Category', catBtn);
 
-      // Grade
-      const gradeCell = el('td', 'py-3 px-3 text-center');
-      gradeCell.appendChild(el('span', `px-2 py-0.5 rounded text-xs font-bold border ${badgeColor}`, r.grade));
-      row.appendChild(gradeCell);
-
-      // Scores
-      row.appendChild(el('td', 'py-3 px-3 text-center font-bold text-white', `${r.tqi}/100`));
-      row.appendChild(el('td', 'py-3 px-3 text-center text-slate-300', `${r.strictness}%`));
-      row.appendChild(el('td', 'py-3 px-3 text-center text-slate-300', `${r.density}%`));
-      row.appendChild(el('td', 'py-3 px-3 text-center text-slate-300', `${r.efficiency}%`));
-      row.appendChild(el('td', 'py-3 px-3 text-center text-cyan-400 font-semibold', `${r.tokensPerTool} tok`));
+      cell('Grade', el('span', 'stamp mini', r.grade));
+      cell('TQI', `${r.tqi}/100`);
+      cell('Strictness', `${r.strictness}%`);
+      cell('Density', `${r.density}%`);
+      cell('Efficiency', `${r.efficiency}%`);
+      cell('Tokens/tool', `${r.tokensPerTool} tok`);
 
       // Actions
-      const actionCell = el('td', 'py-3 px-4 text-right font-sans');
-      const button = el('button', `px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold border border-slate-700 transition ${FOCUS_RING}`, 'Inspect');
+      const button = el('button', 'btn', 'Inspect');
       button.type = 'button';
+      button.append(el('span', 'sr-only', ` ${r.title || r.name}`));
       button.addEventListener('click', () => openServerModal(r));
-      actionCell.appendChild(button);
-      row.appendChild(actionCell);
+      cell(null, button);
 
+      return row;
+    }
+
+    // One full-width row for the loading, error and empty states.
+    function leaderboardStateRow(...content) {
+      const row = el('tr');
+      const cell = el('td', 'state');
+      cell.colSpan = LEADERBOARD_COLUMNS;
+      cell.append(...content);
+      row.appendChild(cell);
       return row;
     }
 
     function renderLeaderboard(filterText = '') {
       const tbody = document.getElementById('leaderboard-body');
       tbody.replaceChildren();
+
+      if (registryState !== 'ready') {
+        tbody.appendChild(registryState === 'error'
+          ? leaderboardStateRow('The registry list did not load.', buildRetryButton('leaderboard-search'))
+          : leaderboardStateRow('Loading the registry list…'));
+        ['filtered-server-count', 'page-info'].forEach(id => { document.getElementById(id).textContent = ''; });
+        currentPage = 1;
+        renderPaginationControls(1);
+        return;
+      }
 
       const list = (window.ECOSYSTEM_DATA || []).map((item, idx) => ({ ...item, rank: idx + 1 }));
       const query = filterText.toLowerCase().trim();
@@ -861,11 +829,7 @@
         : `Showing ${Math.min((currentPage - 1) * PAGE_SIZE + 1, totalItems)} - ${Math.min(currentPage * PAGE_SIZE, totalItems)} of ${totalItems} servers`;
 
       if (totalItems === 0) {
-        const emptyRow = el('tr');
-        const emptyCell = el('td', 'py-10 px-4 text-center text-slate-400 font-sans', 'No servers match your filters.');
-        emptyCell.colSpan = LEADERBOARD_COLUMNS;
-        emptyRow.appendChild(emptyCell);
-        tbody.appendChild(emptyRow);
+        tbody.appendChild(leaderboardStateRow('No servers match your filters.'));
       } else {
         const startIdx = (currentPage - 1) * PAGE_SIZE;
         filtered.slice(startIdx, startIdx + PAGE_SIZE).forEach(r => tbody.appendChild(buildLeaderboardRow(r)));
@@ -892,7 +856,7 @@
       if (end - start < maxButtons - 1) start = Math.max(1, end - maxButtons + 1);
 
       for (let p = start; p <= end; p++) {
-        const btn = el('button', `w-7 h-7 rounded-lg text-xs font-semibold ${FOCUS_RING} ${p === currentPage ? 'bg-emerald-500 text-white font-bold' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`, p);
+        const btn = el('button', 'page-button', p);
         btn.type = 'button';
         btn.setAttribute('aria-label', `Page ${p}`);
         if (p === currentPage) btn.setAttribute('aria-current', 'page');
@@ -920,13 +884,13 @@
     }
 
     function buildToolRow(t) {
-      const item = el('div', 'p-3 rounded-xl bg-slate-950/70 border border-slate-800/80 flex items-center justify-between text-xs font-mono');
-      const left = el('div');
+      const item = el('li');
+      const left = el('span');
       left.append(
-        el('span', 'font-bold text-white block', t.name),
-        el('span', 'text-[10px] text-slate-500 font-sans', `Individual Tool Score: ${t.score || '90'}/100`)
+        el('span', 'match-name', t.name),
+        el('span', 'match-meta', `Individual tool score: ${t.score ?? 'n/a'}/100`)
       );
-      item.append(left, el('span', 'px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 text-[11px] font-semibold', `${t.tokens} tok`));
+      item.append(left, el('span', 'tool-tokens', `${t.tokens} tok`));
       return item;
     }
 
@@ -957,9 +921,11 @@
       document.getElementById('modal-tools-count').textContent = `${tools.length} tool(s)`;
       tools.forEach(t => toolsList.appendChild(buildToolRow(t)));
 
-      document.getElementById('modal-btn-audit').onclick = () => {
+      document.getElementById('modal-btn-audit').onclick = async () => {
         closeServerModal(false);
-        loadServerToAuditor(server);
+        if (await loadServerToAuditor(server)) {
+          document.getElementById('result').scrollIntoView({ behavior: motionReduced() ? 'auto' : 'smooth' });
+        }
       };
 
       serverModal.classList.remove('hidden');
@@ -1001,10 +967,14 @@
         switchTab('auditor');
         const tools = window.McpBenchmark.normalizeRegistryTools(data.tools);
         loadJsonText(JSON.stringify(tools, null, 2), server.title || server.name, 'registry');
-        showToast(`⚡ Successfully loaded ${data.tools.length} tool(s) from ${server.name}!`);
+        showToast(`Loaded ${data.tools.length} tool(s) from ${server.name}.`);
+        return true;
       } catch (err) {
         const reason = err && err.name === 'TimeoutError' ? 'request timed out' : (err && err.message ? err.message : 'unknown error');
         showToast(`Could not load full tool definitions for ${server.name}: ${reason}`, 'error');
+        const kept = currentAuditResult ? ' The previous result is still shown.' : '';
+        sourceStatus.textContent = `Could not load ${server.title || server.name}.${kept}`;
+        return false;
       }
     }
 
@@ -1030,6 +1000,7 @@
     });
 
     // Close modal on escape or backdrop click; keep Tab inside while open
+    document.getElementById('modal-close-btn').addEventListener('click', () => closeServerModal());
     serverModal.addEventListener('click', (e) => {
       if (e.target.id === 'server-modal') closeServerModal();
     });
@@ -1043,27 +1014,17 @@
     const RULES_LIST = window.McpBenchmark.RULES || [];
 
     function renderRules() {
-      const container = document.getElementById('rules-container');
-      container.replaceChildren();
-      RULES_LIST.forEach(rule => {
-        let badgeColor = 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20';
-        if (rule.severity === 'critical') badgeColor = 'bg-rose-500/10 text-rose-400 border-rose-500/20';
-        if (rule.severity === 'info') badgeColor = 'bg-blue-500/10 text-blue-400 border-blue-500/20';
-        if (rule.severity === 'high') badgeColor = 'bg-orange-500/10 text-orange-400 border-orange-500/20';
-
-        const card = el('div', 'p-4 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2 glass shadow-lg');
-        const head = el('div', 'flex items-center justify-between gap-2');
-        head.append(
-          el('code', 'font-mono font-bold text-emerald-400 text-xs', rule.id),
-          el('span', `px-2 py-0.5 rounded text-[10px] uppercase font-bold border ${badgeColor}`, rule.severity)
+      document.getElementById('rules-container').replaceChildren(...RULES_LIST.map(rule => {
+        const severity = SEVERITY_ORDER.includes(rule.severity) ? rule.severity : 'warning';
+        const item = el('li');
+        item.append(
+          el('code', '', rule.id),
+          el('span', `severity ${severity}`, rule.severity),
+          el('p', '', rule.desc),
+          el('span', 'domain', rule.category)
         );
-        card.append(
-          head,
-          el('p', 'text-slate-300 text-xs leading-relaxed', rule.desc),
-          el('div', 'text-[10px] text-slate-500 uppercase tracking-wider font-semibold font-mono', `Domain: ${rule.category}`)
-        );
-        container.appendChild(card);
-      });
+        return item;
+      }));
     }
 
     function applyDynamicCounts() {
@@ -1073,14 +1034,75 @@
       document.querySelectorAll('[data-rules-count]').forEach(n => { n.textContent = rulesCount; });
     }
 
-    // Init Page
+    // Marked-up example: leader lines, highlight on hover or focus, before and after toggle.
+    const exampleBefore = document.getElementById('doc-before');
+    const exampleAfter = document.getElementById('doc-after');
+    const leaders = exampleBefore.querySelector('.leaders');
+
+    // Thin red lines from each mark to its margin note (wide screens only).
+    function drawLeaders() {
+      leaders.replaceChildren();
+      if (exampleBefore.hidden || getComputedStyle(leaders).display === 'none') return;
+      const box = exampleBefore.getBoundingClientRect();
+      if (!box.width) return;
+      const svg = (name, attributes) => {
+        const node = document.createElementNS('http://www.w3.org/2000/svg', name);
+        Object.entries(attributes).forEach(([key, value]) => node.setAttribute(key, value));
+        return node;
+      };
+      exampleBefore.querySelectorAll('.note').forEach(note => {
+        const t = document.getElementById(note.dataset.to).getBoundingClientRect();
+        const n = note.getBoundingClientRect();
+        const x0 = t.right - box.left + 6;
+        const y0 = (note.dataset.at === 'first' ? t.top + 15 : t.top + t.height / 2) - box.top;
+        const x1 = n.left - box.left - 4;
+        const y1 = n.top - box.top + 12;
+        const elbow = Math.max(x0, x1 - 40);
+        leaders.append(
+          svg('path', { d: `M${x0} ${y0} H${elbow} L${x1 - 8} ${y1} H${x1}` }),
+          svg('circle', { cx: x0, cy: y0, r: 2.5 })
+        );
+      });
+    }
+
+    function initExample() {
+      new ResizeObserver(drawLeaders).observe(exampleBefore);
+      document.fonts.ready.then(drawLeaders);
+
+      exampleBefore.querySelectorAll('.note').forEach(note => {
+        const lines = exampleBefore.querySelectorAll(`.l[data-m~="${note.dataset.m}"]`);
+        const set = on => lines.forEach(l => l.classList.toggle('hl', on));
+        ['mouseenter', 'focus'].forEach(type => note.addEventListener(type, () => set(true)));
+        ['mouseleave', 'blur'].forEach(type => note.addEventListener(type, () => set(false)));
+      });
+
+      const toggle = document.getElementById('toggle');
+      toggle.addEventListener('click', () => {
+        const showClean = exampleAfter.hidden;
+        const swap = () => {
+          exampleBefore.hidden = document.getElementById('score-before').hidden = showClean;
+          exampleAfter.hidden = document.getElementById('score-after').hidden = !showClean;
+          toggle.textContent = showClean ? 'Show the marked-up version' : 'Show the corrected version';
+          document.getElementById('announce').textContent = showClean
+            ? 'Corrected version shown. 181 tokens, down from 231. Grade A+, no findings.'
+            : 'Marked-up version shown. 231 tokens. Grade C, 6 findings.';
+          drawLeaders();
+        };
+        if (document.startViewTransition && !motionReduced()) document.startViewTransition(swap);
+        else swap();
+      });
+    }
+
+    // Init Page. The registry list is not loaded here; see ensureRegistry().
     document.querySelectorAll('[data-goto]').forEach(btn => btn.addEventListener('click', () => switchTab(btn.getAttribute('data-goto'))));
+    TABS.forEach(t => document.getElementById(`nav-${t}`).addEventListener('click', () => switchTab(t)));
+    document.querySelector('[role="tablist"]').addEventListener('keydown', onTabKeydown);
+    document.querySelectorAll('[data-copy]').forEach(btn => btn.addEventListener('click', () => copySnippet(btn, btn.dataset.copy)));
+    document.getElementById('btn-copy-cli').addEventListener('click', (e) => copySnippet(e.currentTarget, 'cli-command'));
     document.querySelectorAll('th[data-sort] button').forEach(btn => {
       btn.addEventListener('click', () => sortLeaderboard(btn.closest('th').getAttribute('data-sort')));
     });
     applyDynamicCounts();
-    renderLeaderboardHeader();
-    renderLeaderboardSummary();
-    renderLeaderboard();
+    initExample();
     renderPresetChips();
     loadPreset('betterstack');
