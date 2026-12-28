@@ -116,6 +116,25 @@ npm run discover
 node dist/cli.js --file examples/sample-mcp-tools.json
 ```
 
+### Browser tests (optional locally)
+
+The static site has a separate Chromium suite for the auditor's user flows,
+including a narrow viewport and keyboard tab navigation. It serves the
+checked-in `docs/` assets on localhost and blocks requests to external
+origins. No model calls or API keys are required.
+
+After installing dependencies, run:
+
+```bash
+npx playwright install chromium --only-shell
+npm run test:browser
+```
+
+The regular `npm test` command does not run browser tests. CI runs them in
+a separate job. On Linux, add `--with-deps` to the install command if system
+libraries are missing. If Chromium is already installed, set
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to its executable path instead.
+
 ### Pre-commit Checklist
 - [x] Code adheres to TypeScript strict configuration.
 - [x] `npm run build` compiles with zero errors.
