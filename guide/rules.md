@@ -16,7 +16,7 @@ A server's TQI is the rounded average of its tools' scores.
 
 **Grades:** **A+** ≥ 95 · **A** ≥ 88 · **B** ≥ 78 · **C** ≥ 65 · **D** ≥ 50 · **F** < 50.
 
-Version 1.4.0 changed the scoring (relative token budget, lower cap for zero-argument tools, higher grade thresholds, narrower security patterns). Scores from earlier versions are not comparable.
+Version 1.4.0 changed the scoring (relative token budget, lower cap for zero-argument tools, higher grade thresholds, narrower security patterns). Scores from earlier versions are not comparable. Version 1.5.0 kept the formula, but some tools score higher because it recognises more parameter types and lowers known harmless security matches.
 
 ## Rules
 
