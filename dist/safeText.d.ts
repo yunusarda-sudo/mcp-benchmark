@@ -8,7 +8,7 @@ export declare function inertJson(value: unknown): string;
 /** A URL as it may be shown or written: without user name, password, query or fragment. */
 export declare function redactUrl(url: string): string;
 /** Header values as sent, and without a leading scheme such as `Bearer` or `Basic`. */
-export declare function headerSecrets(headers?: Record<string, unknown>): string[];
+export declare function headerSecrets(headers?: Record<string, unknown> | null): string[];
 /** The forms a secret may be echoed in: as given, URL-encoded, decoded, JSON-escaped, and line by line. */
 export declare function secretForms(secrets: unknown[]): string[];
 export declare function maskSecrets(text: string, forms: string[]): string;
@@ -29,7 +29,7 @@ export declare function displayCommand(command: string, words: string[]): string
  * a credential or for a URL that does not parse, the whole value too. Under another name, anything else
  * that does not look ordinary.
  */
-export declare function envSecrets(env?: Record<string, unknown>): string[];
+export declare function envSecrets(env?: Record<string, unknown> | null): string[];
 /**
  * Removes credentials from an error that quotes them, or that a server filled with the request.
  * `secrets` are header, environment or argument values that the server was given.

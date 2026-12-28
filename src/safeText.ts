@@ -73,9 +73,18 @@ export function redactUrl(url: string): string {
   return url.replace(/[?#].*/s, '').replace(/[^/]*@/, '');
 }
 
+/** `URL.canParse` needs Node 18.17; the package supports 18.0. */
+function isUrl(text: string): boolean {
+  try {
+    return Boolean(new URL(text));
+  } catch {
+    return false;
+  }
+}
+
 /** Header values as sent, and without a leading scheme such as `Bearer` or `Basic`. */
-export function headerSecrets(headers: Record<string, unknown> = {}): string[] {
-  return Object.values(headers).map(String).flatMap(value => [value, value.trim().replace(/^\S+\s+/, '')]);
+export function headerSecrets(headers?: Record<string, unknown> | null): string[] {
+  return Object.values(headers ?? {}).map(String).flatMap(value => [value, value.trim().replace(/^\S+\s+/, '')]);
 }
 
 function recode(recoder: (text: string) => string, text: string): string {
@@ -110,7 +119,7 @@ function urlSecrets(url: string): string[] {
   const userinfo = /\/\/([^/?#]*)@/.exec(url)?.[1] ?? '';
   const queries = [/\?([^#]*)/.exec(url)?.[1] ?? ''];
   const secrets = [/#(.*)/s.exec(url)?.[1] ?? '', userinfo, ...userinfo.split(':')];
-  if (URL.canParse(url)) {
+  if (isUrl(url)) {
     const { username, password, search, hash, searchParams } = new URL(url);
     queries.push(search.slice(1));
     secrets.push(username, password, hash.slice(1), ...searchParams.values());
@@ -122,7 +131,7 @@ function urlSecrets(url: string): string[] {
 /** `urlSecrets` and the path, where webhook URLs carry the token: whole and one segment at a time. */
 function urlSecretsAndPath(url: string): string[] {
   const written = /:\/\/[^/?#]*([^?#]*)/.exec(url)?.[1] ?? '';
-  const paths = [written, URL.canParse(url) ? new URL(url).pathname : ''];
+  const paths = [written, isUrl(url) ? new URL(url).pathname : ''];
   return [...urlSecrets(url), ...paths, ...paths.flatMap(path => path.split('/'))];
 }
 
@@ -208,13 +217,13 @@ function isPath(value: string): boolean {
  * a credential or for a URL that does not parse, the whole value too. Under another name, anything else
  * that does not look ordinary.
  */
-export function envSecrets(env: Record<string, unknown> = {}): string[] {
-  return Object.entries(env).flatMap(([name, raw]) => {
+export function envSecrets(env?: Record<string, unknown> | null): string[] {
+  return Object.entries(env ?? {}).flatMap(([name, raw]) => {
     const value = String(raw);
     const secretName = SECRET_NAME.test(name);
     if (value.includes('://')) {
       // Only a URL that parses, under another name, leaves its scheme, host and port readable.
-      const plain = !secretName && URL.canParse(value) && /^[a-z][a-z0-9+.-]*:\/\//i.test(value);
+      const plain = !secretName && isUrl(value) && /^[a-z][a-z0-9+.-]*:\/\//i.test(value);
       return [...(plain ? [] : [value]), ...urlSecretsAndPath(value)];
     }
     if (secretName) return [value];
@@ -229,7 +238,7 @@ export function envSecrets(env: Record<string, unknown> = {}): string[] {
 export function redactError(message: string, url?: string, secrets: string[] = []): string {
   if (url === undefined) return maskSecrets(message, secretForms(secrets));
   let shown = message.split(url).join(redactUrl(url));
-  if (URL.canParse(url)) shown = shown.split(new URL(url).href).join(redactUrl(new URL(url).href));
+  if (isUrl(url)) shown = shown.split(new URL(url).href).join(redactUrl(new URL(url).href));
   // Before the URLs are cut out below, which could split a secret and leave its end behind.
   shown = maskSecrets(shown, secretForms([...secrets, ...urlSecrets(url)]));
   return shown.replace(/https?:\/\/[^\s"'<>()]+/gi, redactUrl);

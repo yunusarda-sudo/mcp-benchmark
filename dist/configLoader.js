@@ -93,9 +93,10 @@ export function readConfigServers(configPath) {
 }
 /** An error about a server, without the credentials its entry gave it. */
 export function redactEntryError(message, entry) {
+    // The config is not validated, so any field can have any type.
     if (!entry.command)
-        return redactError(message, entry.url, headerSecrets(entry.headers));
-    const words = [entry.command, ...(entry.args ?? [])].map(String);
+        return redactError(message, String(entry.url ?? ''), headerSecrets(entry.headers));
+    const words = [entry.command, entry.args ?? []].flat().map(String);
     return redactError(message, undefined, [...envSecrets(entry.env), ...commandSecrets(words)]);
 }
 /**

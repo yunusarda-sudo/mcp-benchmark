@@ -219,6 +219,35 @@ test('a gate fails when any configured server could not be loaded', (t) => {
   assert.equal(JSON.parse(ungated.stdout).length, 1);
 });
 
+test('a malformed server entry does not stop the other servers', (t) => {
+  const dir = workspace(t);
+  const malformed = [
+    { url: 'http://127.0.0.1:9/mcp', headers: null }, { ...working, args: 5 }, { url: 5 }, { url: {} },
+  ];
+  for (const bad of malformed) {
+    const result = run(['-c', writeConfig(dir, { bad, working }), '--json']);
+    assert.equal(result.status, 0, `${JSON.stringify(bad)}: ${result.stderr}`);
+    assert.match(result.stderr, /Could not load server "bad"/);
+    assert.deepEqual(JSON.parse(result.stdout).map(report => report.serverName), ['working']);
+  }
+
+  const nullEnv = run(['-c', writeConfig(dir, { working: { ...working, env: null } }), '--json']);
+  assert.equal(nullEnv.status, 0, nullEnv.stderr);
+  assert.equal(JSON.parse(nullEnv.stdout).length, 1);
+});
+
+test('URL errors are redacted on Node versions without URL.canParse', (t) => {
+  const dir = workspace(t);
+  const preload = path.join(dir, 'old-node.cjs');
+  writeFileSync(preload, 'delete URL.canParse;');
+  const result = run(['--url', 'http://127.0.0.1:9/mcp?key=PRIVATEvalue'], {
+    env: { ...process.env, NODE_OPTIONS: `--require ${preload}` },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /127\.0\.0\.1:9\/mcp|fetch failed/);
+  assert.doesNotMatch(result.stderr, /canParse|PRIVATE/);
+});
+
 test('a tool definition nested too deeply to serialize is named in a one-line error', (t) => {
   const file = path.join(workspace(t), 'tools.json');
   const depth = 100_000;
