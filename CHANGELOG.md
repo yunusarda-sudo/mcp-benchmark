@@ -18,8 +18,9 @@ Notable changes to `mcp-benchmark`. The format is based on [Keep a Changelog](ht
 - Escape untrusted text in terminal, CI and report output.
 - `--url` output and reports no longer include the URL's user name, password, query or fragment.
 - A `--cmd` run is now named by its executable, plus the script or package for a known launcher (`node`, `npx`, `uvx`, `python`, `docker run` and similar), with `…` when arguments are left out. The name appears in reports and as the SARIF location, so code scanning may list existing alerts as new ones. `--baseline` matches tools by name and is not affected.
-- Header values, config `env` values and credential arguments of `--cmd` are masked in errors and server stderr, on a best-effort basis.
-- A stdio server's stderr is now relayed by the CLI, with control characters escaped and long output shortened.
+- `serverName` in `--json` output also changes, for `--cmd` with arguments that are left out and for `--url` with a query, user name or fragment.
+- Header values, config `env` values and credential arguments of `--cmd` are masked in errors and server stderr, on a best-effort basis. Paths, host names and common settings in `env` stay readable unless the variable is named like a credential.
+- A stdio server's stderr is now relayed by the CLI, each line after `[server name]`, with control characters escaped and long output shortened.
 - SARIF rule help no longer repeats a single finding's suggestion.
 - The GitHub Action failed while installing its dependencies when used with `cmd`, `url` or `config`.
 - `--pr-comment` shows tool names, paths and messages as plain text; Markdown and HTML in them no longer render.

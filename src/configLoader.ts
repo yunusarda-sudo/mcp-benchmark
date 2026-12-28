@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { commandSecrets, headerSecrets, redactError } from './safeText.js';
+import { commandSecrets, envSecrets, headerSecrets, redactError } from './safeText.js';
 import { McpConfigFile, McpServerConfigEntry, McpToolDefinition } from './types.js';
 
 export interface LoadedServerResult {
@@ -29,6 +29,13 @@ export function readConfigServers(configPath: string): Record<string, McpServerC
   return servers;
 }
 
+/** An error about a server, without the credentials its entry gave it. */
+export function redactEntryError(message: string, entry: McpServerConfigEntry): string {
+  if (!entry.command) return redactError(message, entry.url, headerSecrets(entry.headers));
+  const words = [entry.command, ...(entry.args ?? [])].map(String);
+  return redactError(message, undefined, [...envSecrets(entry.env), ...commandSecrets(words)]);
+}
+
 /**
  * Loads and audits all MCP servers defined in a client configuration file
  * (e.g., claude_desktop_config.json, mcp.json).
@@ -47,7 +54,7 @@ export async function loadToolsFromConfig(configPath: string): Promise<LoadedSer
     try {
       if (entry.command) {
         const { fetchToolsFromStdioServer } = await import('./liveClient.js');
-        const tools = await fetchToolsFromStdioServer(entry.command, entry.args ?? [], undefined, entry.env);
+        const tools = await fetchToolsFromStdioServer(entry.command, entry.args ?? [], undefined, entry.env, serverName);
         results.push({ serverName, tools });
       } else if (entry.url) {
         const { fetchToolsFromRemoteServer, fetchToolsFromSseServer } = await import('./liveClient.js');
@@ -59,13 +66,7 @@ export async function loadToolsFromConfig(configPath: string): Promise<LoadedSer
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      const safe = entry.command
-        ? redactError(message, undefined, [
-            ...Object.values(entry.env ?? {}),
-            ...commandSecrets([entry.command, ...(entry.args ?? [])].map(String)),
-          ])
-        : redactError(message, entry.url, headerSecrets(entry.headers));
-      results.push({ serverName, tools: [], error: safe });
+      results.push({ serverName, tools: [], error: redactEntryError(message, entry) });
     }
   }
 

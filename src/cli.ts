@@ -8,7 +8,7 @@ import { CatalogComparison, compareToolCatalogs } from './compare.js';
 import { generateHtmlReport } from './htmlReport.js';
 import { fixToolCatalog } from './fixer.js';
 import { generateSarifReport } from './sarif.js';
-import { loadToolsFromConfig, readConfigServers } from './configLoader.js';
+import { loadToolsFromConfig, readConfigServers, redactEntryError } from './configLoader.js';
 import { generateSvgBadge } from './badge.js';
 import { assertToolDefinition, isRecord } from './toolDefinition.js';
 import {
@@ -500,17 +500,20 @@ async function run() {
     const [command, ...cmdArgs] = splitCommand(options.cmd);
     if (!command) throw new Error('--cmd requires a non-empty executable name.');
     const { fetchToolsFromStdioServer } = await import('./liveClient.js');
-    const tools = await fetchToolsFromStdioServer(command, cmdArgs).catch((error: unknown) => {
+    // benchmark() is inside: its errors quote tool names, which a server may fill with a secret.
+    try {
+      benchmark(shownCommand!, await fetchToolsFromStdioServer(command, cmdArgs, undefined, undefined, shownCommand));
+    } catch (error) {
       throw new Error(redactError(errorMessage(error), undefined, commandSecrets([command, ...cmdArgs])));
-    });
-    benchmark(shownCommand!, tools);
+    }
   } else if (options.url !== undefined) {
     const { fetchToolsFromRemoteServer } = await import('./liveClient.js');
     const { url } = options;
-    const tools = await fetchToolsFromRemoteServer(url, options.headers).catch((error: unknown) => {
+    try {
+      benchmark(redactUrl(url), await fetchToolsFromRemoteServer(url, options.headers));
+    } catch (error) {
       throw new Error(redactError(errorMessage(error), url, headerSecrets(options.headers)));
-    });
-    benchmark(redactUrl(url), tools);
+    }
   } else if (options.config !== undefined) {
     // Each server would overwrite the comparison, leaving the gates to check only the last one.
     const serverCount = baseline ? Object.keys(readConfigServers(options.config)).length : 0;
@@ -523,7 +526,12 @@ async function run() {
         console.error(`⚠️ Could not load server "${escapeText(server.serverName)}": ${errorText(server.error)}`);
         failedServers.push(server.serverName);
       } else {
-        benchmark(server.serverName, server.tools);
+        try {
+          benchmark(server.serverName, server.tools);
+        } catch (error) {
+          const entry = readConfigServers(options.config)[server.serverName];
+          throw new Error(redactEntryError(errorMessage(error), entry));
+        }
       }
     }
     if (results.length === 0) {
@@ -654,6 +662,11 @@ try {
   await run();
 } catch (error) {
   // Messages quote server replies, file contents and names, so none is printed as it is.
-  console.error(`Error: ${errorText(errorMessage(error))}`);
+  // Node's option errors keep their lines, none of which may start with `::`, a CI command.
+  const message = errorMessage(error);
+  const safe = String((error as { code?: unknown } | undefined)?.code).startsWith('ERR_PARSE_ARGS')
+    ? message.split('\n').map(line => errorText(line).replace(/^(\s*):(?=:)/, '$1\\u003a')).join('\n')
+    : errorText(message);
+  console.error(`Error: ${safe}`);
   process.exitCode = 1;
 }

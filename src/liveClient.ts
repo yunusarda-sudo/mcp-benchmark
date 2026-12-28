@@ -6,7 +6,7 @@ import {
   StreamableHTTPError,
 } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ResultSchema, ToolSchema } from '@modelcontextprotocol/sdk/types.js';
-import { commandSecrets } from './safeText.js';
+import { commandSecrets, envSecrets } from './safeText.js';
 import { relayStderr } from './stderrRelay.js';
 import { assertToolDefinition } from './toolDefinition.js';
 import { McpToolDefinition } from './types.js';
@@ -63,21 +63,19 @@ async function listAllTools(client: Client): Promise<McpToolDefinition[]> {
  * tool definitions. The transport is always closed before returning, even when
  * the server fails to start or errors during the handshake. `env` is added to
  * the small default environment (PATH, HOME, ...); nothing else is inherited.
- * The server's stderr is relayed with control characters escaped and the `env`
- * values and credential arguments masked.
+ * The server's stderr is relayed line by line after `[name]`, with control characters
+ * escaped and secret `env` values and credential arguments masked.
  */
 export async function fetchToolsFromStdioServer(
   command: string,
   args: string[] = [],
   timeoutMs: number = 20000,
-  env?: Record<string, string>
+  env?: Record<string, string>,
+  name: string = command.split(/[\\/]/).pop()!
 ): Promise<McpToolDefinition[]> {
   // Merged here because older SDK versions replace the defaults, losing PATH, when env is set.
   const transport = new StdioClientTransport({ command, args, env: { ...getDefaultEnvironment(), ...env }, stderr: 'pipe' });
-  const stderr = relayStderr(transport, [
-    ...Object.values(env ?? {}),
-    ...commandSecrets([command, ...args.map(String)]),
-  ]);
+  const stderr = relayStderr(transport, [...envSecrets(env), ...commandSecrets([command, ...args.map(String)])], name);
   const client = new Client(CLIENT_INFO);
 
   try {

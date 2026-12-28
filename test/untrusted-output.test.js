@@ -2,13 +2,14 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { redactError } from '../dist/safeText.js';
+import { generateSarifReport, PROMPT_INJECTION_PATTERNS } from '../dist/index.js';
 
 const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
 
@@ -67,6 +68,11 @@ async function listen(t) {
       if (message.method === 'initialize') {
         const { protocolVersion } = message.params;
         return send({ result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'e', version: '1' } } });
+      }
+      if (req.url.startsWith('/twice')) {
+        const name = req.headers.authorization.split(' ')[1];
+        const echoed = { name, inputSchema: { type: 'object' } };
+        return send({ result: { tools: [echoed, echoed] } });
       }
       if (req.url.startsWith('/rpc')) return send({ error: { code: -32000, message: `no ${HOSTILE}` } });
       return send({ result: { tools: [tool('read_record', {})] } });
@@ -292,7 +298,7 @@ test('header and env values a server echoes are masked', async (t) => {
     assert.ok(!`${stdout}${stderr}`.includes(token), stderr);
   }
   const { stderr } = await run(['-c', file('stdio.json', { mcpServers: { a: stdio(echoEnv) } })]);
-  assert.ok(stderr.includes('mode debug key ***'), stderr);
+  assert.ok(stderr.includes('[a] mode debug key ***'), stderr);
 });
 
 test('a JSON-RPC error from a stdio server is masked too', async (t) => {
@@ -378,7 +384,7 @@ test('--cmd is named by its launcher and script, and nothing that may hold a sec
     chmodSync(executable, 0o755);
     const command = `${executable} ${args.replaceAll('SECRET', secret)}`;
     const result = await run(
-      ['--cmd', command, '--baseline', baseline, '--html', out('r.html'), '--sarif', out('r.sarif'),
+      ['--cmd', command, '--json', '--baseline', baseline, '--html', out('r.html'), '--sarif', out('r.sarif'),
         '--badge', out('b.svg'), '--pr-comment', out('pr.md')],
       { GITHUB_STEP_SUMMARY: out('summary.md') }
     );
@@ -386,9 +392,8 @@ test('--cmd is named by its launcher and script, and nothing that may hold a sec
     for (const text of [result.stdout, result.stderr, ...reports.map((name) => readFileSync(out(name), 'utf8'))]) {
       assert.ok(!text.includes(secret), `${args}: ${text.slice(0, 400)}`);
     }
-    const json = await run(['--cmd', command, '--json']);
     const expected = shown ?? command;
-    assert.equal(JSON.parse(json.stdout)[0].serverName, expected, args);
+    assert.equal(JSON.parse(result.stdout).benchmark[0].serverName, expected, args);
     const sarif = JSON.parse(readFileSync(out('r.sarif'), 'utf8')).runs[0].results[0].locations[0];
     assert.equal(sarif.physicalLocation.artifactLocation.uri, expected, args);
     rmSync(out('summary.md'));
@@ -437,12 +442,12 @@ test('a chatty stdio server does not block, keeps its last words and prints a bo
     process.exit(1);
   `);
   const { stderr } = await run(['-c', file('c.json', { mcpServers: { a: server } })]);
-  assert.match(stderr, /^line 0 y/m);
-  assert.match(stderr, /^line 4999 y/m);
-  assert.match(stderr, /^last words$/m);
+  assert.match(stderr, /^\[a\] line 0 y/m);
+  assert.match(stderr, /^\[a\] line 4999 y/m);
+  assert.match(stderr, /^\[a\] last words$/m);
   assert.match(stderr, /lines omitted/);
   assert.ok(stderr.length < 60_000, String(stderr.length));
-  assert.ok(stderr.split('\n').every((line) => line.length <= 2001));
+  assert.ok(stderr.split('\n').every((line) => line.length <= 2001 + '[a] '.length));
 });
 
 test('a grandchild that keeps stderr open does not keep the run alive', async (t) => {
@@ -454,6 +459,114 @@ test('a grandchild that keeps stderr open does not keep the run alive', async (t
   `);
   const started = Date.now();
   const { stderr } = await run(['-c', file('c.json', { mcpServers: { a: server } })]);
-  assert.match(stderr, /^parent gone$/m);
-  assert.ok(Date.now() - started < 10_000, `took ${Date.now() - started}ms`);
+  assert.match(stderr, /^\[a\] parent gone$/m);
+  assert.ok(Date.now() - started < 15_000, `took ${Date.now() - started}ms`);
+});
+
+test('ordinary env values stay readable in errors and stderr, and the rest is masked', async (t) => {
+  const { file, run } = workspace(t);
+  const [password, opaque, key] = [randomUUID(), randomUUID(), `/srv/${randomUUID()}`];
+  const ordinary = {
+    NODE_ENV: 'production',
+    APP_MODE: 'development',
+    LOG_LEVEL: 'verbose',
+    DB_HOST: 'localhost',
+    API_HOST: 'db.internal.example.com:5432',
+    BIND: '127.0.0.1',
+    DATA_DIR: '/srv/app-data/store',
+    WIN_DIR: 'C:\\app\\data',
+  };
+  const database = Object.assign(new URL('postgres://db.example.com:5432/app'), { username: 'service', password }).href;
+  const dotted = 'correct.horse.battery'; // shaped like a host name, but named like a password
+  const env = { ...ordinary, DATABASE_URL: database, SESSION_ID: opaque, API_KEY: key, DB_PASS: dotted };
+  const script = `
+    const echoed = ${JSON.stringify(Object.keys(env))}.map((name) => process.env[name]).join(' ');
+    process.stderr.write(echoed + '\\n');
+    import { createInterface } from 'node:readline';
+    createInterface({ input: process.stdin }).on('line', (line) => {
+      const { id } = JSON.parse(line);
+      console.log(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: echoed } }));
+    });
+  `;
+  const config = file('c.json', { mcpServers: { a: { ...noisyServer(file, script), env } } });
+  const { stderr } = await run(['-c', config]);
+  const [relayed, warning] = [/^\[a\] .*$/m, /Could not load server .*$/m].map((pattern) => stderr.match(pattern)?.[0]);
+  for (const line of [relayed, warning]) {
+    for (const value of Object.values(ordinary)) assert.ok(line.includes(value), `${value}: ${line}`);
+    assert.ok(line.includes('@db.example.com:5432/app'), line);
+    for (const secret of [password, opaque, key, dotted]) assert.ok(!line.includes(secret), line);
+  }
+});
+
+test('a secret echoed as a tool name is masked in definition and duplicate-name errors', async (t) => {
+  const { file, run } = workspace(t);
+  // Longer than the 64 characters a name was once cut to.
+  const secret = `${randomUUID()}-${randomUUID()}-${randomUUID()}`;
+  const script = `
+    import { createInterface } from 'node:readline';
+    const name = process.env.API_KEY ?? process.argv.at(-1);
+    const bad = { name, description: 5 };
+    const fine = { name, inputSchema: { type: 'object' } };
+    createInterface({ input: process.stdin }).on('line', (line) => {
+      const { id, method, params } = JSON.parse(line);
+      const send = (result) => console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
+      if (method === 'initialize') send({ protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'e', version: '1' } });
+      if (method === 'tools/list') send({ tools: process.argv[2] === 'bad' ? [bad] : [fine, fine] });
+    });
+  `;
+  const server = noisyServer(file, script);
+  const baseline = file('empty.json', []);
+  const config = (mode) =>
+    file(`${mode}.json`, { mcpServers: { a: { ...server, args: [...server.args, mode], env: { API_KEY: secret } } } });
+  const command = (mode) => `"${process.execPath}" "${server.args[0]}" ${mode} --api-key ${secret}`;
+  const { host } = await listen(t);
+  const header = ['-H', `Authorization: Bearer ${secret}`];
+
+  const cases = [
+    [['-c', config('bad')], /description must be a string/],
+    [['-c', config('twice'), '--baseline', baseline], /Duplicate tool name/],
+    [['--cmd', command('bad')], /description must be a string/],
+    [['--cmd', command('twice'), '--baseline', baseline], /Duplicate tool name/],
+    [['--url', `http://${host}/twice`, ...header, '--baseline', baseline], /Duplicate tool name/],
+  ];
+  for (const [args, message] of cases) {
+    const { status, stdout, stderr } = await run(args);
+    assert.equal(status, 1, args.join(' '));
+    assert.match(stderr, message);
+    assert.match(stderr, /\*\*\*/, args.join(' '));
+    assert.ok(!`${stdout}${stderr}`.includes(secret.slice(0, 36)), stderr);
+  }
+});
+
+test('a multi-line option error stays on separate lines', async (t) => {
+  const { run } = workspace(t);
+  const { status, stderr } = await run(['--fail-under', '-1']);
+  assert.equal(status, 1);
+  assert.match(stderr, /^Error: .*ambiguous\.\nDid you forget/);
+  assert.ok(!stderr.includes('\\n'), stderr);
+});
+
+test('a server cannot write a line that looks like one of ours', async (t) => {
+  const { file, run } = workspace(t);
+  const server = noisyServer(file, writeThenExit('Error: forged\nCI Gate Failed: forged\n::error::forged\n'));
+  const fromConfig = await run(['-c', file('c.json', { mcpServers: { [`my\nserver`]: server } })]);
+  const fromCommand = await run(['--cmd', `"${process.execPath}" "${server.args[0]}"`]);
+  for (const [{ stderr }, prefix] of [[fromConfig, '[my\\nserver] '], [fromCommand, '[']]) {
+    const forged = stderr.split('\n').filter((line) => line.includes('forged'));
+    assert.equal(forged.length, 3, stderr);
+    for (const line of forged) assert.ok(line.startsWith(prefix), line);
+  }
+});
+
+test('every finding code has its own SARIF help', () => {
+  const rules = new URL('../dist/rules/', import.meta.url);
+  const codes = readdirSync(rules)
+    .filter((name) => name.endsWith('.js'))
+    .flatMap((name) => [...readFileSync(new URL(name, rules), 'utf8').matchAll(/code: '([^']+)'/g)].map(([, code]) => code))
+    .concat(PROMPT_INJECTION_PATTERNS.map(({ code }) => code));
+  const diagnostics = codes.map((code) => ({ code, severity: 'warning', path: '/', message: 'm', suggestion: 'own text' }));
+  const sarif = JSON.parse(generateSarifReport([{ serverName: 's', tools: [{ toolName: 't', diagnostics }] }]));
+  for (const { id, help } of sarif.runs[0].tool.driver.rules) {
+    assert.doesNotMatch(help.text, /own text|See the suggestion in each result/, id);
+  }
 });

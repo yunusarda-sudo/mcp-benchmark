@@ -4,7 +4,13 @@ const MAX_ERROR_LENGTH = 1000;
 export const MIN_SECRET_LENGTH = 6;
 /** The `##` of a log command for GitHub Actions (`##[`) or Azure Pipelines (`##vso[`). */
 const LOG_COMMAND = /##(?=(?:vso)?\[)/gi;
-const SECRET_NAME = /key|token|secret|password|passwd|pwd|auth|credential|bearer|cookie/i;
+const SECRET_NAME = /key|token|secret|pass|pwd|auth|credential|bearer|cookie/i;
+/** Env values that are no secret: filesystem paths, host names and addresses, and common settings. */
+const ORDINARY_VALUE = [
+    /^(?:\.{0,2}\/|~\/|[A-Za-z]:\\)/,
+    /^(?:localhost|(?:\d{1,3}\.){3}\d{1,3}|(?:[a-z0-9-]+\.)+[a-z]{2,})(?::\d+)?$/,
+    /^(?:production|development|staging|testing|verbose|warning|critical|silent|default|enabled|disabled|sandbox|preview)$/i,
+];
 /**
  * Programs whose first argument names what they run. `subcommand` comes before that name (and may be
  * left out if `optional`); `flags` take no value, while after any other flag the next word may be one.
@@ -74,13 +80,18 @@ function recode(recoder, text) {
         return text;
     }
 }
-/** The forms a secret may be echoed in: as given, URL-encoded, decoded, and line by line. */
+/** The forms a secret may be echoed in: as given, URL-encoded, decoded, JSON-escaped, and line by line. */
 export function secretForms(secrets) {
     const forms = secrets
         .map(String)
         .flatMap(secret => [secret, ...secret.split(/\r?\n/)])
         .filter(secret => secret.length >= MIN_SECRET_LENGTH)
-        .flatMap(secret => [secret, recode(encodeURIComponent, secret), recode(decodeURIComponent, secret)]);
+        .flatMap(secret => [
+        secret,
+        recode(encodeURIComponent, secret),
+        recode(decodeURIComponent, secret),
+        JSON.stringify(secret).slice(1, -1),
+    ]);
     // Longest first, so that a secret containing another one is not left half masked.
     return [...new Set(forms)].sort((a, b) => b.length - a.length);
 }
@@ -168,6 +179,20 @@ export function displayCommand(command, words) {
         }
     }
     return shown.length === words.length ? command : `${shown.join(' ')} …`;
+}
+/**
+ * The `env` values of a server to mask. Under a name like a credential, the value whatever it is.
+ * Under another name, the userinfo and query of a URL, or else a value that does not look ordinary.
+ */
+export function envSecrets(env = {}) {
+    return Object.entries(env).flatMap(([name, raw]) => {
+        const value = String(raw);
+        if (SECRET_NAME.test(name))
+            return [value];
+        if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value))
+            return urlSecrets(value);
+        return ORDINARY_VALUE.some(pattern => pattern.test(value)) ? [] : [value];
+    });
 }
 /**
  * Removes credentials from an error that quotes them, or that a server filled with the request.

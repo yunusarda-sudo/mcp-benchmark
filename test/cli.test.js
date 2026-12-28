@@ -266,12 +266,12 @@ test('a gate fails on a source with no tools, which otherwise only warns', (t) =
 
 test('errors name the tool, escaped and capped', (t) => {
   const file = path.join(workspace(t), 'tools.json');
-  const name = `evil\n\u001b[2J\u007f\u009b\u202e\u2028${'x'.repeat(500)}`;
+  const name = `evil\n\u001b[2J\u007f\u009b\u202e\u2028${'x'.repeat(5000)}`;
   writeFileSync(file, JSON.stringify([{ name, description: 5 }]));
   const result = run(['-f', file]);
   assert.equal(result.status, 1);
   assert.ok(result.stderr.startsWith('Error: Tool 1 ("evil\\n\\u001b[2J\\u007f\\u009b\\u202e\\u2028xxx'), result.stderr);
-  assert.ok(result.stderr.endsWith('x…") description must be a string.\n'), result.stderr);
+  assert.ok(result.stderr.endsWith('x…\n'), result.stderr);
   assert.doesNotMatch(result.stderr.trimEnd(), /[\p{C}\p{Zl}\p{Zp}]/u);
-  assert.ok(result.stderr.length < 200);
+  assert.ok(result.stderr.length < 1100);
 });

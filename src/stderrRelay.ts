@@ -4,6 +4,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { escapeText, maskSecrets, secretForms } from './safeText.js';
 
 const MAX_LINE = 2000;
+const MAX_NAME = 64;
 /** Printed as it arrives. */
 const HEAD_CHARS = 32_000;
 /** Kept from what follows and printed at the end, where the reason for a crash usually is. */
@@ -13,10 +14,12 @@ const DRAIN_MS = 500;
 
 /**
  * Prints a server's stderr with each line made inert, known secrets masked and the output bounded.
+ * Every line starts with `[name]`, so that none can pass for one of ours or start a CI command.
  * The transport must have `stderr: 'pipe'`. Call `watchExit` once it has started and `flush` after closing it.
  */
-export function relayStderr(transport: StdioClientTransport, secrets: string[]) {
+export function relayStderr(transport: StdioClientTransport, secrets: string[], name: string) {
   const stream = transport.stderr as Readable;
+  const prefix = `[${escapeText(name.length > MAX_NAME ? `${name.slice(0, MAX_NAME)}…` : name)}] `;
   const forms = secretForms(secrets);
   // A secret cut off by the line limit would not be found, so that much more is read.
   const overlap = forms[0]?.length ?? 0;
@@ -39,10 +42,8 @@ export function relayStderr(transport: StdioClientTransport, secrets: string[]) 
     const safe = (cut ? masked.slice(0, Math.max(0, masked.length - overlap)) : masked)
       .split('\t')
       .map(escapeText)
-      .join('\t')
-      // CI runners read a command from any line that starts with `::`, after white space.
-      .replace(/^(\s*):(?=:)/, '$1\\u003a');
-    const text = cut || safe.length > MAX_LINE ? `${safe.slice(0, MAX_LINE)}…` : safe;
+      .join('\t');
+    const text = prefix + (cut || safe.length > MAX_LINE ? `${safe.slice(0, MAX_LINE)}…` : safe);
     line = '';
     cut = false;
     if (!tail.length && printed + text.length < HEAD_CHARS) {
@@ -85,7 +86,7 @@ export function relayStderr(transport: StdioClientTransport, secrets: string[]) 
         stream.off('end', finish);
         release();
         if (line) endLine();
-        if (omitted) print(`[server stderr: ${omitted} lines omitted]`);
+        if (omitted) print(`${prefix}… ${omitted} lines omitted`);
         tail.forEach(print);
         resolve();
       };

@@ -9,7 +9,7 @@ export declare function inertJson(value: unknown): string;
 export declare function redactUrl(url: string): string;
 /** Header values as sent, and without a leading scheme such as `Bearer` or `Basic`. */
 export declare function headerSecrets(headers?: Record<string, unknown>): string[];
-/** The forms a secret may be echoed in: as given, URL-encoded, decoded, and line by line. */
+/** The forms a secret may be echoed in: as given, URL-encoded, decoded, JSON-escaped, and line by line. */
 export declare function secretForms(secrets: unknown[]): string[];
 export declare function maskSecrets(text: string, forms: string[]): string;
 /**
@@ -24,6 +24,11 @@ export declare function commandSecrets(words: string[]): string[];
  * with `…`. A command with nothing to leave out is returned as typed.
  */
 export declare function displayCommand(command: string, words: string[]): string;
+/**
+ * The `env` values of a server to mask. Under a name like a credential, the value whatever it is.
+ * Under another name, the userinfo and query of a URL, or else a value that does not look ordinary.
+ */
+export declare function envSecrets(env?: Record<string, unknown>): string[];
 /**
  * Removes credentials from an error that quotes them, or that a server filled with the request.
  * `secrets` are header, environment or argument values that the server was given.
