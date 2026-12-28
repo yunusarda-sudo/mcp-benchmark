@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   getAllRules,
   getRuleById,
@@ -14,6 +14,7 @@ import {
   generateLeaderboardMarkdown,
   findLocalMcpConfigs,
   formatDiscoveryReport,
+  parseJsonc,
 } from '../dist/index.js';
 
 test('Rule engine exports all rules and filters by category and id', () => {
@@ -163,4 +164,57 @@ test('CLI supports --rules and --discover', (t) => {
   }
   const helpOutput = execFileSync(process.execPath, [cliPath, '--help'], { encoding: 'utf8', cwd: project, env });
   assert.match(helpOutput, /--discover.*Claude Code.*Windsurf/);
+});
+
+test('parseJsonc allows comments and trailing commas without touching strings', () => {
+  const parsed = parseJsonc(`{
+    // team servers
+    /* block
+       comment */
+    "servers": {
+      "x": {
+        "homepage": "https://example.com/a//b",
+        "note": "keep, } and /* this */ and \\"quoted\\"",
+        "args": ["one", "two",],
+      },
+    },
+  }`);
+  assert.equal(parsed.servers.x.homepage, 'https://example.com/a//b');
+  assert.equal(parsed.servers.x.note, 'keep, } and /* this */ and "quoted"');
+  assert.deepEqual(parsed.servers.x.args, ['one', 'two']);
+  assert.throws(() => parseJsonc('{ not json'));
+});
+
+test('JSONC configs are discovered and loaded, and unparseable ones warn with their path', (t) => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-jsonc-'));
+  const home = path.join(tempDir, 'home');
+  const project = path.join(tempDir, 'project');
+  const vscodeConfig = path.join(project, '.vscode', 'mcp.json');
+  const env = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: path.join(home, 'AppData', 'Roaming') };
+  delete env.GITHUB_STEP_SUMMARY;
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  fs.mkdirSync(path.dirname(vscodeConfig), { recursive: true });
+  fs.mkdirSync(home, { recursive: true });
+  // No command/url: --config reports the entry without starting any server.
+  fs.writeFileSync(vscodeConfig, `{
+    // team servers
+    "servers": { "x": { "homepage": "https://example.com", }, },
+  }`);
+
+  t.mock.method(os, 'homedir', () => home);
+  const configs = findLocalMcpConfigs(project);
+  assert.equal(configs.length, 1);
+  assert.deepEqual(configs[0].serverNames, ['x']);
+  assert.equal(configs[0].config.servers.x.homepage, 'https://example.com');
+
+  const cliPath = path.resolve('dist/cli.js');
+  const loaded = spawnSync(process.execPath, [cliPath, '-c', vscodeConfig], { encoding: 'utf8', cwd: project, env });
+  assert.match(loaded.stderr, /Server entry must specify either "command" or "url"/);
+  assert.doesNotMatch(loaded.stderr, /Failed to read configuration file/);
+
+  fs.writeFileSync(vscodeConfig, '{ not json');
+  const discovered = spawnSync(process.execPath, [cliPath, '--discover'], { encoding: 'utf8', cwd: project, env });
+  assert.equal(discovered.status, 0, discovered.stderr);
+  assert.match(discovered.stdout, /No active MCP client configuration files found/);
+  assert.ok(discovered.stderr.includes(`Warning: could not parse MCP config at ${vscodeConfig}`), discovered.stderr);
 });

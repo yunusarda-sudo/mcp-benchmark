@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { parseJsonc } from './configLoader.js';
 export function findLocalMcpConfigs(cwd = process.cwd()) {
     const candidates = [];
     // 1. Current working directory & parent directories
@@ -46,8 +47,8 @@ export function findLocalMcpConfigs(cwd = process.cwd()) {
     for (const cand of candidates) {
         try {
             const content = fs.readFileSync(cand.path, 'utf8');
-            const parsed = JSON.parse(content);
-            const serversObj = parsed.mcpServers || parsed.servers || {};
+            const parsed = parseJsonc(content);
+            const serversObj = parsed?.mcpServers || parsed?.servers || {};
             const serverNames = Object.keys(serversObj);
             discovered.push({
                 source: cand.source,
@@ -57,8 +58,9 @@ export function findLocalMcpConfigs(cwd = process.cwd()) {
                 config: parsed,
             });
         }
-        catch {
-            // Ignore unparseable configs
+        catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            console.error(`Warning: could not parse MCP config at ${cand.path}: ${message}`);
         }
     }
     return discovered;
