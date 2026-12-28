@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { commandSecrets, envSecrets, redactError } from '../dist/safeText.js';
+import { commandSecrets, envSecrets, redactError, redactUrl } from '../dist/safeText.js';
 import { generateSarifReport, PROMPT_INJECTION_PATTERNS } from '../dist/index.js';
 
 const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
@@ -133,7 +133,8 @@ const sinks = {
     const twice = file('twice.json', [tool(HOSTILE), tool(HOSTILE)]);
     return run(['-f', file('one.json', [tool(HOSTILE)]), '--baseline', twice]);
   },
-  'JSON parse snippet': async (t, { file, run }) => run(['-f', file('broken.json', '[\n::error::FORGED\n]')]),
+  // The name carries the value too: Node 18 does not quote the file in its JSON errors.
+  'JSON parse snippet': async (t, { file, run }) => run(['-f', file('broken FORGED.json', '[\n::error::FORGED\n]')]),
   'fix log and written path': async (t, { dir, file, run }) => {
     const tools = file('fix.json', [tool(HOSTILE, { [HOSTILE]: {} })]);
     return run(['-f', tools, '--fix', '--write', path.join(dir, `out ${HOSTILE}.json`)]);
@@ -635,4 +636,11 @@ test('every finding code has its own SARIF help', () => {
   for (const { id, help } of sarif.runs[0].tool.driver.rules) {
     assert.doesNotMatch(help.text, /own text|See the suggestion in each result/, id);
   }
+});
+
+test('masking takes linear time on long input', () => {
+  const started = performance.now();
+  redactUrl('.'.repeat(100_000));
+  commandSecrets(['a'.repeat(100_000)]);
+  assert.ok(performance.now() - started < 1000);
 });

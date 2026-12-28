@@ -70,7 +70,7 @@ export function redactUrl(url: string): string {
   } catch {
     // Not a URL, but it is still echoed back.
   }
-  return url.replace(/[?#].*/s, '').replace(/[^/]*@/, '');
+  return url.replace(/[?#].*/s, '').replace(/[^/]+/g, segment => segment.slice(segment.lastIndexOf('@') + 1));
 }
 
 /** `URL.canParse` needs Node 18.17; the package supports 18.0. */
@@ -135,6 +135,16 @@ function urlSecretsAndPath(url: string): string[] {
   return [...urlSecrets(url), ...paths, ...paths.flatMap(path => path.split('/'))];
 }
 
+/** The rest of a word from its first URL on. Split, because one pattern for it is quadratic on long words. */
+function urlIn(word: string): string | undefined {
+  const parts = word.split('://');
+  for (let index = 0; index < parts.length - 1; index++) {
+    const scheme = parts[index].split(/[^a-z0-9+.-]/i).at(-1)?.replace(/^[^a-z]+/i, '');
+    if (scheme) return [scheme, ...parts.slice(index + 1)].join('://');
+  }
+  return undefined;
+}
+
 /**
  * The secrets in a command line, to remove from errors and server stderr. Best effort: it knows URLs,
  * `-H`/`--header` values and arguments named like credentials, and will miss a secret given any other way.
@@ -148,7 +158,7 @@ export function commandSecrets(words: string[]): string[] {
     const flagged = previous.startsWith('-') && !previous.includes('=') && SECRET_NAME.test(previous);
     const header = previous === '-H' || previous === '--header' ? word : name === '--header' ? value : '';
     const colon = header.indexOf(':');
-    const url = /[a-z][a-z0-9+.-]*:\/\/.*/is.exec(word)?.[0];
+    const url = urlIn(word);
     return [
       ...(flagged ? [word] : []),
       ...(SECRET_NAME.test(name) ? [value] : []),
