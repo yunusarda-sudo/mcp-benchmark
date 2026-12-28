@@ -32,7 +32,13 @@ export function analyzeToolDefinition(tool: McpToolDefinition, options: Analysis
   const validRequired = schema.required === undefined
     || (Array.isArray(schema.required) && schema.required.every(key => typeof key === 'string'));
   const desc = (tool.description || '').trim();
-  const rawJson = JSON.stringify(tool);
+  let rawJson: string;
+  try {
+    rawJson = JSON.stringify(tool);
+  } catch (error) {
+    if (/call stack|recursion/i.test((error as Error).message)) throw new Error('Tool schema nested too deeply');
+    throw error;
+  }
   const tokenCount = estimateTokenCount(rawJson);
 
   const context: RuleContext = {

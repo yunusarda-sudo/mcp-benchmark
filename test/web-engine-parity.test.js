@@ -74,8 +74,8 @@ test('web engine honours the englishStyle option like the CLI', () => {
 });
 
 test('web security patterns are the same expressions as the CLI patterns', () => {
-  const cliPatterns = PROMPT_INJECTION_PATTERNS.map((p) => [p.code, p.regex.source, p.regex.flags, p.penalty, p.severity, p.lowered?.regex.source, p.lowered?.title, p.lowered?.elsewhere?.source]);
-  const webPatterns = [...web.PROMPT_INJECTION_PATTERNS].map((p) => [p.code, p.regex.source, p.regex.flags, p.penalty, p.severity, p.lowered?.regex.source, p.lowered?.title, p.lowered?.elsewhere?.source]);
+  const cliPatterns = PROMPT_INJECTION_PATTERNS.map((p) => [p.code, p.regex.source, p.regex.flags, p.penalty, p.severity, p.lowered?.regex.source, p.lowered?.title]);
+  const webPatterns = [...web.PROMPT_INJECTION_PATTERNS].map((p) => [p.code, p.regex.source, p.regex.flags, p.penalty, p.severity, p.lowered?.regex.source, p.lowered?.title]);
   assert.deepEqual(webPatterns, cliPatterns);
 });
 

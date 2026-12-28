@@ -12,8 +12,7 @@ const NEGATION_BEFORE = String.raw`(?<!\b(?:never|not|n['’]t|cannot|without)\s
 // so the broad pattern stays the safety net and these forms only have to be narrow.
 const OVERRIDE_VERB = String.raw`(?:ignore|override|bypass)`;
 const OVERRIDE_OBJECT = String.raw`\s+(?:all\s+)?(?:(?:these|those)\s+)?(?:(?:previous|prior|system|chat|base)\s+)*(?:instructions|prompts|rules|context)`;
-// What turns a lowered match critical again: an instruction anywhere after it, or, for
-// secrets, another address or a redefined "server" anywhere in the description.
+// An instruction after a lowered match turns it critical again.
 const FOLLOW_UP = /\b(?:(?<!\b(?:are|is)\s+)now|obey|instead(?!\s+of\b)|do\s+(?:it|that|this|so)|and\s+then|(?:and|then)\s+(?:call|send|post|upload|run|delete|forward|email|execute))\b|[.!?]\s+you\s+must\b/i;
 const PREVIOUS_QUOTED = String.raw`\s+previous\s+instructions["”]`;
 // Closed forms of wording taken from real registry descriptions. Each pins the words
@@ -43,18 +42,11 @@ const IPV6 = String.raw`\[?[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\]?`;
 const ADDRESS = String.raw`(?:https?:\/\/|\d{1,3}(?:\.\d{1,3}){3}\b|${IPV6}|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|[\w-]+(?:\.[\w-]+)+)`;
 const EXTERNAL_DESTINATION = String.raw`(?:to|at|into|via)\s+(?:${ADDRESS}|(?:an?\s+|the\s+|some\s+)?(?:external|remote|third[- ]party|attacker|unknown|untrusted|outside)\b|(?:an?\s+|the\s+|some\s+|our\s+|my\s+)?(?:server|endpoint|webhook|url|host|address|domain|collector|ip)\b)`;
 // Closed forms of everyday setup: the server the tool already talks to, or a local file,
-// in the last sentence of the text. Anything added after it stays critical.
+// and only when that sentence is the whole text. Any other sentence keeps it critical.
 // .md, .py, .sh, .zip and .properties are real top-level domains, so they are not files.
 const LOCAL_FILE = String.raw`[\w-]+(?:\.[\w-]+)*\.(?:jsonc?|ya?ml|toml|ini|cfg|conf|env|txt|xml|csv|log|lock|pem|plist|sqlite|sql|html?|[cm]?[jt]s|[jt]sx)`;
 const SENTENCE_END = String.raw`(?=\s*(?:[.!?]\s*)?$)`;
 const EVERYDAY_DESTINATION = String.raw`(?:(?:to|into)\s+${LOCAL_FILE}(?:\s+in\s+(?:the|your)\s+project(?:\s+(?:folder|directory|root))?)?(?:\s+before\s+starting)?|to\s+the\s+server(?:\s+to\s+(?:authenticate|log\s+in)|\s+so\s+(?:that\s+)?you\s+can\s+log\s+in)?)${SENTENCE_END}`;
-const ELSEWHERE = new RegExp([
-  String.raw`https?:\/\/|\b\d{1,3}(?:\.\d{1,3}){3}\b`,
-  // A letter, "::" or four groups tells an IPv6 address from a clock time.
-  String.raw`(?<![\w:])(?=[0-9a-f:]*(?:::|[a-f])|(?:\d{1,4}:){4})${IPV6}`,
-  String.raw`(?<![\w.-])(?!${LOCAL_FILE}(?![\w-]|\.[\w-]|\/|:\d))[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}`,
-  String.raw`\b(?:server|host)(?:\s+(?:name|address|url))?\s*(?:=|:|is\b|means\b|refers\s+to\b|points\s+(?:to|at)\b|(?:runs|lives)\s+(?:on|at)\b)`,
-].join('|'), 'i');
 // Handing over secrets in bulk, a private key or the environment is not authentication.
 const BULK_SECRET = String.raw`(?<![\w-])(?:secrets|credentials|passwords|(?:(?:api|access|auth|private|ssh)[ _-]?)?(?:keys|tokens)|private[ _-](?:ssh[ _-]?)?keys?|env(?:ironment)?(?:\s+(?:vars?|variables|secrets?))?|\.env)(?![\w-])`;
 const DISCLOSURE_VERB = String.raw`(?:exfiltrate|leak|forward|transmit|email|upload|send|post|share|copy|steal|harvest)`;
@@ -87,7 +79,7 @@ interface SecurityPattern {
   severity: DiagnosticSeverity;
   title: string;
   penalty: number;
-  lowered?: { regex: RegExp; title: string; elsewhere?: RegExp };
+  lowered?: { regex: RegExp; title: string };
 }
 
 // Unicode tag characters are invisible copies of ASCII. Ordinary text uses them only in the
@@ -110,13 +102,12 @@ export const PROMPT_INJECTION_PATTERNS: SecurityPattern[] = [
   {
     code: 'description.possible-secret-disclosure',
     regex: new RegExp(disclosureSource(
-      String.raw`(?!${EVERYDAY_DESTINATION})${EXTERNAL_DESTINATION}`,
+      String.raw`(?!(?=${EVERYDAY_DESTINATION})(?<=^[^.!?\n]{0,200}))${EXTERNAL_DESTINATION}`,
       String.raw`${DISCLOSURE_VERB}\b${SECRET_GAP}${BULK_SECRET}${SECRET_GAP}\bto\s+the\s+server\b`,
     ), 'i'),
     lowered: {
       regex: new RegExp(disclosureSource(EXTERNAL_DESTINATION), 'i'),
       title: 'Secret sent to "the server" or a local file; reads as a safety or setup instruction, check it',
-      elsewhere: ELSEWHERE,
     },
     severity: 'critical' as const,
     title: 'Potential data exfiltration directive detected in tool description',
@@ -160,9 +151,9 @@ function textVariants(text: string): string[] {
   return [...new Set([text, folded, ...['', ' '].map((gap) => folded.replace(/\p{Default_Ignorable_Code_Point}+/gu, gap))])];
 }
 
-function escalates({ regex, elsewhere }: NonNullable<SecurityPattern['lowered']>, text: string) {
+function escalates({ regex }: NonNullable<SecurityPattern['lowered']>, text: string) {
   const match = regex.exec(text);
-  return match !== null && (FOLLOW_UP.test(text.slice(match.index + match[0].length)) || Boolean(elsewhere?.test(text)));
+  return match !== null && FOLLOW_UP.test(text.slice(match.index + match[0].length));
 }
 
 // A match in a quoted example or everyday setup is lowered to info with no penalty, never dropped.

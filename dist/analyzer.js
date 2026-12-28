@@ -15,7 +15,15 @@ export function analyzeToolDefinition(tool, options = {}) {
     const validRequired = schema.required === undefined
         || (Array.isArray(schema.required) && schema.required.every(key => typeof key === 'string'));
     const desc = (tool.description || '').trim();
-    const rawJson = JSON.stringify(tool);
+    let rawJson;
+    try {
+        rawJson = JSON.stringify(tool);
+    }
+    catch (error) {
+        if (/call stack|recursion/i.test(error.message))
+            throw new Error('Tool schema nested too deeply');
+        throw error;
+    }
     const tokenCount = estimateTokenCount(rawJson);
     const context = {
         tool,
