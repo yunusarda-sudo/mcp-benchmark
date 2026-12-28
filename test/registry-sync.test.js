@@ -261,6 +261,13 @@ test('buildServerEntry drops non-https repository URLs', () => {
   assert.equal(entry.repository, undefined);
 });
 
+test('guessCategory distinguishes UI from builds and classifies Supergood', () => {
+  assert.equal(guessCategory('builds tools'), 'Other');
+  assert.equal(guessCategory('UI toolkit'), 'Design, UI & 3D Media');
+  assert.equal(guessCategory('ai.supergood/mcp', 'Supergood',
+    'Supergood builds and maintains real-time APIs and MCP tools for enterprise web and desktop apps.'), 'Web Scraping & Automation');
+});
+
 test('guessCategory falls back to Other', () => {
   assert.equal(guessCategory('io.example/zzz', 'Zzz'), 'Other');
   assert.equal(guessCategory('postgres helper'), 'Databases & Storage');
