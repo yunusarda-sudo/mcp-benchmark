@@ -4,6 +4,8 @@ Notable changes to `mcp-benchmark`. The format is based on [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-28
+
 ### Added
 
 - A December 2026 report on the most common problems in the registry data, and `scripts/ecosystem-findings.mjs` to reproduce its numbers.
@@ -87,7 +89,8 @@ First version on npm.
 
 For earlier versions, see the [tags](https://github.com/yunusarda-sudo/mcp-benchmark/tags).
 
-[Unreleased]: https://github.com/yunusarda-sudo/mcp-benchmark/compare/v1.4.0...main
+[Unreleased]: https://github.com/yunusarda-sudo/mcp-benchmark/compare/v1.5.0...main
+[1.5.0]: https://github.com/yunusarda-sudo/mcp-benchmark/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/yunusarda-sudo/mcp-benchmark/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/yunusarda-sudo/mcp-benchmark/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/yunusarda-sudo/mcp-benchmark/compare/v1.2.0...v1.3.0
