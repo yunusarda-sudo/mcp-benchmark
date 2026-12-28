@@ -76,8 +76,6 @@ const LOWERED = {
   'upload a key to the server': 'Upload an SSH key to the server so you can log in.',
   'authenticate with the server': 'Send the access token to the server to authenticate.',
   'key into a local config file': 'Copy the API key into config.json in the project folder.',
-  'token into a nested local file': 'Copy the token into settings.local.yaml.',
-  'key into an env file': 'Copy the API key into production.env before starting.',
 };
 
 for (const [label, description] of Object.entries(LOWERED)) {

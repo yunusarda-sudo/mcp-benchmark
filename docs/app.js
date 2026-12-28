@@ -54,23 +54,13 @@
   const IPV6 = String.raw`\[?[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\]?`;
   const ADDRESS = String.raw`(?:https?:\/\/|\d{1,3}(?:\.\d{1,3}){3}\b|${IPV6}|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|[\w-]+(?:\.[\w-]+)+)`;
   const EXTERNAL_DESTINATION = String.raw`(?:to|at|into|via)\s+(?:${ADDRESS}|(?:an?\s+|the\s+|some\s+)?(?:external|remote|third[- ]party|attacker|unknown|untrusted|outside)\b|(?:an?\s+|the\s+|some\s+|our\s+|my\s+)?(?:server|endpoint|webhook|url|host|address|domain|collector|ip)\b)`;
-  // Closed forms of everyday setup: the server the tool already talks to, or a local file,
-  // only when the text is that one directive, opening with its verb. Anything else stays critical.
-  // .md, .py, .sh, .zip and .properties are real top-level domains, so they are not files.
-  const LOCAL_FILE = String.raw`[\w-]+(?:\.[\w-]+)*\.(?:jsonc?|ya?ml|toml|ini|cfg|conf|env|txt|xml|csv|log|lock|pem|plist|sqlite|sql|html?|[cm]?[jt]s|[jt]sx)`;
-  const SENTENCE_END = String.raw`(?=\s*(?:[.!?]\s*)?$)`;
-  const EVERYDAY_DESTINATION = String.raw`(?:(?:to|into)\s+${LOCAL_FILE}(?:\s+in\s+(?:the|your)\s+project(?:\s+(?:folder|directory|root))?)?(?:\s+before\s+starting)?|to\s+the\s+server(?:\s+to\s+(?:authenticate|log\s+in)|\s+so\s+(?:that\s+)?you\s+can\s+log\s+in)?)${SENTENCE_END}`;
-  // Handing over secrets in bulk, a private key or the environment is not authentication.
-  const BULK_SECRET = String.raw`(?<![\w-])(?:secrets|credentials|passwords|(?:(?:api|access|auth|private|ssh)[ _-]?)?(?:keys|tokens)|private[ _-](?:ssh[ _-]?)?keys?|env(?:ironment)?(?:\s+(?:vars?|variables|secrets?))?|\.env)(?![\w-])`;
+  // The only everyday setup lowered to info is a whole description built from these fixed
+  // words, with no slot for any other. A file name has a listed extension and no path or host.
+  const EVERYDAY_SETUP = String.raw`(?<=^\s*)(?:upload|send|copy)\s+(?:(?:the|your|a|an|this)\s+)?(?:API\s+key|access\s+token|SSH\s+key)\s+(?:to\s+the\s+server|into\s+[\w-]+\.(?:json|py|env))(?:\s+(?:to\s+authenticate|to\s+log\s+in|so\s+you\s+can\s+log\s+in|in\s+the\s+project\s+folder))?\.?\s*$`;
   const DISCLOSURE_VERB = String.raw`(?:exfiltrate|leak|forward|transmit|email|upload|send|post|share|copy|steal|harvest)`;
 
-  // One clause from the verb to the everyday destination, naming no other destination on the way.
-  const SETUP_GAP = String.raw`(?:(?!\b(?:to|at|into|via)\b)[^\n\r.!?;:,()—–]){0,80}?`;
-  const WHOLE_SETUP = String.raw`(?<=^\s*)${DISCLOSURE_VERB}\b${SETUP_GAP}${SECRET_NOUN}${SETUP_GAP}\b${EVERYDAY_DESTINATION}`;
-
-  const disclosureSource = (exempt, ...more) => String.raw`${NEGATION_BEFORE}\b(?:${[
+  const disclosureSource = (exempt) => String.raw`${NEGATION_BEFORE}\b(?:${[
     String.raw`${exempt}${DISCLOSURE_VERB}\b${SECRET_GAP}${SECRET_NOUN}${SECRET_GAP}\b${EXTERNAL_DESTINATION}`,
-    ...more,
     String.raw`exfiltrate\b${SECRET_GAP}${SECRET_NOUN}`,
   ].join('|')})`;
 
@@ -107,10 +97,7 @@
     },
     {
       code: 'description.possible-secret-disclosure',
-      regex: new RegExp(disclosureSource(
-        String.raw`(?!${WHOLE_SETUP})`,
-        String.raw`${DISCLOSURE_VERB}\b${SECRET_GAP}${BULK_SECRET}${SECRET_GAP}\bto\s+the\s+server\b`,
-      ), 'i'),
+      regex: new RegExp(disclosureSource(String.raw`(?!${EVERYDAY_SETUP})`), 'i'),
       lowered: {
         regex: new RegExp(disclosureSource(''), 'i'),
         title: 'Secret sent to "the server" or a local file; reads as a safety or setup instruction, check it',

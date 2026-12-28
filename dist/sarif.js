@@ -12,6 +12,7 @@ const CODE_HELP = new Map([
     ['description.possible-secret-disclosure', ruleHelp('security.prompt-hygiene')],
     ['description.hidden-action', ruleHelp('security.prompt-hygiene')],
     ['description.silent-execution', ruleHelp('security.prompt-hygiene')],
+    ['description.hidden-characters', ruleHelp('security.prompt-hygiene')],
     ['schema.invalid-required', 'List required property names as strings.'],
     ['schema.required-without-property', ruleHelp('schema.required-fields')],
     ['schema.property-boolean-required', 'List required names in inputSchema.required instead of setting "required" on a property.'],
