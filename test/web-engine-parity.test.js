@@ -73,6 +73,196 @@ test('web engine honours the englishStyle option like the CLI', () => {
   assert.deepEqual(plain(browser), cli);
 });
 
+test('a null branch in anyOf/oneOf does not make a parameter untyped, in both engines', () => {
+  const audit = (engine, prop) => {
+    const report = engine.analyzeToolDefinition({
+      name: 'lookup',
+      description: 'Look up one record by its identifier.',
+      inputSchema: {
+        type: 'object',
+        properties: { value: prop, box: { type: 'object', description: 'Wrapper.', properties: { value: prop } } },
+      },
+    });
+    return {
+      codes: plain(report.diagnostics.map((d) => d.code).filter((c) => /parameter-types$/.test(c))),
+      strictness: report.metrics.schemaStrictness,
+    };
+  };
+  const string = { type: 'string' };
+  const nil = { type: 'null' };
+  const described = (prop) => ({ ...prop, description: 'An identifier.' });
+  const typed = audit({ analyzeToolDefinition }, described(string));
+  assert.deepEqual(typed.codes, []);
+  for (const engine of [{ analyzeToolDefinition }, web]) {
+    for (const key of ['anyOf', 'oneOf']) {
+      assert.deepEqual(audit(engine, described({ [key]: [string, nil] })), typed, `${key}: nullable string`);
+      for (const branches of [[nil, {}], [nil], [string, {}], [{ type: ['null'] }, nil]]) {
+        const result = audit(engine, described({ [key]: branches }));
+        assert.deepEqual(result.codes, ['schema.nested-parameter-types', 'schema.parameter-types'], `${key}: ${JSON.stringify(branches)}`);
+        assert.ok(result.strictness < typed.strictness, `${key}: ${JSON.stringify(branches)} scores lower`);
+      }
+    }
+  }
+});
+
+const typeCodes = (engine, value, $defs) => {
+  const report = engine.analyzeToolDefinition({
+    name: 'lookup_record',
+    description: 'Look up one record by its identifier.',
+    inputSchema: {
+      type: 'object',
+      properties: { value, box: { type: 'object', description: 'Wrapper.', properties: { value } } },
+      $defs,
+      definitions: { Old: { type: 'integer' } },
+    },
+  });
+  return plain(report.diagnostics.map((d) => d.code).filter((c) => /parameter-types$/.test(c)));
+};
+const untyped = ['schema.nested-parameter-types', 'schema.parameter-types'];
+const ref = (name) => ({ $ref: `#/$defs/${name}` });
+const engines = [{ analyzeToolDefinition }, web];
+
+test('local $ref, enum and const give a parameter its type, in both engines', () => {
+  const $defs = { S: { type: 'string' }, 'My Type': { type: 'string' }, 'a/b~c': { type: 'string' }, Chain: ref('S'), U: { anyOf: [ref('S'), { type: 'null' }] } };
+  const typed = [
+    ref('S'),
+    { $ref: '#/definitions/Old' },
+    ref('a~1b~0c'),
+    ref('Chain'),
+    ref('U'),
+    { $ref: '#/properties/box' },
+    { anyOf: [ref('S'), { type: 'null' }] },
+    { oneOf: [ref('S'), ref('Chain')] },
+    { allOf: [ref('S')] },
+    { allOf: [{ minLength: 1 }, { type: 'string' }] },
+    { enum: ['a', 1, null] },
+    { anyOf: [{ type: 'string' }, { const: null }] },
+    { oneOf: [{ type: 'string' }, { enum: [null] }] },
+    { $ref: '#/$defs/My%20Type' },
+    { $ref: '#/%24defs/S' },
+    { const: 0 },
+    { const: false },
+    { oneOf: [{ const: 'a' }, { const: 'b' }] },
+  ];
+  for (const engine of engines) {
+    for (const prop of typed) assert.deepEqual(typeCodes(engine, prop, $defs), [], JSON.stringify(prop));
+  }
+});
+
+test('broken, circular and remote $refs stay reported, in both engines', () => {
+  const $defs = JSON.parse(`{
+    "S": { "type": "string" }, "Bare": {}, "Self": { "$ref": "#/$defs/Self" },
+    "A": { "$ref": "#/$defs/B" }, "B": { "anyOf": [{ "$ref": "#/$defs/A" }] }
+  }`);
+  const reported = [
+    ref('Missing'),
+    ref('Bare'),
+    ref('Self'),
+    ref('A'),
+    ref('__proto__'),
+    ref('constructor'),
+    { $ref: '#/$defs/S/constructor' },
+    { $ref: 'https://example.com/schema.json#/$defs/S' },
+    { $ref: 'other.json#/$defs/S' },
+    { $ref: '#S' },
+    { $ref: 7 },
+    { ...ref('Missing'), enum: ['a'] },
+    { anyOf: [ref('S'), ref('Missing')] },
+    { allOf: [ref('Missing')] },
+    { type: 'str', enum: ['a'] },
+    { enum: [] },
+    { enum: 'a' },
+    { const: null },
+    { enum: [null] },
+    { anyOf: [{ const: null }, { type: 'null' }] },
+    { $ref: '#/$defs/%' },
+    { $ref: '#/$defs/%ED%A0%80' },
+    { $ref: '#' },
+  ];
+  for (const engine of engines) {
+    for (const prop of reported) assert.deepEqual(typeCodes(engine, prop, $defs), untyped, JSON.stringify(prop));
+  }
+});
+
+test('hostile $ref graphs are bounded, in both engines', () => {
+  const branching = { L30: { type: 'string' } };
+  for (let i = 0; i < 30; i += 1) branching[`L${i}`] = { anyOf: [ref(`L${i + 1}`), ref(`L${i + 1}`)] };
+  const chain = { L100000: { type: 'string' } };
+  for (let i = 0; i < 100000; i += 1) chain[`L${i}`] = ref(`L${i + 1}`);
+  for (const engine of engines) {
+    assert.deepEqual(typeCodes(engine, ref('L0'), branching), []);
+    assert.deepEqual(typeCodes(engine, ref('L0'), chain), untyped);
+  }
+});
+
+// 900 refs, each target wrapped in `wrap` nested allOf: bounding refs alone overflows the stack.
+const wrappedChain = (wrap) => {
+  const defs = { d900: { type: 'string' } };
+  for (let i = 0; i < 900; i += 1) {
+    let node = ref(`d${i + 1}`);
+    for (let w = 0; w < wrap; w += 1) node = { allOf: [node] };
+    defs[`d${i}`] = node;
+  }
+  return defs;
+};
+
+test('a deep ref chain of nested allOf is reported without overflowing, in both engines', () => {
+  for (const wrap of [1, 20, 60]) {
+    for (const engine of engines) assert.deepEqual(typeCodes(engine, ref('d0'), wrappedChain(wrap)), untyped, `wrap ${wrap}`);
+  }
+});
+
+test('many parameters on one large or long $ref target stay fast, in both engines', () => {
+  const wide = { Wide: { anyOf: Array.from({ length: 4000 }, () => ({ type: 'string' })) } };
+  const long = { d998: { type: 'string' } };
+  for (let i = 0; i < 998; i += 1) long[`d${i}`] = ref(`d${i + 1}`);
+  const clique = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`C${i}`, { allOf: Array.from({ length: 300 }, (_, j) => ref(`C${j}`)) }]));
+  const shapes = {
+    clique: [clique, (i) => ref(`C${i % 300}`)],
+    wide: [wide, () => ref('Wide')],
+    aliases: [wide, (i) => ({ $ref: `#/$defs/${'Wide'.replace(/./g, (c, at) => ((i >> at) & 1 ? `%${c.charCodeAt(0).toString(16)}` : c))}` })],
+    long: [long, () => ref('d0')],
+    spread: [long, (i) => ref(`d${i % 998}`)],
+  };
+  // Timed outside a vm context, where global lookups are many times slower than in a browser.
+  const page = {};
+  new Function('window', fs.readFileSync(path.join(root, 'docs', 'app.js'), 'utf8'))(page);
+  for (const [name, [$defs, param]] of Object.entries(shapes)) {
+    const properties = Object.fromEntries(Array.from({ length: 4000 }, (_, i) => [`p${i}`, param(i)]));
+    for (const engine of [{ analyzeToolDefinition }, page.McpBenchmark]) {
+      const started = performance.now();
+      engine.analyzeToolDefinition({ name: 'lookup_record', description: 'Look up one record.', inputSchema: { type: 'object', properties, $defs } });
+      const elapsed = performance.now() - started;
+      assert.ok(elapsed < 4000, `${name}: ${Math.round(elapsed)} ms`);
+    }
+  }
+});
+
+test('the type verdict does not depend on parameter order, in both engines', () => {
+  const $defs = { d200: { type: 'string' }, A: { allOf: [ref('B'), { type: 'string' }] }, B: ref('A') };
+  for (let i = 0; i < 200; i += 1) $defs[`d${i}`] = ref(`d${i + 1}`);
+  const entries = [['far', ref('d0')], ['near', ref('d190')], ['a', ref('A')], ['b', ref('B')]];
+  const lacking = (engine, ordered) => engine
+    .analyzeToolDefinition({ name: 'lookup_record', description: 'Look up one record.', inputSchema: { type: 'object', properties: Object.fromEntries(ordered), $defs } })
+    .diagnostics.find((d) => d.code === 'schema.parameter-types')?.message;
+  for (const engine of engines) {
+    assert.match(lacking(engine, entries), /^1 /);
+    assert.equal(lacking(engine, [...entries].reverse()), lacking(engine, entries));
+  }
+});
+
+test('auto-fix adds no type next to a $ref or an allOf, in both engines', () => {
+  const properties = {
+    a: { ...ref('S'), enum: ['x'] },
+    b: { ...ref('S'), enum: [] },
+    c: { allOf: [ref('S')], enum: [] },
+  };
+  const tool = { name: 'lookup_record', description: 'Look up one record.', inputSchema: { type: 'object', properties, $defs: { S: { type: 'string' } } } };
+  for (const fixed of [fixToolCatalog([tool]).tools, plain(web.autoFixTools([tool]).fixedTools)]) {
+    for (const prop of Object.values(fixed[0].inputSchema.properties)) assert.equal(prop.type, undefined);
+  }
+});
+
 test('web security patterns are the same expressions as the CLI patterns', () => {
   const cliPatterns = PROMPT_INJECTION_PATTERNS.map((p) => [p.code, p.regex.source, p.regex.flags, p.penalty, p.severity]);
   const webPatterns = [...web.PROMPT_INJECTION_PATTERNS].map((p) => [p.code, p.regex.source, p.regex.flags, p.penalty, p.severity]);
