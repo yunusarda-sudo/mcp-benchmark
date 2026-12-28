@@ -119,6 +119,13 @@ function urlSecrets(url: string): string[] {
   return [...secrets, ...queries, ...pairs];
 }
 
+/** `urlSecrets` and the path, where webhook URLs carry the token: whole and one segment at a time. */
+function urlSecretsAndPath(url: string): string[] {
+  const written = /:\/\/[^/?#]*([^?#]*)/.exec(url)?.[1] ?? '';
+  const paths = [written, URL.canParse(url) ? new URL(url).pathname : ''];
+  return [...urlSecrets(url), ...paths, ...paths.flatMap(path => path.split('/'))];
+}
+
 /**
  * The secrets in a command line, to remove from errors and server stderr. Best effort: it knows URLs,
  * `-H`/`--header` values and arguments named like credentials, and will miss a secret given any other way.
@@ -137,7 +144,7 @@ export function commandSecrets(words: string[]): string[] {
       ...(flagged ? [word] : []),
       ...(SECRET_NAME.test(name) ? [value] : []),
       ...(colon > 0 ? headerSecrets({ header: header.slice(colon + 1).trim() }) : []),
-      ...(url ? urlSecrets(url) : []),
+      ...(url ? (flagged || SECRET_NAME.test(name) ? urlSecretsAndPath(url) : urlSecrets(url)) : []),
     ];
   });
 }
@@ -197,19 +204,20 @@ function isPath(value: string): boolean {
 }
 
 /**
- * The `env` values of a server to mask. Under a name like a credential, the value whatever it is.
- * Under another name, all of a URL but its scheme, host and port, or else a value that does not look ordinary.
+ * The `env` values of a server to mask: all of a URL but its scheme, host and port, and, under a name like
+ * a credential or for a URL that does not parse, the whole value too. Under another name, anything else
+ * that does not look ordinary.
  */
 export function envSecrets(env: Record<string, unknown> = {}): string[] {
   return Object.entries(env).flatMap(([name, raw]) => {
     const value = String(raw);
-    if (SECRET_NAME.test(name) || (value.includes('://') && !URL.canParse(value))) return [value];
-    const url = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*([^?#]*)/i.exec(value);
-    if (url) {
-      // Webhook URLs carry the token in the path, which may be echoed whole or one segment at a time.
-      const paths = [url[1], URL.canParse(value) ? new URL(value).pathname : ''];
-      return [...urlSecrets(value), ...paths, ...paths.flatMap(path => path.split('/'))];
+    const secretName = SECRET_NAME.test(name);
+    if (value.includes('://')) {
+      // Only a URL that parses, under another name, leaves its scheme, host and port readable.
+      const plain = !secretName && URL.canParse(value) && /^[a-z][a-z0-9+.-]*:\/\//i.test(value);
+      return [...(plain ? [] : [value]), ...urlSecretsAndPath(value)];
     }
+    if (secretName) return [value];
     return isPath(value) || ORDINARY_VALUE.some(pattern => pattern.test(value)) ? [] : [value];
   });
 }

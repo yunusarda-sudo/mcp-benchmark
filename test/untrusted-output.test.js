@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { envSecrets, redactError } from '../dist/safeText.js';
+import { commandSecrets, envSecrets, redactError } from '../dist/safeText.js';
 import { generateSarifReport, PROMPT_INJECTION_PATTERNS } from '../dist/index.js';
 
 const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
@@ -544,8 +544,24 @@ test('an env value is masked whole when in doubt, and a plain path is not', () =
     ['SENTRY_DSN', 'localhost', true],
   ];
   for (const [name, value, masked] of rows) {
-    assert.deepEqual(envSecrets({ [name]: value }), masked ? [value] : [], `${name}=${value}`);
+    assert.deepEqual(envSecrets({ [name]: value }).slice(0, 1), masked ? [value] : [], `${name}=${value}`);
   }
+});
+
+test('the password or path token of a URL value is masked when echoed on its own', () => {
+  const secret = randomUUID();
+  // Joined here so that no line reads as a credential.
+  const withPassword = (start, rest) => [start, `${secret}@${rest}`].join(':');
+  const hook = `https://hooks.example.com/services/T0/${secret}`;
+  const rows = [
+    envSecrets({ DB_DSN: withPassword('postgres://user', 'db.example.com/app') }),
+    envSecrets({ SLACK_WEBHOOK: hook }),
+    // Several hosts, which `URL` rejects.
+    envSecrets({ MONGO: withPassword('mongodb://user', 'h1:27017,h2:27017/app') }),
+    commandSecrets(['server', '--webhook', hook]),
+    commandSecrets(['server', `SLACK_WEBHOOK=${hook}`]),
+  ];
+  for (const [row, secrets] of rows.entries()) assert.ok(secrets.includes(secret), `row ${row}: ${secrets}`);
 });
 
 test('a secret echoed as a tool name is masked in definition and duplicate-name errors', async (t) => {
