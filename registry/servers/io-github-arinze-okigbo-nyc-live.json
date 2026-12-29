@@ -1,0 +1,1351 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.arinze-okigbo/nyc-live",
+  "title": "nyc-live",
+  "category": "AI, LLMs & Agents",
+  "description": "Live NYC data for agents: transit, Citi Bike, trip planning, 311, weather, alerts.",
+  "tools": [
+    {
+      "name": "city_now",
+      "description": "NYC right now: one section per domain (transit, weather, 311, bikes, events) for the city or a `borough`, plus `city_score` (0-100). Down feeds are Missing sections, never zero.",
+      "inputSchema": {
+        "properties": {
+          "borough": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "what_changed",
+      "description": "What appeared, started or cleared in the last `minutes` or since ISO `since`, optionally per `borough`. Sections lacking inputs are Missing.",
+      "inputSchema": {
+        "properties": {
+          "minutes": {
+            "default": 60,
+            "type": "integer"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "borough": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "near_me",
+      "description": "Live data from every feed within `radius_m` of `lat`/`lon`: nearest-first lists plus `counts`. Down feeds are Missing, never zero.",
+      "inputSchema": {
+        "properties": {
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "radius_m": {
+            "default": 800,
+            "type": "number"
+          }
+        },
+        "required": [
+          "lat",
+          "lon"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "transit_status",
+      "description": "Per-line subway status (a headway-gap proxy, not minutes late), LIRR, Metro-North, ferry, bus. Filter by `mode` and `line`.",
+      "inputSchema": {
+        "properties": {
+          "mode": {
+            "default": "all",
+            "enum": [
+              "all",
+              "subway",
+              "rail",
+              "ferry",
+              "bus"
+            ],
+            "type": "string"
+          },
+          "line": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "crowd_level",
+      "description": "Camera-detection density near `place` or `lat`/`lon` vs this hour's usual: a proxy, not a headcount; Missing without coverage or baseline.",
+      "inputSchema": {
+        "properties": {
+          "place": {
+            "type": "string"
+          },
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "radius_m": {
+            "default": 400,
+            "type": "number"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "is_it_unusual",
+      "description": "Values vs the same-slot 8-week baseline, flagging big gaps; optional `metric` (see data_catalog), `borough`, `at`. Thin history is Missing, never reported as normal.",
+      "inputSchema": {
+        "properties": {
+          "metric": {
+            "type": "string"
+          },
+          "borough": {
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "history_query",
+      "description": "Time series of one `metric` (names in data_catalog) per `scope_type`/`scope_id`, `start` to `end`. No SQL. Missing when nothing is stored.",
+      "inputSchema": {
+        "properties": {
+          "metric": {
+            "type": "string"
+          },
+          "scope_type": {
+            "default": "city",
+            "enum": [
+              "city",
+              "borough",
+              "nta",
+              "route",
+              "agency",
+              "borough_category",
+              "camera"
+            ],
+            "type": "string"
+          },
+          "scope_id": {
+            "default": "nyc",
+            "type": "string"
+          },
+          "start": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "end": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "bucket": {
+            "default": "hour",
+            "enum": [
+              "hour",
+              "day",
+              "week"
+            ],
+            "type": "string"
+          },
+          "agg": {
+            "default": "avg",
+            "enum": [
+              "avg",
+              "sum",
+              "min",
+              "max",
+              "count",
+              "median"
+            ],
+            "type": "string"
+          },
+          "limit": {
+            "default": 500,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "metric"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "data_catalog",
+      "description": "Every feed, metric and table with coverage, cadence and freshness. Call before history_query or is_it_unusual for metric names.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "feed_health",
+      "description": "Cached health of every feed and the warehouse; fetches nothing. Call first when a tool returns Missing or an error.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "departures",
+      "description": "Next subway, LIRR, Metro-North and ferry departures near a place or lat/lon: rows with eta_s and a live|scheduled label. Bus: positions only, via modes.",
+      "inputSchema": {
+        "properties": {
+          "place": {
+            "type": "string"
+          },
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "modes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "default": 8,
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "alerts",
+      "description": "Active subway, LIRR/Metro-North, elevator and PATH alerts as rows with alert_ref. Filter place or lat/lon, `route`, `mode` (subway, rail, lirr, metro_north, elevator, path). PATH withheld publicly.",
+      "inputSchema": {
+        "properties": {
+          "place": {
+            "type": "string"
+          },
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "route": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 15,
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "plan_trip",
+      "description": "Validated live trip plan: subway, LIRR, Metro-North, ferry, Citi Bike, walk. origin/destination: place or 'lat,lon'; ISO depart_at or arrive_by. Never invents legs; bus/PATH are notes only.",
+      "inputSchema": {
+        "properties": {
+          "origin": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "depart_at": {
+            "type": "string"
+          },
+          "arrive_by": {
+            "type": "string"
+          },
+          "modes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "max_walk_m": {
+            "default": 1200,
+            "type": "number"
+          },
+          "max_transfers": {
+            "default": 1,
+            "type": "integer"
+          },
+          "step_free": {
+            "default": false,
+            "type": "boolean"
+          },
+          "limit": {
+            "default": 3,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "origin",
+          "destination"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "subway_arrivals",
+      "description": "Upcoming subway arrivals, soonest first. Filter `stop_id` or `lat`/`lon`; `horizon_s` sets the window.",
+      "inputSchema": {
+        "properties": {
+          "stop_id": {
+            "type": "string"
+          },
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "radius_m": {
+            "default": 500,
+            "type": "number"
+          },
+          "horizon_s": {
+            "default": 1800,
+            "type": "integer"
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "subway_alerts",
+      "description": "Active MTA subway service alerts by line or near a point. Counts: subway_alerts_summary.",
+      "inputSchema": {
+        "properties": {
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "radius_m": {
+            "default": 800,
+            "type": "number"
+          },
+          "route_id": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 100,
+            "type": "integer"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "subway_route_shapes",
+      "description": "Static subway route polylines for maps; a route has many shapes (branches, directions). Filter `route_id`; at most 100 shapes / 12,000 points per call.",
+      "inputSchema": {
+        "properties": {
+          "route_id": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "bus_positions",
+      "description": "Live MTA bus positions with next stop: positions, not departures. Without the Bus Time key: `not_configured`.",
+      "inputSchema": {
+        "properties": {
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "radius_m": {
+            "default": 1000,
+            "type": "number"
+          },
+          "route_id": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 100,
+            "type": "integer"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "citibike_status",
+      "description": "Citi Bike bikes and docks near `lat`/`lon`. Public: max 800 m and 10 stations; without a point, citywide totals incl. empty/full station counts.",
+      "inputSchema": {
+        "properties": {
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "radius_m": {
+            "default": 1000,
+            "type": "number"
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "nearby_311",
+      "description": "Recent 311 requests; `complaint_type` substring. Ungeocoded ones drop under a geo filter. Counts: nearby_311_summary.",
+      "inputSchema": {
+        "properties": {
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "radius_m": {
+            "default": 1000,
+            "type": "number"
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer"
+          },
+          "complaint_type": {
+            "type": "string"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "weather_now",
+      "description": "NWS observation, short forecast and active alerts per station; empty `alerts` means none issued.",
+      "inputSchema": {
+        "properties": {
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "radius_m": {
+            "default": 50000,
+            "type": "number"
+          },
+          "limit": {
+            "default": 10,
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "feed_health_v0",
+      "description": "DEPRECATED: use feed_health. Cached feed and store health, no fetch.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "density_now",
+      "description": "People and vehicles per sampled camera frame over `window_s`; aggregates only, no imagery. `not_configured` until samples exist.",
+      "inputSchema": {
+        "properties": {
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "radius_m": {
+            "default": 1000,
+            "type": "number"
+          },
+          "camera_id": {
+            "type": "string"
+          },
+          "window_s": {
+            "default": 300,
+            "type": "integer"
+          },
+          "limit": {
+            "default": 100,
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "density_history",
+      "description": "Density series in `bucket_s` buckets over the last `hours`, by `camera_id` or `lat`/`lon`. `not_configured` until samples exist.",
+      "inputSchema": {
+        "properties": {
+          "camera_id": {
+            "type": "string"
+          },
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "radius_m": {
+            "default": 1000,
+            "type": "number"
+          },
+          "hours": {
+            "default": 24,
+            "type": "number"
+          },
+          "bucket_s": {
+            "default": 900,
+            "type": "integer"
+          },
+          "limit": {
+            "default": 500,
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "subway_alerts_summary",
+      "description": "Active subway alert counts, total and per line; `route_id` adds that line's headers.",
+      "inputSchema": {
+        "properties": {
+          "route_id": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "elevator_outages_summary",
+      "description": "Elevator/escalator outage counts: active, by type, upcoming, stations affected; optional `station`.",
+      "inputSchema": {
+        "properties": {
+          "station": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "collisions_by_day",
+      "description": "NYPD collisions per day over `days` (max 31): crashes, injured, killed; data lags days. Optional `borough`.",
+      "inputSchema": {
+        "properties": {
+          "borough": {
+            "type": "string"
+          },
+          "days": {
+            "default": 7,
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "hpd_violations_by_class",
+      "description": "HPD violations by class (A, B, C, I) in the sample (last 30 days, newest 10,000). Lags days. Optional `borough`.",
+      "inputSchema": {
+        "properties": {
+          "borough": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "dob_complaints_by_day",
+      "description": "DOB complaints per day over `days` (max 31), top categories; data lags. Optional `borough`.",
+      "inputSchema": {
+        "properties": {
+          "borough": {
+            "type": "string"
+          },
+          "days": {
+            "default": 14,
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "linknyc_by_status",
+      "description": "LinkNYC kiosks by published status (Live count, Wi-Fi status) with listing age. Optional `borough`.",
+      "inputSchema": {
+        "properties": {
+          "borough": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "floodnet_sensor_summary",
+      "description": "FloodNet flood-event HISTORY over `days`: sensors, events, deepest. Not live; updates every ~2 weeks.",
+      "inputSchema": {
+        "properties": {
+          "days": {
+            "default": 180,
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "nearby_311_summary",
+      "description": "311 requests within `radius_m` of `place` or `lat`/`lon`: totals, newest 24 h, open, top types. Optional `complaint_type`.",
+      "inputSchema": {
+        "properties": {
+          "place": {
+            "type": "string"
+          },
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "radius_m": {
+            "default": 500,
+            "type": "number"
+          },
+          "complaint_type": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "density_area_summary",
+      "description": "Street activity for an area (`lat`/`lon`) or the city: people and vehicles per sampled frame over `window_s`; not a headcount, no sample is not 0.",
+      "inputSchema": {
+        "properties": {
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "radius_m": {
+            "default": 1000,
+            "type": "number"
+          },
+          "window_s": {
+            "default": 900,
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "trip_verdict",
+      "description": "Bike or subway check for two places (not directions): Citi Bike pickup/dock, weather, distance, route alerts. `from_*`/`to_*`: place or lat/lon.",
+      "inputSchema": {
+        "properties": {
+          "from_place": {
+            "type": "string"
+          },
+          "to_place": {
+            "type": "string"
+          },
+          "from_lat": {
+            "type": "number"
+          },
+          "from_lon": {
+            "type": "number"
+          },
+          "to_lat": {
+            "type": "number"
+          },
+          "to_lon": {
+            "type": "number"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ferry_status",
+      "description": "NYC Ferry now: active trips, per-route counts, next departures (10 landings, 3 each). Times are scheduled unless labeled live.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "grid_status",
+      "description": "NYISO grid now: NYC load (MW), share of state load, low-carbon and top 5 statewide fuel shares, observation times.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "leave_now_brief",
+      "description": "Before leaving: best validated plan_trip itinerary or its honest failure, leave_by, route alerts, weather, Citi Bike, nearby ferry.",
+      "inputSchema": {
+        "properties": {
+          "origin": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "modes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "max_walk_m": {
+            "default": 1200,
+            "type": "number"
+          },
+          "step_free": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "origin",
+          "destination"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "neighborhood_now",
+      "description": "One place now: departures, alerts, weather, 311, events, street activity, grid; each section has a status, withheld ones named.",
+      "inputSchema": {
+        "properties": {
+          "place": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "place"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "event_egress",
+      "description": "Leaving a venue: departures after ISO `ends_at` in the live window (never the last of the night), plan_trip to `destination`, alerts, Citi Bike.",
+      "inputSchema": {
+        "properties": {
+          "place": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "ends_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "place"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "elevator_outages",
+      "description": "MTA elevator/escalator outages; `is_upcoming` is scheduled, not out yet. Error is unknown, not working. Counts: elevator_outages_summary.",
+      "inputSchema": {
+        "properties": {
+          "station": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 100,
+            "type": "integer"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "restaurant_inspections",
+      "description": "Latest DOHMH inspection per restaurant: score, grade, violations. Null grade is pending, not failing.",
+      "inputSchema": {
+        "properties": {
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "radius_m": {
+            "default": 500,
+            "type": "number"
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rail_trips",
+      "description": "Active LIRR or Metro-North trips, live stop times. Null `delay_s` is unpublished, never on time.",
+      "inputSchema": {
+        "properties": {
+          "agency": {
+            "enum": [
+              "lirr",
+              "metro_north"
+            ],
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agency"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "commuter_rail_alerts",
+      "description": "Active LIRR and Metro-North alerts. Empty and fresh: none published; error: unknown.",
+      "inputSchema": {
+        "properties": {
+          "limit": {
+            "default": 100,
+            "type": "integer"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "collisions",
+      "description": "NYPD collisions, historical: published days behind. Daily totals: collisions_by_day.",
+      "inputSchema": {
+        "properties": {
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "radius_m": {
+            "default": 500,
+            "type": "number"
+          },
+          "borough": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "permitted_events",
+      "description": "Permitted parades, fairs and filming with times; no coordinates, so filter `borough`.",
+      "inputSchema": {
+        "properties": {
+          "borough": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "street_closures",
+      "description": "Street closures by block with work dates. `summary` counts segments in effect today; records are paged.",
+      "inputSchema": {
+        "properties": {
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "radius_m": {
+            "default": 1000,
+            "type": "number"
+          },
+          "borough": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 20,
+            "type": "integer"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "airport_status",
+      "description": "FAA ground stops and delay programs at JFK, LGA, EWR. Empty means no FAA program listed, not no delays.",
+      "inputSchema": {
+        "properties": {
+          "airport": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "tides_now",
+      "description": "Water level, surge and next tides at The Battery (NOAA). One gauge, not a flood forecast.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "traffic_speeds",
+      "description": "DOT traffic speeds per monitored road link (mostly highways); not every street. Check `data_as_of`.",
+      "inputSchema": {
+        "properties": {
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "radius_m": {
+            "default": 1000,
+            "type": "number"
+          },
+          "borough": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 100,
+            "type": "integer"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "parks_events",
+      "description": "NYC Parks events, 6 h ago to 14 days ahead. Unlocated events drop under a geo filter.",
+      "inputSchema": {
+        "properties": {
+          "park": {
+            "type": "string"
+          },
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "radius_m": {
+            "default": 1000,
+            "type": "number"
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "hpd_violations",
+      "description": "HPD violations: newest 10,000 of the last 30 days (a sample, class C first). Lags days; counts: hpd_violations_by_class.",
+      "inputSchema": {
+        "properties": {
+          "borough": {
+            "type": "string"
+          },
+          "violation_class": {
+            "type": "string"
+          },
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "radius_m": {
+            "default": 500,
+            "type": "number"
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "dob_complaints",
+      "description": "DOB complaints, last 14 days, newest first; no coordinates. Lags days; counts: dob_complaints_by_day.",
+      "inputSchema": {
+        "properties": {
+          "borough": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "school_bus_delays",
+      "description": "School-bus breakdowns and delays, last 3 days, school days only: none on breaks is not a malfunction nor proof buses are on time.",
+      "inputSchema": {
+        "properties": {
+          "borough": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wastewater_samples",
+      "description": "Newest wastewater viral level per DEP plant (60 days). Not a case count; plants not comparable.",
+      "inputSchema": {
+        "properties": {
+          "plant": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "linknyc_status",
+      "description": "LinkNYC kiosk status listing, filterable. Counts: linknyc_by_status.",
+      "inputSchema": {
+        "properties": {
+          "borough": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "radius_m": {
+            "default": 500,
+            "type": "number"
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "floodnet_history",
+      "description": "FloodNet flood-event HISTORY, last 180 days; never a live depth, updates every ~2 weeks. No events is no data, not no floods.",
+      "inputSchema": {
+        "properties": {
+          "sensor": {
+            "type": "string"
+          },
+          "min_depth_inches": {
+            "type": "number"
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "airport_metar",
+      "description": "Latest METAR at JFK, LGA, EWR; `airport` filter. A station silent for 3 h is absent, never filled in.",
+      "inputSchema": {
+        "properties": {
+          "airport": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "earthquakes",
+      "description": "USGS earthquakes, last 30 days, NYC metro (wider than the city).",
+      "inputSchema": {
+        "properties": {
+          "min_magnitude": {
+            "type": "number"
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "locate",
+      "description": "Which borough and 2020 NTA contain `lat`/`lon`. Outside NYC is a tool error; a boundaries outage is status error, not outside.",
+      "inputSchema": {
+        "properties": {
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "lat",
+          "lon"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "resolve_place",
+      "description": "Resolve a place (station, landmark, neighborhood, intersection, address) to lat/lon, borough, NTA. Matches carry `place_ref`, `next_calls`; `ambiguous` true lists `candidates`: ask the user, never guess.",
+      "inputSchema": {
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 5,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.arinze-okigbo/nyc-live",
+    "version": "1.2.0",
+    "remoteUrl": "https://nyclive.arinzeokigbo.com/mcp-public",
+    "publishedAt": "2026-12-28T18:16:23.667806Z",
+    "fetchedAt": "2026-12-29T09:20:10.662Z",
+    "toolsSha256": "1918d54dd61383e5d462a065b7448d091ca652cb85202b674224fe2302e75c31"
+  }
+}

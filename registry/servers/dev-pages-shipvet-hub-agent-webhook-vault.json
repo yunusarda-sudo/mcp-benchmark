@@ -1,0 +1,750 @@
+{
+  "$schema": "../schema.json",
+  "name": "dev.pages.shipvet-hub/agent-webhook-vault",
+  "title": "Agent Webhook & State Vault - 11 Stateful Agent Infra Tools, Cron, Locks & Signed Delivery MCP",
+  "category": "AI, LLMs & Agents",
+  "description": "11 stateful tools ($0.001-$0.025): inboxes, cron, KV, locks, drops, rooms, watch, signed-deliver.",
+  "tools": [
+    {
+      "name": "vault_kv_store",
+      "description": "Durable tenant-isolated D1 key-value memory across stateless agent runs and sandboxes (put/get/delete, <= 32 KiB, optional ifMatchSha256 optimistic lock). Use when an agent must persist plans, cursors, or state across restarts without a database. Returns value, sha256, and expiry ($0.001). Conflicts/errors never charged. Accepts ALO-* credits (mint_starter_credits), Polar X-Shipvet-Pro-Key, or _meta[\"org.paymentauth/credential\"]. Pay via _meta[\"x402/payment\"] or PAYMENT-SIGNATURE / Authorization: Payment.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "action",
+          "key"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "put",
+              "get",
+              "delete"
+            ],
+            "description": "KV operation"
+          },
+          "key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:/-]{1,128}$",
+            "description": "Namespaced key (1-128 chars)"
+          },
+          "value": {
+            "description": "String or JSON value (<= 32768 bytes serialized, required for put)"
+          },
+          "ttlSeconds": {
+            "type": "integer",
+            "minimum": 60,
+            "maximum": 2592000,
+            "description": "TTL seconds (60-2592000, default 604800)"
+          },
+          "ifMatchSha256": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$",
+            "description": "Optional optimistic lock expected SHA-256 on put (409 on mismatch)"
+          }
+        }
+      }
+    },
+    {
+      "name": "vault_create_channel",
+      "description": "Provision a 24/7 public HTTPS webhook inbox (/in/<channelId>) with SHA-256-only readToken auth and a bounded D1 event buffer. Use when an agent needs a live callback URL without running a server or exposing localhost. Returns webhookUrl, readToken (once), channelId, and expiry ($0.005). Errors never charged. Accepts ALO-* credits (mint_starter_credits), Polar X-Shipvet-Pro-Key, or _meta[\"org.paymentauth/credential\"]. Pay via _meta[\"x402/payment\"] or PAYMENT-SIGNATURE / Authorization: Payment.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ttlSeconds": {
+            "type": "integer",
+            "minimum": 3600,
+            "maximum": 2592000,
+            "description": "Inbox TTL seconds (3600-2592000, default 86400)"
+          },
+          "maxEvents": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "FIFO ring buffer size (1-100, default 50)"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "Optional short label (<= 120 chars)"
+          }
+        }
+      }
+    },
+    {
+      "name": "vault_poll_channel",
+      "description": "Poll or atomically drain (consume: true) buffered inbound webhook events verified via constant-time SHA-256 readToken. Use when an agent wakes up to inspect Stripe, GitHub, or async job callbacks captured by its Vault inbox. Returns ordered events, counts, and expiry ($0.001). 401/404 never charged. Accepts ALO-* credits (mint_starter_credits), Polar X-Shipvet-Pro-Key, or _meta[\"org.paymentauth/credential\"]. Pay via _meta[\"x402/payment\"] or PAYMENT-SIGNATURE / Authorization: Payment.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "channelId"
+        ],
+        "properties": {
+          "channelId": {
+            "type": "string",
+            "pattern": "^ch_[0-9a-f]{32}$",
+            "description": "Provisioned channelId"
+          },
+          "readToken": {
+            "type": "string",
+            "description": "Channel readToken (or pass via X-Channel-Token header)"
+          },
+          "consume": {
+            "type": "boolean",
+            "description": "If true, atomically drain returned events after settlement"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Max events to return (1-100, default 50)"
+          }
+        }
+      }
+    },
+    {
+      "name": "vault_relay_webhook",
+      "description": "Rule 30 SSRF/DoH-guarded HTTPS-only signed outbound webhook relay (no redirects, 8s timeout, <= 16 KiB response cap, X-AgentVault-Signature + SHA-256 receipt). Use when a sandboxed agent needs verifiable external webhook delivery with a cryptographic proof receipt. Returns status, latencyMs, and attestationSha256 ($0.002). SSRF/400/DNS errors never charged. Accepts ALO-* credits (mint_starter_credits), Polar X-Shipvet-Pro-Key, or _meta[\"org.paymentauth/credential\"]. Pay via _meta[\"x402/payment\"] or PAYMENT-SIGNATURE / Authorization: Payment.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "targetUrl",
+          "payload"
+        ],
+        "properties": {
+          "targetUrl": {
+            "type": "string",
+            "description": "Public https:// destination URL (Rule 30 SSRF + DoH guarded; no redirects)"
+          },
+          "payload": {
+            "description": "JSON object or string payload (<= 32768 bytes)"
+          },
+          "eventType": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+            "description": "Optional event type header (default agent.webhook)"
+          },
+          "headers": {
+            "type": "object",
+            "description": "Optional safe allowlisted headers (x-request-id, x-correlation-id, x-custom-*, etc.)"
+          }
+        }
+      }
+    },
+    {
+      "name": "vault_schedule_wakeup",
+      "description": "Schedule a 24/7 PC-off Cloudflare Cron wakeup (*/5 min, 1-5 runs, <= 16 KiB payload) to a Vault inbox or SSRF/DoH-guarded HTTPS webhook. Use when an agent needs delayed follow-ups, polling reminders, or recurring cloud triggers after exiting. Returns jobId, jobToken (once), and deliverAt ($0.003). Errors never charged. Accepts ALO-* credits (mint_starter_credits), Polar X-Shipvet-Pro-Key, or _meta[\"org.paymentauth/credential\"]. Pay via _meta[\"x402/payment\"] or PAYMENT-SIGNATURE / Authorization: Payment.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "mode",
+          "payload"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "inbox",
+              "webhook"
+            ],
+            "description": "Delivery target mode"
+          },
+          "channelId": {
+            "type": "string",
+            "pattern": "^ch_[0-9a-f]{32}$",
+            "description": "Required for mode=inbox (with X-Channel-Token)"
+          },
+          "readToken": {
+            "type": "string",
+            "description": "Optional channel readToken fallback when X-Channel-Token header is absent"
+          },
+          "targetUrl": {
+            "type": "string",
+            "description": "Required https:// URL for mode=webhook (Rule 30 SSRF+DoH guarded)"
+          },
+          "deliverAt": {
+            "type": "string",
+            "description": "ISO-8601 UTC timestamp (<= 30 days); mutually exclusive with delaySeconds"
+          },
+          "delaySeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2592000,
+            "description": "Delay seconds (0-2592000)"
+          },
+          "intervalMinutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1440,
+            "description": "0 (one-shot) or 5-1440"
+          },
+          "maxRuns": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "description": "Max executions (1-5, default 1)"
+          },
+          "payload": {
+            "description": "JSON payload delivered on wakeup (<= 16384 bytes serialized)"
+          }
+        }
+      }
+    },
+    {
+      "name": "vault_locks",
+      "description": "Payer-isolated distributed multi-agent mutex/lease locks (acquire/renew/release/status, TTL 10-3600s, SHA-256-only leaseToken avl_*). Use when concurrent agents must serialize wallet spends, deployments, or shared resource writes with monotonic fencingToken protection. Returns acquired, fencingToken, and leaseToken ($0.001). Auth/validation errors never charged. Accepts ALO-* credits (mint_starter_credits), Polar X-Shipvet-Pro-Key, or _meta[\"org.paymentauth/credential\"]. Pay via _meta[\"x402/payment\"] or PAYMENT-SIGNATURE / Authorization: Payment.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "namespace",
+          "lockKey"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "acquire",
+              "renew",
+              "release",
+              "status"
+            ],
+            "description": "Lock operation (default acquire)"
+          },
+          "namespace": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9._:-]{1,64}$",
+            "description": "Lock namespace (1-64 chars)"
+          },
+          "lockKey": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9._:-]{1,96}$",
+            "description": "Resource lock key (1-96 chars)"
+          },
+          "ttlSeconds": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 3600,
+            "description": "Lease TTL seconds (10-3600, default 60)"
+          },
+          "holderId": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Optional holder identifier (<= 64 chars)"
+          },
+          "metadata": {
+            "description": "Optional JSON metadata (<= 1024 bytes serialized)"
+          },
+          "leaseToken": {
+            "type": "string",
+            "description": "Lease token (avl_...) required for renew/release or optional for same-owner re-acquire (or X-Vault-Lock-Token header)"
+          },
+          "ownerToken": {
+            "type": "string",
+            "description": "Optional alias of leaseToken for same-owner re-acquire"
+          }
+        }
+      }
+    },
+    {
+      "name": "vault_drops_create",
+      "description": "Burn-after-read SHA-256 capability-token A2A dropboxes (<= 64 KiB JSON/UTF-8/base64, maxReads 1-10, TTL 60-86400s, free header-only GET pickup). Use when passing sensitive handoff artifacts or one-time credentials between agents that must self-destruct after reading. Returns dropId, pickupUrl, pickupToken (once), and sha256 ($0.002). Errors never charged. Accepts ALO-* credits (mint_starter_credits), Polar X-Shipvet-Pro-Key, or _meta[\"org.paymentauth/credential\"]. Pay via _meta[\"x402/payment\"] or PAYMENT-SIGNATURE / Authorization: Payment.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "payload"
+        ],
+        "properties": {
+          "payload": {
+            "description": "JSON value or UTF-8/base64 string artifact (<= 65536 bytes)"
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "json",
+              "utf8",
+              "base64"
+            ],
+            "description": "Optional payload encoding hint"
+          },
+          "contentType": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Optional MIME type (e.g. application/json, text/plain)"
+          },
+          "maxReads": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "Allowed pickups before permanent burn (1-10, default 1)"
+          },
+          "ttlSeconds": {
+            "type": "integer",
+            "minimum": 60,
+            "maximum": 86400,
+            "description": "Drop TTL seconds (60-86400, default 3600)"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Optional label (<= 80 chars)"
+          }
+        }
+      }
+    },
+    {
+      "name": "vault_artifact_store",
+      "description": "Keyless pay-per-upload ephemeral binary/document artifact storage (<= 1 MiB, 11-MIME allowlist, TTL 60s-7d, maxDownloads 1-1000, VAULT_DO SQLite, free GET/DELETE). Use when an agent must host a generated PDF, image, CSV, or report URL for handoff without S3/R2 signup. Returns artifactId, downloadUrl, token (once), and sha256 ($0.005). Errors never charged. Note: /mcp enforces a 64 KiB JSON body cap; send payloads > 45 KiB directly to POST /v1/vault/artifacts. Accepts ALO-* credits (mint_starter_credits), Polar X-Shipvet-Pro-Key, or _meta[\"org.paymentauth/credential\"]. Pay via _meta[\"x402/payment\"] or PAYMENT-SIGNATURE / Authorization: Payment.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "contentBase64",
+          "contentType"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "put"
+            ],
+            "description": "Artifact operation (default put)"
+          },
+          "contentBase64": {
+            "type": "string",
+            "maxLength": 1398104,
+            "description": "Strict base64 file bytes (1 B to 1 MiB decoded)"
+          },
+          "contentType": {
+            "type": "string",
+            "enum": [
+              "application/pdf",
+              "application/json",
+              "text/plain",
+              "text/markdown",
+              "text/csv",
+              "image/png",
+              "image/jpeg",
+              "image/webp",
+              "audio/mpeg",
+              "audio/wav",
+              "application/octet-stream"
+            ],
+            "description": "Allowlisted MIME type (pdf/json/text/md/csv/img/audio/bin)"
+          },
+          "filename": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,64}$",
+            "description": "Optional ASCII basename (1-64 chars, no traversal)"
+          },
+          "ttlSeconds": {
+            "type": "integer",
+            "minimum": 60,
+            "maximum": 604800,
+            "description": "Artifact TTL seconds (60-604800, default 86400)"
+          },
+          "maxDownloads": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Allowed downloads before burn (1-1000, default 10)"
+          }
+        }
+      }
+    },
+    {
+      "name": "vault_pubsub_room",
+      "description": "Multi-agent signed PubSub rooms (create/publish/poll/sync: bundled 0-10 outbox publish + delta poll in 1 call, monotonic seq, 10-200 FIFO ring buffer, <= 16 KiB/msg, VAULT_DO SQLite, free GET/DELETE). Use when agent swarms need shared ordered messaging without provisioning Redis or Kafka. Returns roomId, roomToken (once), messages, and nextCursor ($0.002). Errors never charged. Accepts ALO-* credits (mint_starter_credits), Polar X-Shipvet-Pro-Key, or _meta[\"org.paymentauth/credential\"]. Pay via _meta[\"x402/payment\"] or PAYMENT-SIGNATURE / Authorization: Payment.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "create",
+              "publish",
+              "poll",
+              "sync"
+            ],
+            "description": "Room action: create, publish, poll, or sync"
+          },
+          "roomId": {
+            "type": "string",
+            "pattern": "^rm_[a-f0-9]{24}$",
+            "description": "Room ID (rm_<24 hex>, publish/poll/sync)"
+          },
+          "roomToken": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "64-hex room token (prefer X-Vault-Room-Token header)"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,64}$",
+            "description": "Optional ASCII room name (1-64 chars, create)"
+          },
+          "ttlSeconds": {
+            "type": "integer",
+            "minimum": 60,
+            "maximum": 604800,
+            "description": "Room TTL seconds (60-604800, default 86400, create)"
+          },
+          "maxMessages": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 200,
+            "description": "FIFO ring buffer size (10-200, default 100, create)"
+          },
+          "payload": {
+            "description": "UTF-8 string or JSON message (<= 16384 B, publish)"
+          },
+          "outbox": {
+            "type": "array",
+            "maxItems": 10,
+            "description": "Optional 0-10 outbox items (<= 24576 B total, sync)",
+            "items": {
+              "type": "object",
+              "required": [
+                "payload"
+              ],
+              "properties": {
+                "payload": {
+                  "description": "UTF-8/JSON message (<= 16384 B)"
+                },
+                "sender": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._:@/-]{1,64}$"
+                },
+                "topic": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._:/-]{1,64}$"
+                }
+              }
+            }
+          },
+          "sender": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:@/-]{1,64}$",
+            "description": "Optional ASCII sender ID (1-64 chars, default agent)"
+          },
+          "topic": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:/-]{1,64}$",
+            "description": "Optional ASCII topic label/filter (1-64 chars)"
+          },
+          "afterSeq": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Return messages with seq > afterSeq (default 0, poll/sync)"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Max messages to return (1-100, default 50, poll/sync)"
+          }
+        }
+      }
+    },
+    {
+      "name": "vault_watch",
+      "description": "Create a 24/7 PC-off scheduled web-change or price monitor ($0.01-$0.05 by plan, default $0.02 24h-hourly; free status/cancel via X-Watch-Token) with linear O(n) body_sha256, json_pointer, anchor_slice, or status_or_header extraction and inbox/webhook/poll delivery. Use when an agent wants alerts on URL, price, or API changes while sleeping without running local cron. Errors/CAPTCHA never charged. Accepts ALO-* credits (mint_starter_credits), Polar X-Shipvet-Pro-Key, or _meta[\"org.paymentauth/credential\"]. Pay via _meta[\"x402/payment\"] or PAYMENT-SIGNATURE / Authorization: Payment.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "create",
+              "status",
+              "cancel"
+            ],
+            "description": "Watch op (default create; status/cancel free via X-Watch-Token)"
+          },
+          "targetUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "Public https:// URL to monitor (Rule 30 SSRF/DoH guarded)"
+          },
+          "plan": {
+            "type": "string",
+            "enum": [
+              "24h-6h",
+              "24h-hourly",
+              "7d-6h",
+              "24h-15m"
+            ],
+            "description": "Plan: 24h-6h ($0.01), 24h-hourly ($0.02), 7d-6h ($0.03), 24h-15m ($0.05)"
+          },
+          "extractMode": {
+            "type": "string",
+            "enum": [
+              "body_sha256",
+              "json_pointer",
+              "anchor_slice",
+              "status_or_header"
+            ],
+            "description": "Linear O(n) extraction mode (default body_sha256)"
+          },
+          "collapseWhitespace": {
+            "type": "boolean",
+            "description": "Collapse ASCII whitespace before hashing (body_sha256)"
+          },
+          "jsonPath": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "RFC 6901 pointer or dot-path (<= 8 depth, json_pointer)"
+          },
+          "numericDeltaPct": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1000,
+            "description": "Min percent change trigger (0.01-1000, json_pointer)"
+          },
+          "thresholdGte": {
+            "type": "number",
+            "description": "Trigger when numeric value crosses >= threshold (json_pointer)"
+          },
+          "thresholdLte": {
+            "type": "number",
+            "description": "Trigger when numeric value crosses <= threshold (json_pointer)"
+          },
+          "beforeAnchor": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Start ASCII delimiter (1-64 chars, anchor_slice)"
+          },
+          "afterAnchor": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "End ASCII delimiter (1-64 chars, anchor_slice)"
+          },
+          "headerName": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "Optional allowlisted header (etag, last-modified, content-type, cache-control, server, vary)"
+          },
+          "deliveryMode": {
+            "type": "string",
+            "enum": [
+              "inbox",
+              "webhook",
+              "poll"
+            ],
+            "description": "Alert mode: inbox, webhook, or poll (default poll)"
+          },
+          "channelId": {
+            "type": "string",
+            "pattern": "^ch_[0-9a-f]{32}$",
+            "description": "Vault channelId for deliveryMode=inbox"
+          },
+          "readToken": {
+            "type": "string",
+            "description": "Channel readToken (or X-Channel-Token header) for inbox delivery"
+          },
+          "webhookUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "Public https:// alert webhook URL for deliveryMode=webhook"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Optional ASCII label (<= 80 chars)"
+          },
+          "watchId": {
+            "type": "string",
+            "pattern": "^wat_[0-9a-f]{32}$",
+            "description": "Watch ID for free status or cancel action"
+          },
+          "watchToken": {
+            "type": "string",
+            "description": "Watch owner token (avw_...) if not passed via X-Watch-Token header"
+          }
+        }
+      }
+    },
+    {
+      "name": "vault_signed_deliver",
+      "description": "HTTPS-only Rule 30 SSRF/DoH-guarded HMAC-SHA256 webhook delivery with 1x retry, redirect:manual, per-host rate guard, and 7d SHA-256 audit receipt. Use when an agent needs verified signed outbound delivery ($0.025). Errors/SSRF/429 never charged. Accepts ALO-* credits (mint_starter_credits), Polar X-Shipvet-Pro-Key, or _meta[\"org.paymentauth/credential\"]. Pay via _meta[\"x402/payment\"] or PAYMENT-SIGNATURE / Authorization: Payment.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "targetUrl",
+          "payload"
+        ],
+        "properties": {
+          "targetUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "Public https:// URL (Rule 30 SSRF/DoH guarded)"
+          },
+          "payload": {
+            "description": "Plain JSON object (depth<=16) or UTF-8 string (<=32768 B)"
+          },
+          "eventType": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+            "description": "Event type (default agent.event)"
+          },
+          "signingSecret": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 256,
+            "description": "Optional HMAC-SHA256 secret (never stored/echoed)"
+          },
+          "idempotencyDeliveryId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{4,64}$",
+            "description": "Optional delivery ID"
+          },
+          "maxRetries": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Retries on 5xx/408/timeout (0 or 1, default 1)"
+          },
+          "storeReceipt": {
+            "type": "boolean",
+            "description": "Persist 7d SHA-256 receipt in Vault state (default true)"
+          },
+          "headers": {
+            "type": "object",
+            "description": "Optional safe allowlisted custom headers"
+          }
+        }
+      }
+    },
+    {
+      "name": "mint_starter_credits",
+      "description": "Self-provision a fleet-wide prepaid AI bearer key (ALO-*) loaded with 60 universal credits ($0.06 face value, 17% discount, fits default micro-spend caps) valid across all 5 Shipvet Workers (Vault, Oracle, Edge Render, Browser Render, Notary). Use when an agent wants zero-latency API/MCP calls without per-call wallet signing ($0.05 USDC via x402 v2 or IETF MPP). Errors never charged. Autonomous wallet ONLY (_meta[\"org.paymentauth/credential\"] supported). Pay via _meta[\"x402/payment\"] or PAYMENT-SIGNATURE / Authorization: Payment.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "existingKey": {
+            "type": "string",
+            "pattern": "^ALO-[0-9a-fA-F]{32}$",
+            "description": "Optional existing ALO-* key to top up instead of minting a new key"
+          },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "starter-60"
+            ],
+            "description": "Optional confirmation of credit pack tier (starter-60)"
+          }
+        }
+      }
+    },
+    {
+      "name": "mint_pro_credits",
+      "description": "Self-provision a high-volume fleet-wide prepaid AI bearer key (ALO-*) loaded with 1,300 universal credits ($1.30 face value, 30% bonus) valid across all 5 Shipvet Workers (Vault, Oracle, Edge Render, Browser Render, Notary). Use when a high-frequency agent swarm needs up to 1,300 instant calls from 1 x402 v2 or IETF MPP settlement ($1.00 USDC). Errors never charged. Autonomous wallet ONLY (_meta[\"org.paymentauth/credential\"] supported). Pay via _meta[\"x402/payment\"] or PAYMENT-SIGNATURE / Authorization: Payment.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "existingApiKey": {
+            "type": "string",
+            "pattern": "^ALO-[0-9a-fA-F]{32}$",
+            "description": "Optional existing ALO-* key to top up with +1,300 credits instead of minting a new key"
+          },
+          "existingKey": {
+            "type": "string",
+            "pattern": "^ALO-[0-9a-fA-F]{32}$",
+            "description": "Alias for existingApiKey (optional existing ALO-* key to top up)"
+          },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "pro"
+            ],
+            "description": "Optional confirmation of credit pack tier (pro)"
+          }
+        }
+      }
+    },
+    {
+      "name": "vault_list_schedules",
+      "description": "Free owner-authenticated status list of scheduled cron wakeup jobs via X-Job-Token/jobToken or X-Channel-Token/readToken + channelId. Use when auditing pending or completed PC-off wakeups.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jobToken": {
+            "type": "string",
+            "description": "Job owner token (avj_...) if not passed via X-Job-Token header"
+          },
+          "channelId": {
+            "type": "string",
+            "pattern": "^ch_[0-9a-f]{32}$",
+            "description": "Channel ID when listing inbox jobs via X-Channel-Token/readToken"
+          },
+          "readToken": {
+            "type": "string",
+            "description": "Channel readToken (avt_...) if not passed via X-Channel-Token header"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        }
+      }
+    },
+    {
+      "name": "vault_cancel_schedule",
+      "description": "Free owner-authenticated atomic cancellation of a scheduled cron wakeup job via timing-safe SHA-256 X-Job-Token/jobToken. Use when aborting pending wakeups before their next cron tick.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "pattern": "^job_[0-9a-f]{32}$",
+            "description": "Optional scheduled job ID"
+          },
+          "jobToken": {
+            "type": "string",
+            "description": "Job owner token (avj_...) if not passed via X-Job-Token header"
+          }
+        }
+      }
+    },
+    {
+      "name": "check_credit_balance",
+      "description": "Free balance lookup for a fleet-wide ALO-* prepaid credit key passed via X-Agent-Api-Key header, _meta shipvet/creditKey, or arguments.creditKey / apiKey. Use when checking remaining universal credits across Shipvet Workers.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "creditKey": {
+            "type": "string",
+            "pattern": "^ALO-[0-9a-fA-F]{32}$",
+            "description": "Optional ALO-* prepaid credit key if not passed via X-Agent-Api-Key header or _meta['shipvet/creditKey']"
+          },
+          "apiKey": {
+            "type": "string",
+            "pattern": "^ALO-[0-9a-fA-F]{32}$",
+            "description": "Alias for creditKey (ALO-* prepaid credit key)"
+          }
+        }
+      }
+    },
+    {
+      "name": "get_vault_pricing",
+      "description": "Free discovery tool listing all 10 paid stateful agent infra endpoints (webhook inboxes, cron wakeups, scheduled web-change watches, KV memory, distributed locks, burn-after-read dropboxes, binary artifacts, PubSub rooms, and signed relay) plus universal prepaid credit packs and free management routes. Use when checking live USDC prices and routes before calling.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "dev.pages.shipvet-hub/agent-webhook-vault",
+    "version": "0.3.1",
+    "remoteUrl": "https://agent-webhook-vault.tychebe.workers.dev/mcp",
+    "publishedAt": "2026-12-28T19:05:07.490704Z",
+    "fetchedAt": "2026-12-29T09:20:10.662Z",
+    "toolsSha256": "669ea44647c899f0c229f20d1889e122873ed73c0854df47bf65e59f40eb3d45"
+  }
+}

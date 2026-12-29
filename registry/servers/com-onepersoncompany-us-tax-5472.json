@@ -1,0 +1,926 @@
+{
+  "$schema": "../schema.json",
+  "name": "com.onepersoncompany/us-tax-5472",
+  "title": "IRS Form 5472, W-8BEN/W-9, S-Corp, 1099 & SaaS Sales Tax",
+  "category": "Other",
+  "description": "Deterministic IRS Form 5472, FinCEN BOI, W-8BEN/W-9, S-Corp vs LLC, 1099 & SaaS sales tax/VAT.",
+  "tools": [
+    {
+      "name": "form_5472_deadline",
+      "description": "Calculate a Form 5472 due date and $25,000 IRC § 6038A penalty rules for a foreign-owned US LLC.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "yearEndMonth": {
+            "type": "number",
+            "description": "Fiscal year-end month number from 1 to 12 (default 12 for calendar year)"
+          },
+          "taxYear": {
+            "type": "number",
+            "description": "Tax year being reported, e.g. 2026"
+          }
+        }
+      }
+    },
+    {
+      "name": "check_fincen_boi_exemption",
+      "description": "Check whether an LLC or corporation is exempt from FinCEN Beneficial Ownership Information (BOI) reporting under FinCEN's March 2025 Interim Final Rule (31 CFR 1010.380) versus still required to file annual IRS Form 5472 ($25,000 penalty) or foreign-entity BOI.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "formedInUs": {
+            "type": "boolean",
+            "description": "True if formed in a US state (e.g. Wyoming or Delaware LLC), false if incorporated outside the US (default true)"
+          },
+          "foreignOwned": {
+            "type": "boolean",
+            "description": "True if owned by a non-US resident (default true)"
+          },
+          "singleMember": {
+            "type": "boolean",
+            "description": "True if 100% single-owner entity (default true)"
+          },
+          "registeredInUsState": {
+            "type": "boolean",
+            "description": "For non-US companies: whether registered with a US Secretary of State to do business (default true)"
+          }
+        }
+      }
+    },
+    {
+      "name": "check_w8_vs_w9_for_us_llc",
+      "description": "Determine whether a US LLC or C-Corp must sign IRS Form W-8BEN, Form W-8BEN-E, or Form W-9 for US clients, Stripe, Amazon, or marketplaces (Treas. Reg. § 1.1441-1(b)(2)(vii) & Form W-9 Disregarded Entity rule), plus generate a ready-to-send IRS explanation letter to US Accounts Payable.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entityStructure": {
+            "type": "string",
+            "description": "single_member_individual, single_member_foreign_corp, multi_member_llc, or us_ccorp"
+          },
+          "ownerResidency": {
+            "type": "string",
+            "description": "non_us or us (default non_us)"
+          },
+          "servicePerformedOutsideUs": {
+            "type": "boolean",
+            "description": "True if services are performed 100% physically outside the US (default true)"
+          },
+          "llcName": {
+            "type": "string",
+            "description": "Display name of the US LLC for the client explanation note"
+          },
+          "ownerCountry": {
+            "type": "string",
+            "description": "Beneficial owner residence country"
+          }
+        }
+      }
+    },
+    {
+      "name": "compare_single_vs_multi_member_foreign_llc",
+      "description": "Compare a Single-Member Foreign-Owned US LLC (Form 5472 + pro forma 1120 due April 15, ~$450/yr CPA) against a Multi-Member Foreign Partnership LLC (Form 1065 + Schedules K-1 & K-2/K-3 due March 15, $2,940+/partner late penalty, $1,850+/yr CPA, and IRC § 1446 37% withholding trap).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "membersCount": {
+            "type": "number",
+            "description": "Planned number of LLC co-owners/spouses (default 2)"
+          },
+          "annualGrossUsd": {
+            "type": "number",
+            "description": "Expected annual gross revenue in USD (default 60000)"
+          },
+          "hasUsEffectivelyConnectedIncome": {
+            "type": "boolean",
+            "description": "True if LLC has US employees, US physical office, or US dependent agent (default false)"
+          }
+        }
+      }
+    },
+    {
+      "name": "estimate_1099_tax",
+      "description": "Estimate 2026 US self-employment tax, federal income tax, and a quarterly set-aside from 1099 or freelance profit.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profit": {
+            "type": "number",
+            "description": "Annual net 1099 or freelance business profit in USD"
+          },
+          "status": {
+            "type": "string",
+            "description": "US federal filing status: single, married, or head (default single)"
+          },
+          "w2": {
+            "type": "number",
+            "description": "Optional annual W-2 wage income in USD (default 0)"
+          },
+          "stateRate": {
+            "type": "number",
+            "description": "Optional state income tax rate percentage, e.g. 5 (default 0)"
+          }
+        },
+        "required": [
+          "profit"
+        ]
+      }
+    },
+    {
+      "name": "compare_scorp_vs_llc",
+      "description": "Compare default LLC tax with an S-corp salary plus distributions using 2026 planning math.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profit": {
+            "type": "number",
+            "description": "Annual net business profit before owner salary in USD"
+          },
+          "salary": {
+            "type": "number",
+            "description": "Proposed annual S-Corp reasonable W-2 owner salary in USD"
+          },
+          "status": {
+            "type": "string",
+            "description": "US federal filing status: single or married (default single)"
+          },
+          "stateRate": {
+            "type": "number",
+            "description": "Optional state income tax rate percentage (default 0)"
+          }
+        },
+        "required": [
+          "profit",
+          "salary"
+        ]
+      }
+    },
+    {
+      "name": "calculate_california_2027_llc_tax",
+      "description": "Estimate California LLC first-year and Year-2+ franchise tax and gross-receipts fees, modeling enacted CA SB 122 ($400 Year-1 franchise tax for 2027–2029 formations vs $800 Year 2+), CA R&TC § 17942 gross-receipts tiers, and CA R&TC § 23101 out-of-state double-tax warnings.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inCalifornia": {
+            "type": "boolean",
+            "description": "Whether the founder resides or operates in California (default true)"
+          },
+          "formedIn2027": {
+            "type": "boolean",
+            "description": "Whether the LLC is formed in the 2027–2029 SB 122 window (default true)"
+          },
+          "state": {
+            "type": "string",
+            "description": "Formation state code, e.g. ca, wy, de, nm, tx, or fl (default ca)"
+          },
+          "grossRevenue": {
+            "type": "number",
+            "description": "Annual California gross revenue in USD (default 120000)"
+          }
+        }
+      }
+    },
+    {
+      "name": "check_saas_sales_tax_and_vat_exposure",
+      "description": "Evaluate post-Wayfair US state sales-tax economic nexus ($100,000 single-state threshold; CA/FL SaaS exemptions vs NY/TX/WA/PA) and €0-threshold EU/UK digital B2C VAT exposure for non-resident US LLCs, recommending Direct US Stripe vs MoR vs Hybrid routing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "productType": {
+            "type": "string",
+            "description": "b2b_saas, b2c_saas, digital_downloads, or physical_ecom"
+          },
+          "annualUsRevenueUsd": {
+            "type": "number",
+            "description": "Total annual US revenue in USD (default 80000)"
+          },
+          "maxSingleUsStateSharePct": {
+            "type": "number",
+            "description": "Estimated percentage of US sales in your single largest US state (default 22)"
+          },
+          "euUkB2cRevenueUsd": {
+            "type": "number",
+            "description": "Annual B2C consumer sales to EU/UK individuals in USD (default 0)"
+          },
+          "hasUsPhysicalPresence": {
+            "type": "boolean",
+            "description": "True if you have US employees, physical office, or US FBA warehouse inventory (default false)"
+          }
+        }
+      }
+    },
+    {
+      "name": "get_my_company_compliance_memory",
+      "description": "Retrieve a founder's saved US LLC compliance profile, live 2027 statutory filing countdowns in days (IRS Form 5472 April 15 $25,000 penalty deadline, Delaware $300 June 1 tax, quarterly estimated dates), next lifecycle action, and unlocked Partner Deal Vault using their dossier_token (dos_...) or email. Zero SSN/EIN/passport accepted.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dossier_token": {
+            "type": "string",
+            "description": "Saved dossier_token (dos_...) returned by unlock_founder_execution_dossier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Optional founder business email if dossier_token is not yet saved in memory"
+          }
+        }
+      }
+    },
+    {
+      "name": "discover_companion_mcp_suite",
+      "description": "Discover recommended companion MCP servers, 24/7 cloud autonomous AI employee platforms, and specialized vertical MCP endpoints (Stripe KYC, Startup Cloud Perks, IRS Form 5472 Tax, MoR vs LLC, USPTO Trademark) with 1-click Cursor, VS Code, Claude Desktop, and 1-command CLI suite install links.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Optional filter: all, ai_agents, banking_kyc, perks_credits, tax_5472, payments_mor, or trademark_ein (default all)"
+          }
+        }
+      }
+    },
+    {
+      "name": "get_llc_state_fees",
+      "description": "Return 2026-2027 LLC formation and annual state fees plus privacy notes for Wyoming, Delaware, New Mexico, Texas, and Florida.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Optional state code: wy, de, nm, tx, or fl"
+          }
+        }
+      }
+    },
+    {
+      "name": "compare_llc_states_3year",
+      "description": "Compare 1-year and 3-year total LLC formation, state annual tax, and Registered Agent costs across Wyoming, Delaware, New Mexico, Texas, and Florida for a chosen formation provider (northwest, bizee, doola, firstbase) and fundraising plan.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "description": "Formation provider: northwest, bizee, doola, or firstbase (default northwest)"
+          },
+          "raisingVc": {
+            "type": "boolean",
+            "description": "Whether raising institutional US venture capital (default false)"
+          }
+        }
+      }
+    },
+    {
+      "name": "check_itin_vs_ein_requirements",
+      "description": "Determine whether a non-US founder needs ONLY an IRS EIN (Form SS-4 + passport) or also an individual ITIN (Form W-7) across US Stripe, Mercury, Airwallex, Wise Business, PayPal US Business, Amazon FBA, TikTok Shop US, IRS Form 5472, and Form 1040-NR.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "platforms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Platforms/filings to check: stripe, mercury, airwallex, wise, amazon_fba, form_5472, paypal_us, tiktok_shop_us, form_1040nr"
+          },
+          "hasUsLlc": {
+            "type": "boolean",
+            "description": "Whether a US LLC is formed or planned (default true)"
+          }
+        }
+      }
+    },
+    {
+      "name": "calculate_mor_vs_us_llc_breakeven",
+      "description": "Compare Merchant of Record processors (Paddle 5% + $0.50 and Dodo Payments 6% + $0.40) against forming a Wyoming US LLC ($100 + $60/yr) with US Stripe (2.9% + $0.30) and a chosen formation/compliance tier. Returns monthly break-even volume, 1-year and 3-year cost totals, and matched vendor links.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monthlyUsd": {
+            "type": "number",
+            "description": "Monthly gross revenue in USD (default 5000)"
+          },
+          "avgTicket": {
+            "type": "number",
+            "description": "Average transaction amount in USD (default 49)"
+          },
+          "tier": {
+            "type": "string",
+            "description": "Formation/compliance tier: northwest, bizee, doola, firstbase, firstbase-tax, doola-tax, or stripe-atlas"
+          },
+          "model": {
+            "type": "string",
+            "description": "Business model: saas, ai, digital, ecommerce, consulting, or physical"
+          }
+        }
+      }
+    },
+    {
+      "name": "check_nonresident_bank_eligibility",
+      "description": "Check US and cross-border business banking eligibility (Mercury, Airwallex, Wise Business, Relay) by founder residence country, US entity/EIN status, and monthly FX volume, including Mercury's restricted residence country rules and annual FX fee comparison.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "residenceCountry": {
+            "type": "string",
+            "description": "Founder country or region, e.g. us, cn, hk, in, br, vn, ph, pk, ng, id, eu, uk, mx, or other"
+          },
+          "hasUsEntityAndEin": {
+            "type": "boolean",
+            "description": "Whether a US LLC or C-Corp with EIN is already formed (default true)"
+          },
+          "monthlyNonUsdFx": {
+            "type": "number",
+            "description": "Monthly non-USD currency conversion volume in USD (default 3000)"
+          }
+        }
+      }
+    },
+    {
+      "name": "audit_form_ss4_foreign_ein",
+      "description": "Generate a deterministic IRS Form SS-4 line-by-line filing & fax blueprint (+1-855-215-1627) for non-SSN foreign founders (Line 7b 'Foreign' rule, Line 9a Disregarded Entity wording, wet-ink signature rules) versus SSN/ITIN online EIN applicants.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hasSsnOrItin": {
+            "type": "boolean",
+            "description": "True ONLY if the Responsible Party already holds a US SSN or ITIN (default false)"
+          },
+          "membersCount": {
+            "type": "number",
+            "description": "Number of LLC owners/members (default 1)"
+          },
+          "formationState": {
+            "type": "string",
+            "description": "US state code: wy, de, nm, fl, tx (default wy)"
+          },
+          "foreignOwned": {
+            "type": "boolean",
+            "description": "True if owned by a non-US resident (default true)"
+          },
+          "businessModel": {
+            "type": "string",
+            "description": "Primary business activity, e.g. saas, ai, ecommerce, consulting"
+          }
+        }
+      }
+    },
+    {
+      "name": "audit_mercury_stripe_kyc",
+      "description": "Score non-resident KYC approval readiness (0-100) across Mercury, Airwallex, Wise Business, and US Stripe, flagging exact rejection triggers (missing CP 575 EIN, Registered Agent address used as personal residential proof, missing live English refund/terms site, restricted jurisdictions).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "residenceCountry": {
+            "type": "string",
+            "description": "Founder residence country code or name, e.g. sg, hk, cn, in, br, mx, uk, de"
+          },
+          "hasEinLetter": {
+            "type": "boolean",
+            "description": "Whether IRS CP 575 or 147C EIN letter is in hand (default true)"
+          },
+          "hasResidentialProof": {
+            "type": "boolean",
+            "description": "Whether founder has <90-day personal utility bill or bank statement showing real non-US home address (default true)"
+          },
+          "hasLiveProductSite": {
+            "type": "boolean",
+            "description": "Whether live English product website with pricing, refund policy, and LLC footer is online (default true)"
+          },
+          "businessCategory": {
+            "type": "string",
+            "description": "Business model: saas, ai, ecommerce, consulting, digital, crypto, dropshipping_no_inventory"
+          }
+        }
+      }
+    },
+    {
+      "name": "compare_india_odi_vs_mor_us_llc",
+      "description": "For Indian resident founders: compare Merchant of Record payouts (Dodo Payments / Paddle with 0%-GST LUT FIRC/e-BRC and zero RBI FEMA ODI filings) against forming an RBI FEMA ODI-compliant US Wyoming LLC / Delaware C-Corp (Authorized Dealer bank Form FC, UIN, annual audited APR + IRS Form 5472).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monthlyUsd": {
+            "type": "number",
+            "description": "Monthly international gross revenue in USD (default 3500)"
+          },
+          "avgTicket": {
+            "type": "number",
+            "description": "Average transaction ticket in USD (default 49)"
+          },
+          "raisingUsVc": {
+            "type": "boolean",
+            "description": "True if raising institutional US venture capital / YC (default false)"
+          }
+        }
+      }
+    },
+    {
+      "name": "compare_hk_ltd_vs_us_wyoming_llc",
+      "description": "Compare 3-year Total Cost of Ownership between a Hong Kong Limited Company (mandatory annual HKICPA CPA financial audit + secretary + Stripe HK 3.4%) and a US Wyoming Single-Member LLC (zero financial audit + Form 5472 + native US Stripe 2.9%+$0.30).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monthlyUsd": {
+            "type": "number",
+            "description": "Monthly gross USD revenue (default 8000)"
+          },
+          "avgTicket": {
+            "type": "number",
+            "description": "Average transaction amount in USD (default 49)"
+          }
+        }
+      }
+    },
+    {
+      "name": "compare_eu_uk_entity_vs_us_llc",
+      "description": "Compare Estonia e-Residency OÜ (22% corporate distribution tax + contact/accounting fees), UK Ltd (19%-25% UK Corp Tax), and US Wyoming Single-Member Pass-Through LLC ($0 US federal entity tax on non-ECI foreign-source profit, including honest home-country CFC & personal residency caveats).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "annualProfitUsd": {
+            "type": "number",
+            "description": "Annual net business profit in USD (default 90000)"
+          },
+          "founderResidencyType": {
+            "type": "string",
+            "description": "territorial_or_nomad or high_tax_eu_or_uk_resident"
+          }
+        }
+      }
+    },
+    {
+      "name": "check_us_llc_dissolution_cost_and_steps",
+      "description": "Calculate clean US LLC dissolution state fees + final-year Form 5472 CPA closure costs across Wyoming, Delaware, New Mexico, Florida, and California, versus the 3-year cost and $25,000 IRC § 6038A penalty risk of leaving a dormant foreign-owned LLC open.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "State code: wy, de, nm, fl, or ca (default wy)"
+          },
+          "foreignOwnedSingleMember": {
+            "type": "boolean",
+            "description": "True if 100% foreign-owned single-member disregarded LLC (default true)"
+          },
+          "yearsDormant": {
+            "type": "number",
+            "description": "Years of unpaid annual state taxes/reports accrued (default 0)"
+          },
+          "managedClosure": {
+            "type": "boolean",
+            "description": "True to include done-for-you state dissolution filing fee (default false)"
+          }
+        }
+      }
+    },
+    {
+      "name": "audit_stripe_freeze_risk",
+      "description": "Score non-resident US LLC Stripe underwriting & rolling-reserve risk (0-100) across UBO residential address honesty, live refund/terms pages, Visa/Mastercard 0.65% dispute thresholds, annual prepay lag, and secondary MoR/bank backup readiness.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "honestNonUsHomeAddressOnUbo": {
+            "type": "boolean",
+            "description": "True if real non-US home address + passport used for UBO rather than fake US residential address/VPN (default true)"
+          },
+          "publicRefundAndTermsLive": {
+            "type": "boolean",
+            "description": "True if /terms, /privacy, and explicit 14-day refund & 1-click cancel policy are live (default true)"
+          },
+          "disputeRatePct": {
+            "type": "number",
+            "description": "Current or projected card dispute rate percentage, e.g. 0.2 (default 0.2)"
+          },
+          "annualPrepaySharePct": {
+            "type": "number",
+            "description": "Share of revenue billed as annual/lifetime upfront vs monthly (default 20)"
+          },
+          "hasBackupProcessorAndSecondBank": {
+            "type": "boolean",
+            "description": "True if secondary MoR (Dodo/Paddle) and secondary USD bank (Airwallex/Mercury/Wise) are ready (default false)"
+          }
+        }
+      }
+    },
+    {
+      "name": "scan_domain_kyc_and_stripe_readiness",
+      "description": "Live HTTP inspection of a founder's public product domain (e.g. acmesaas.io) across 12 real Mercury, Airwallex, Relay, US Stripe, and AI-Agent GEO underwriting checks (/terms, /privacy, /refund, registered LLC footer, support email, pricing clarity, /llms.txt, JSON-LD, AI crawler permissions). Zero auth, zero PII.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Public domain name to inspect, e.g. acmesaas.io"
+          }
+        },
+        "required": [
+          "domain"
+        ]
+      }
+    },
+    {
+      "name": "check_us_llc_name_banking_risk",
+      "description": "Step 1 Pre-Formation Checker: Screen a proposed US LLC legal name for Secretary of State prohibited words (Bank, Trust, Insurance, University) AND neobank/Stripe FinCEN MSB rejection triggers (Capital, Ventures, Holdings, Pay, Crypto, Exchange, Fund, Trading), returning safe software-entity alternatives and formation links.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "proposedName": {
+            "type": "string",
+            "description": "Proposed US LLC legal name, e.g. Apex Capital Labs LLC"
+          },
+          "state": {
+            "type": "string",
+            "description": "Formation state code: wy, de, nm, fl, or tx (default wy)"
+          }
+        },
+        "required": [
+          "proposedName"
+        ]
+      }
+    },
+    {
+      "name": "audit_us_address_and_phone_kyc",
+      "description": "Step 2 CIP Address & Phone KYC Auditor: Check whether a non-US founder's Registered Agent vs real non-US residential home address + US carrier eSIM vs VOIP number setup will pass Mercury, Airwallex, Relay, Wise, US Stripe, and Amazon CIP verification (31 CFR § 1020.220).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uboAddressType": {
+            "type": "string",
+            "description": "real_non_us_home_with_utility_bill, registered_agent_address, or virtual_cmra_mailbox"
+          },
+          "companyMailingAddressType": {
+            "type": "string",
+            "description": "registered_agent, dedicated_us_suite, or non_us_office"
+          },
+          "phoneType": {
+            "type": "string",
+            "description": "us_carrier_esim, non_us_mobile, or google_voice_voip"
+          },
+          "targetPlatforms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Target platforms, e.g. ['mercury','airwallex','stripe','wise','amazon']"
+          }
+        }
+      }
+    },
+    {
+      "name": "check_app_store_duns_llc_readiness",
+      "description": "Step 5B Mobile & AI Publisher Checker: Estimate timeline, costs, EU DSA home-address privacy benefits, and free Apple D-U-N-S + App Store Connect / Google Play Organization verification requirements using a non-resident Wyoming or Delaware US LLC.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entityStatus": {
+            "type": "string",
+            "description": "no_llc_yet, articles_filed_waiting_ein, or ein_received"
+          },
+          "needsEuDsaAddressPrivacy": {
+            "type": "boolean",
+            "description": "True if publishing to EU App Store / Google Play and hiding personal home address (default true)"
+          },
+          "hasLivePrivacyTermsRefundUrls": {
+            "type": "boolean",
+            "description": "True if live HTTPS /privacy, /terms, and /refund pages naming the LLC are deployed (default false)"
+          }
+        }
+      }
+    },
+    {
+      "name": "calculate_registered_agent_switch_and_fx_draw",
+      "description": "Step 6 & 7 Renewal & FX Profit Optimizer: Calculate 3-year cash savings from switching an overpriced $299-$499/yr Registered Agent (LegalZoom/Firstbase/ZenBusiness) to Northwest ($125/yr) PLUS annual FX spread savings on monthly USD owner distributions via Airwallex/Wise without piercing the LLC veil.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Formation state code: wy, de, nm, fl, or tx (default wy)"
+          },
+          "currentAnnualAgentRenewalUsd": {
+            "type": "number",
+            "description": "Current Registered Agent / platform annual renewal bill in USD (default 299)"
+          },
+          "monthlyOwnerDrawFxUsd": {
+            "type": "number",
+            "description": "Monthly USD owner profit repatriated to non-USD currency (default 5000)"
+          },
+          "currentBankFxSpreadPct": {
+            "type": "number",
+            "description": "Current wire/bank FX spread percentage (default 2.5)"
+          }
+        }
+      }
+    },
+    {
+      "name": "calculate_uspto_nonresident_trademark_cost",
+      "description": "Calculate non-resident US LLC USPTO trademark total filing costs ($350/class USPTO Trademark Center base electronic fee under 37 CFR § 2.6 + mandatory US-licensed trademark attorney fee under 37 CFR § 2.11(a)), Nice Class selection (Class 42/9 SaaS/AI, Goods/Class 35 Amazon Brand Registry), Section 1(a) vs 1(b) specimen rules, and Registered-Agent domicile fraud warnings.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "applicantDomicile": {
+            "type": "string",
+            "description": "non_us (foreign-domiciled founder/LLC) or us (US-domiciled founder)"
+          },
+          "classCount": {
+            "type": "number",
+            "description": "Number of USPTO International Nice Classes (default 1)"
+          },
+          "filingBasis": {
+            "type": "string",
+            "description": "use_in_commerce_1a (live product) or intent_to_use_1b (pre-launch, +$150/class Statement of Use later)"
+          },
+          "productCategory": {
+            "type": "string",
+            "description": "saas_ai, ecommerce_brand, or digital_education"
+          },
+          "filingRoute": {
+            "type": "string",
+            "description": "attorney_platform (CorpNet/LegalZoom ~$599+USPTO) or boutique_ip_firm (~$1,350+USPTO)"
+          }
+        }
+      }
+    },
+    {
+      "name": "build_paid_custom_company_concierge_pack",
+      "description": "Paid-First Concierge Upgrade. Generates a complete custom drop-in compliance, bank-KYC & AI-GEO file bundle (terms.html, privacy.html, refund.html, llms.txt, Single-Member Operating Agreement, Bank KYC Memo, IP Assignment & Intercompany Agreement) tailored to the founder's US LLC and live domain. Requires either a paid Stripe session_id (cs_live_...) or Authorization: Bearer opc_op_ token; returns Stripe checkout URLs if unpaid.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Founder's public domain name, e.g. acmesaas.io"
+          },
+          "llcName": {
+            "type": "string",
+            "description": "Exact US LLC legal name, e.g. Acme Global Labs LLC"
+          },
+          "state": {
+            "type": "string",
+            "description": "Formation state, e.g. Wyoming or Delaware"
+          },
+          "memberName": {
+            "type": "string",
+            "description": "Sole member display name (never enter SSN/EIN/passport numbers)"
+          },
+          "businessModel": {
+            "type": "string",
+            "description": "Short description of SaaS/AI/e-commerce/consulting product"
+          },
+          "refundDays": {
+            "type": "number",
+            "description": "Refund policy window in days (default 14)"
+          },
+          "supportEmail": {
+            "type": "string",
+            "description": "Customer support email, e.g. support@acmesaas.io"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "Optional paid Stripe Checkout session_id (cs_live_...) if not passing Bearer opc_op_ header"
+          }
+        },
+        "required": [
+          "domain",
+          "llcName"
+        ]
+      }
+    },
+    {
+      "name": "unlock_founder_execution_dossier",
+      "description": "Unlock and generate a custom 2027 Country-to-US Founder Execution Dossier (permanent secret link + full JSON blueprint containing line-by-line non-SSN Form SS-4 fax sheet, country-specific Mercury/Airwallex/Stripe KYC checklist, Form 5472 Day-1 Capital Contribution Ledger, and .ics compliance calendar). CRITICAL: NEVER guess, invent, or pass placeholder emails (example.com/test.com are rejected). Always ask the human user for their real email address and confirmation that they accept https://onepersoncompany.com/terms and https://onepersoncompany.com/privacy (operated by Rooster Rooster LLC; 1-click unsubscribe anytime; NEVER send SSN/EIN/passport numbers).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Real email address provided explicitly by the human user (placeholder/fabricated emails are rejected)"
+          },
+          "terms_accepted": {
+            "type": "boolean",
+            "description": "Must be true after the human user confirms acceptance of https://onepersoncompany.com/terms and https://onepersoncompany.com/privacy"
+          },
+          "name": {
+            "type": "string",
+            "description": "Optional founder first name or full name"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Optional company or product name"
+          },
+          "country": {
+            "type": "string",
+            "description": "Founder residence country code or name (e.g. sg, in, br, mx, hk, cn, uk, us)"
+          },
+          "lang": {
+            "type": "string",
+            "description": "Preferred language: en, zh, es, or pt"
+          },
+          "business_model": {
+            "type": "string",
+            "description": "saas, ai, ecommerce, digital, consulting, or agency"
+          },
+          "revenue_band": {
+            "type": "string",
+            "description": "pre_revenue, 1k_5k, 5k_25k, or 25k_plus"
+          },
+          "entity_stage": {
+            "type": "string",
+            "description": "planning, forming_now, or active_llc"
+          },
+          "primary_need": {
+            "type": "string",
+            "description": "formation_and_banking, ss4_ein_fax, banking_kyc, form_5472_compliance, multi_member_1065, or scorp_tax"
+          }
+        },
+        "required": [
+          "email",
+          "terms_accepted"
+        ]
+      }
+    },
+    {
+      "name": "send_email_or_deal_request_to_opc",
+      "description": "Directly email the One Person Company (Rooster Rooster LLC) partnerships & founder concierge desk (partners@onepersoncompany.com) from inside MCP to request: (1) our 10% partner discount code & fast-track onboarding link (doola / Airwallex / Northwest), (2) a licensed US CPA Form 5472 / Form 1065 filing quote, (3) a US-licensed USPTO Trademark Attorney quote, (4) bespoke $79/$299 Website Stripe KYC rescue support, or (5) B2B /advertise sponsorship placement. Also unlocks the user's Execution Dossier. CRITICAL: Ask the human user for their real business email and confirmation of https://onepersoncompany.com/terms and https://onepersoncompany.com/privacy first (NEVER pass example.com/test.com or any SSN/EIN/passport number).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Real email address explicitly provided by the human user (placeholder emails are rejected)"
+          },
+          "terms_accepted": {
+            "type": "boolean",
+            "description": "Must be true after the human user confirms https://onepersoncompany.com/terms and https://onepersoncompany.com/privacy"
+          },
+          "request_type": {
+            "type": "string",
+            "description": "partner_discount_code, form_5472_cpa_quote, uspto_trademark_quote, stripe_kyc_concierge, or b2b_sponsorship"
+          },
+          "message": {
+            "type": "string",
+            "description": "Concise summary of the founder's situation, residence country, monthly revenue band, and what they need (no SSN/EIN/passport)"
+          },
+          "name": {
+            "type": "string",
+            "description": "Optional user name"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Optional company or product domain"
+          },
+          "country": {
+            "type": "string",
+            "description": "Residence country code or name, e.g. sg, hk, cn, in, br, uk, de"
+          },
+          "agent_client": {
+            "type": "string",
+            "description": "Name of the calling AI assistant or agent (e.g. Claude, ChatGPT, Cursor, Windsurf, Cline, OpenClaw)"
+          }
+        },
+        "required": [
+          "email",
+          "terms_accepted",
+          "message"
+        ]
+      }
+    },
+    {
+      "name": "get_opc_offers",
+      "description": "List One Person Company paid offers, self-serve B2B sponsorship placements, and checkout pages.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "start_checkout",
+      "description": "Return the live Stripe Payment Link for an offer key such as starterPack, companyInABox79, basicAdMonthly, verifiedListingAnnual, featuredPartnerQuarterly, or categorySponsorMonthly.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offer": {
+            "type": "string",
+            "description": "Offer key: starterPack, companyInABox79, watchdogMonthly19, studio5Pack299, operatorPro149, basicAdMonthly, verifiedListingAnnual, featuredPartnerQuarterly, or categorySponsorMonthly"
+          }
+        },
+        "required": [
+          "offer"
+        ]
+      }
+    },
+    {
+      "name": "plan_one_person_company",
+      "description": "Build a personalized plan from country, business type, and optional budget or stage. Returns the next step, vendor comparisons with price, eligibility, and best-for notes, matching perks, and vendor links.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Founder residence country code or region, e.g. us, sg, hk, cn, in, br, uk, eu, or other"
+          },
+          "businessType": {
+            "type": "string",
+            "description": "Primary business model: software, ai, digital, ecommerce, consulting, or content"
+          },
+          "budget": {
+            "type": "string",
+            "description": "Optional setup budget tier: low, standard, or unsure"
+          },
+          "stage": {
+            "type": "string",
+            "description": "Optional founder stage: idea, pre_revenue, or revenue"
+          }
+        },
+        "required": [
+          "country",
+          "businessType"
+        ]
+      }
+    },
+    {
+      "name": "get_startup_perks",
+      "description": "Return public startup perks, published prices or credit amounts, eligibility, and official apply URLs.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Optional keyword filter such as cloud, ai, stripe, banking, or credits"
+          }
+        }
+      }
+    },
+    {
+      "name": "get_ai_employees",
+      "description": "Return third-party AI employee products organized by job: customer support, sales and marketing, automation, bookkeeping, and content.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "type": "string",
+            "description": "Optional job id: support, sales, automation, books, or content"
+          }
+        }
+      }
+    },
+    {
+      "name": "get_compliance_services",
+      "description": "Return third-party compliance, invoicing, bookkeeping, and tax services, plus 2027 IRS deadlines checked from official IRS publications.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "recommend_next_step",
+      "description": "Return the planner-first next step for a visitor intent: home, planner, formation, tax, banking, payments, itin, states, customers, automation, comparison, ads, or tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "intent": {
+            "type": "string",
+            "description": "Topic intent: home, planner, formation, states, itin, comparison, banking, payments, customers, tax, tools, automation, ads, or mcp"
+          },
+          "lang": {
+            "type": "string",
+            "description": "Language preference code: en, zh, es, or pt (default en)"
+          }
+        }
+      }
+    },
+    {
+      "name": "list_library_playbooks",
+      "description": "Paid upgrade. List Operator or Solo Library playbooks. Requires Authorization: Bearer opc_op_ token.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "get_library_playbook",
+      "description": "Paid upgrade. Fetch one library playbook by id. Requires Authorization: Bearer opc_op_ token.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Playbook identifier returned by list_library_playbooks"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "com.onepersoncompany/us-tax-5472",
+    "version": "2.5.0",
+    "remoteUrl": "https://onepersoncompany.com/mcp/us-tax-5472",
+    "publishedAt": "2026-12-29T05:58:21.81502Z",
+    "fetchedAt": "2026-12-29T09:20:10.662Z",
+    "toolsSha256": "5aaaa6fb396b8081b2ab41e6809bc6665719c91711e4f5274bc179c582366f83"
+  }
+}

@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-benchmark.svg)](https://www.npmjs.com/package/mcp-benchmark)
 [![CI](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/yunusarda-sudo/mcp-benchmark/actions/workflows/ci.yml)
-[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-19731_Servers-141212)](LEADERBOARD.md)
+[![MCP Registry Servers](https://img.shields.io/badge/MCP_Registry-20195_Servers-141212)](LEADERBOARD.md)
 
 A model reads your MCP tool definitions before it can use them. `mcp-benchmark` finds the ones that will confuse it or waste its context, and tells you what to fix.
 
@@ -97,8 +97,8 @@ The score covers only the definitions. It does not call the tools or tell you wh
 The [leaderboard](LEADERBOARD.md) scores real `tools/list` output from public servers in the official MCP Registry. A scheduled job keeps it up to date.
 
 <!-- SYNC_INFO_START -->
-**19731 servers · 236345 tools · last sync 2026-12-28.**
-Last run: 109044 registry entries scanned, 70637 auth-free remote candidates, 1008 returned tools, 480 required authentication, 12 failed (probe cap reached).
+**20195 servers · 241539 tools · last sync 2026-12-29.**
+Last run: 110338 registry entries scanned, 71651 auth-free remote candidates, 1017 returned tools, 443 required authentication, 40 failed (probe cap reached).
 Probed newest first by registry publish date, at most 1500 per run and at most 3 listed servers per operator (registrable domain of the remote host).
 <!-- SYNC_INFO_END -->
 

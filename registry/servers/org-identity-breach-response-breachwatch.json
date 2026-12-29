@@ -3,7 +3,7 @@
   "name": "org.identity-breach-response/breachwatch",
   "title": "BreachWatch",
   "category": "Security & Identity",
-  "description": "Keyless MSP prospect risk dossier & BEC spoofing MCP (15 free/day) + Ed25519 signed receipts.",
+  "description": "MSP Prospect Risk Dossier for BEC spoofing, NIS2 evidence and DMARC enforcement. Keyless trial.",
   "repository": "https://github.com/Open-Agent-Utilities/breachwatch-api",
   "tools": [
     {
@@ -45,7 +45,7 @@
     },
     {
       "name": "bw_verify_receipt",
-      "description": "Cryptographically verify a BreachWatch Ed25519 signed_receipt object against the published issuer key (returns explicit issuer_key_pinned flag).",
+      "description": "Cryptographically verify a BreachWatch Ed25519 signed_receipt object against the published issuer key and optionally check the SHA-256 of either a dossier or a payload.",
       "inputSchema": {
         "type": "object",
         "required": [
@@ -56,8 +56,70 @@
           "receipt": {
             "type": "object"
           },
+          "dossier": {
+            "type": "object",
+            "description": "Original dossier, optionally including signed_receipt. Omit payload."
+          },
+          "payload": {
+            "description": "Original JSON value, including null. Omit dossier."
+          },
           "public_key_b64": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expected_kind": {
+            "type": "string",
+            "enum": [
+              "dmarc_enforcement_cert",
+              "dns_cutover",
+              "incident_posture",
+              "msp_dossier",
+              "nis2_annex_672",
+              "spoofability_daily_root",
+              "spoofability_snapshot"
+            ],
+            "description": "Optional. The receipt must be of this kind. Check receipt_kind before reading any other field."
+          }
+        }
+      }
+    },
+    {
+      "name": "bw_spoofability_history",
+      "description": "Read up to 365 daily mail DNS snapshots with signed receipts and available Merkle proofs. Requires a Bearer key.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "domain"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "domain": {
             "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "bw_certify_incident",
+      "description": "Sign the archived mail posture or absence of a record for a UTC date. Optional live DNS is reported separately. Requires a Bearer key.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "domain",
+          "incident_date"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "domain": {
+            "type": "string"
+          },
+          "incident_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "include_current": {
+            "type": "boolean",
+            "default": false
           }
         }
       }
@@ -92,12 +154,15 @@
         "type": "object",
         "required": [
           "name",
-          "type"
+          "type",
+          "expected"
         ],
         "additionalProperties": false,
         "properties": {
           "name": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 254,
+            "description": "Exact DNS owner, including labels such as _dmarc."
           },
           "type": {
             "type": "string",
@@ -110,7 +175,32 @@
             ]
           },
           "expected": {
-            "type": "string"
+            "description": "TXT text, MX priority and exchange, CNAME immediate target (up to 254 characters), A IPv4 literal, or AAAA IPv6 literal.",
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024
+              },
+              {
+                "type": "object",
+                "required": [
+                  "priority",
+                  "exchange"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "priority": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "exchange": {
+                    "type": "string",
+                    "maxLength": 254
+                  }
+                }
+              }
+            ]
           }
         }
       }
@@ -120,8 +210,19 @@
       "description": "Run a fast synthetic DNS/DMARC cutover verification demo. Uses zero monthly quota.",
       "inputSchema": {
         "type": "object",
-        "properties": {},
-        "additionalProperties": false
+        "additionalProperties": false,
+        "properties": {
+          "scenario": {
+            "type": "string",
+            "enum": [
+              "dns_match",
+              "dns_mismatch",
+              "dmarc_comparable",
+              "dmarc_inconclusive"
+            ],
+            "default": "dns_match"
+          }
+        }
       }
     },
     {
@@ -140,7 +241,7 @@
     },
     {
       "name": "bw_msp_clients",
-      "description": "Add, list, delete, or run drift checks against saved MSP client domains under your API key.",
+      "description": "Add, list, delete, or run drift checks against saved MSP client domains under your API key, or read one client domain's dated, chained check history (action history).",
       "inputSchema": {
         "type": "object",
         "required": [
@@ -154,19 +255,180 @@
               "list",
               "add",
               "delete",
-              "check"
+              "check",
+              "history"
             ]
           },
           "domain": {
             "type": "string",
-            "description": "Client domain (required for add and delete)."
+            "description": "Client domain (required for add, delete and history)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "history only: rows per page, default 50."
+          },
+          "before_id": {
+            "type": "integer",
+            "description": "history only: return rows older than this row id."
+          },
+          "include": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "snapshot"
+            ],
+            "description": "history only: snapshot adds each stored snapshot and its signed receipt."
           }
         }
       }
     },
     {
+      "name": "bw_nis2_annex_672",
+      "description": "Build a signed bilingual (EN/LT) evidence annex for Commission Implementing Regulation (EU) 2024/2690 Annex 6.7.2(k) and the DNS part of 6.7.2(l), with 13 clauses per domain (9 read from public DNS, 3 that need your own evidence, 1 out of scope), an implementation plan and the dated check timeline. Annex 6.7.2(k) and the DNS part of 6.7.2(l) only: CAA, MX hygiene and DNSSEC. Internet routing security and routing hygiene (BGP, RPKI) are not checked. This is technical evidence from public DNS, not a full NIS2 compliance assessment and not legal advice. Plain domains are treated as client domains and are benchmarked, not evidence for the client. Requires a Bearer API key; one call uses one unit.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "domains": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 25,
+            "items": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "description": "A client domain, benchmarked in supply-chain context."
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "domain"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "domain": {
+                      "type": "string"
+                    },
+                    "subject_role": {
+                      "type": "string",
+                      "enum": [
+                        "msp_own_domain",
+                        "client_domain"
+                      ],
+                      "default": "client_domain"
+                    },
+                    "dkim_selectors": {
+                      "type": "array",
+                      "maxItems": 3,
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9._-]{1,63}$"
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "description": "Up to 25 domains (your plan's monitored-client limit applies). At most 5 may be msp_own_domain."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "explicit",
+              "msp_clients"
+            ],
+            "description": "msp_clients uses your saved client domains instead of domains."
+          },
+          "lang": {
+            "type": "string",
+            "enum": [
+              "en",
+              "lt"
+            ],
+            "default": "en"
+          },
+          "msp_name": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Shown as supplied; BreachWatch does not verify it."
+          },
+          "record": {
+            "type": "boolean",
+            "default": false,
+            "description": "Record completed checks. Every domain must already be monitored by this direct key. Each domain reports recording_status."
+          },
+          "history_limit": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "default": 24
+          }
+        }
+      }
+    },
+    {
+      "name": "bw_dmarc_enforcement_cert",
+      "description": "Check effective reject at 100 percent with testing mode off across authoritative and public DNS. Supply one to three aggregate XML pairs or an owned rua_token. Requires a Bearer key. Only signed enforcement_verified uses one unit. Optional RFC 3161 timestamp sends only the receipt digest.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "domain"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "domain": {
+            "type": "string",
+            "maxLength": 254
+          },
+          "cutover_utc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "include_tsa": {
+            "type": "boolean",
+            "default": false
+          },
+          "rua_token": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{24}$"
+          },
+          "pairs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "before_xml",
+                "after_xml"
+              ],
+              "properties": {
+                "before_xml": {
+                  "type": "string",
+                  "maxLength": 131072
+                },
+                "after_xml": {
+                  "type": "string",
+                  "maxLength": 131072
+                }
+              }
+            }
+          }
+        },
+        "not": {
+          "required": [
+            "pairs",
+            "rua_token"
+          ]
+        }
+      }
+    },
+    {
       "name": "bw_account_status",
-      "description": "Return your BreachWatch plan tier, remaining monthly dossiers, monitored client limit, white-label PDF mode, and upgrade links. Requires a verified Bearer API key and uses zero quota.",
+      "description": "Return your BreachWatch plan tier, remaining monthly dossiers, monitored client limit, white-label PDF mode, upgrade links, and the Stripe billing portal endpoint (POST /v1/billing/portal). Requires a verified Bearer API key and uses zero quota.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -178,10 +440,10 @@
     "type": "registry",
     "registry": "registry.modelcontextprotocol.io",
     "name": "org.identity-breach-response/breachwatch",
-    "version": "2.0.0",
+    "version": "2.0.1",
     "remoteUrl": "https://identity-breach-response.org/mcp",
-    "publishedAt": "2026-12-20T08:59:30.162607Z",
-    "fetchedAt": "2026-12-21T08:40:30.815Z",
-    "toolsSha256": "f1be410e14aa9eaf030f8a4a1e93b29c0b2121dac16ff11a297a53ce3ba14136"
+    "publishedAt": "2026-12-28T14:09:46.853557Z",
+    "fetchedAt": "2026-12-29T09:20:10.662Z",
+    "toolsSha256": "5179bd24a41a6587c7b2c9c34fde47a439e0e3514855154fc912e07ce82f3aa7"
   }
 }
