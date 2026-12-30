@@ -126,6 +126,18 @@ test('the tabs support mouse switching and keyboard focus/navigation', async ({ 
   await expect(page.locator('#tab-rules-content')).toBeHidden();
 });
 
+test('the leaderboard loads the registry data and finds servers by tool name', async ({ page }) => {
+  await page.getByRole('tab', { name: /^Leaderboard/ }).click();
+  const rows = page.locator('#leaderboard-body tr');
+  await expect(rows).toHaveCount(2);
+  await expect(page.locator('#leaderboard-summary')).toContainText('Snapshot of 2026-01-02');
+
+  await page.getByRole('textbox', { name: 'Search servers and tools' }).fill('plan_route');
+  await expect(rows).toHaveCount(1);
+  await rows.getByRole('button', { name: 'Route Server', exact: true }).click();
+  await expect(page.locator('#modal-tools-list')).toContainText('plan_route');
+});
+
 test.describe('390px viewport', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
