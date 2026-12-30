@@ -513,7 +513,7 @@
     });
 
     // --- registry loader (run by test/site-assets.test.js) ---
-    // ecosystem-data.js is about 28 MB: request it once, on first use; a failure can be retried.
+    // ecosystem-data.js is about 30 MB: request it once, on first use; a failure can be retried.
     function createRegistryLoader(doc, win) {
       let pending = null;
       return function loadRegistry() {

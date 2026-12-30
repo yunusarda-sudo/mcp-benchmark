@@ -116,12 +116,25 @@ npm run discover
 node dist/cli.js --file examples/sample-mcp-tools.json
 ```
 
+### Registry data for the site
+
+`docs/ecosystem-data.js` holds the leaderboard data of the web page. It is
+generated from `registry/servers` when the site is deployed and is not
+committed. To see the leaderboard when you open the site locally, generate it:
+
+```bash
+npm run build && npm run generate-ecosystem
+```
+
+This also refreshes the generated parts of `README.md` and `LEADERBOARD.md`.
+Leave those two out of your commit; the daily sync updates them.
+
 ### Browser tests (optional locally)
 
 The static site has a separate Chromium suite for the auditor's user flows,
 including a narrow viewport and keyboard tab navigation. It serves the
-checked-in `docs/` assets on localhost and blocks requests to external
-origins. No model calls or API keys are required.
+checked-in `docs/` assets on localhost, with a small fixture for the registry
+data, and blocks requests to external origins. No model calls or API keys are required.
 
 After installing dependencies, run:
 
