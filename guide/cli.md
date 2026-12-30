@@ -69,6 +69,7 @@ $ npx mcp-benchmark -f examples/sample-mcp-tools.json --fix
 
 | Option | Description |
 | :--- | :--- |
+| `-v, --version` | Print the package version. |
 | `-f, --file <path>` | Lint a JSON file of tool definitions. |
 | `--cmd <command>` | Start a local MCP server over stdio and benchmark its `tools/list`. Reports name it by the executable, plus the script or package for a known launcher (`npx @scope/server …`). |
 | `-u, --url <endpoint>` | Connect to a remote MCP server over Streamable HTTP. Falls back to legacy HTTP+SSE if the endpoint rejects it. User name, password, query and fragment are left out of output and reports. |

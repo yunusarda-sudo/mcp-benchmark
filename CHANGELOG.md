@@ -4,6 +4,10 @@ Notable changes to `mcp-benchmark`. The format is based on [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Added
+
+- `--version` and `-v` print the package version.
+
 ## [1.5.0] - 2026-12-28
 
 ### Added
