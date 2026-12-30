@@ -41,6 +41,50 @@ test('--version and -v print only the package version', () => {
   }
 });
 
+for (const [format, wrap] of [
+  ['bare array', tools => tools],
+  ['tools object', tools => ({ tools, version: 3, metadata: { source: 'local' } })],
+  ['JSON-RPC response', tools => ({
+    jsonrpc: '2.0', id: 7, trace: 'abc', result: { tools, _meta: { count: 1 }, nextCursor: null },
+  })],
+]) {
+  test(`--fix --write preserves a ${format}`, (t) => {
+    const file = path.join(workspace(t), 'tools.json');
+    const tool = { name: 'ping', description: 'Check server availability.' };
+    writeFileSync(file, JSON.stringify(wrap([tool])));
+
+    const result = run(['-f', file, '--fix', '--write']);
+    assert.equal(result.status, 0, result.stderr);
+    const fixed = { ...tool, inputSchema: { type: 'object', properties: {} } };
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), wrap([fixed]));
+  });
+}
+
+test('--fix --write preserves metadata at an explicit path and leaves the input untouched', (t) => {
+  const dir = workspace(t);
+  const file = path.join(dir, 'tools.json');
+  const output = path.join(dir, 'fixed.json');
+  const original = JSON.stringify({ tools: [{ name: 'ping' }], version: 1 });
+  writeFileSync(file, original);
+
+  const result = run(['-f', file, '--fix', '--write', output]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(file, 'utf8'), original);
+  assert.deepEqual(JSON.parse(readFileSync(output, 'utf8')), {
+    tools: [{ name: 'ping', inputSchema: { type: 'object', properties: {} } }], version: 1,
+  });
+});
+
+test('--fix --write leaves malformed and incomplete exports untouched', (t) => {
+  const file = path.join(workspace(t), 'tools.json');
+  for (const input of ['{', '{"tools":[null]}', '{"jsonrpc":"2.0","result":{"tools":[],"nextCursor":"more"}}']) {
+    writeFileSync(file, input);
+    const result = run(['-f', file, '--fix', '--write']);
+    assert.equal(result.status, 1);
+    assert.equal(readFileSync(file, 'utf8'), input);
+  }
+});
+
 test('reports the same tool scores from a bare array, tools object, and JSON-RPC result', (t) => {
   const dir = workspace(t);
   const exports = [sampleTools, { tools: sampleTools }, { jsonrpc: '2.0', id: 1, result: { tools: sampleTools } }];

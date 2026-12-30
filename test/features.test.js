@@ -200,8 +200,8 @@ test('cli --file with --fix and --write cleans file on disk and --sarif exports 
     const sarifContent = JSON.parse(fs.readFileSync(sarifFile, 'utf8'));
     assert.equal(sarifContent.version, '2.1.0');
 
-    const updatedToolsContent = JSON.parse(fs.readFileSync(testFile, 'utf8'));
-    const updatedTools = updatedToolsContent.tools;
+    const updatedTools = JSON.parse(fs.readFileSync(testFile, 'utf8'));
+    assert.ok(Array.isArray(updatedTools));
     assert.equal(updatedTools[0].description, 'Read files.');
     assert.equal(updatedTools[0].inputSchema.type, 'object');
     assert.equal(updatedTools[0].inputSchema.required, undefined);
