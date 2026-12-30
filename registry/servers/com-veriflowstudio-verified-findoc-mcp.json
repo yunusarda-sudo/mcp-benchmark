@@ -6,8 +6,8 @@
   "description": "Zero-retention bank statement & invoice parser with cent-level balance math audit & QBO/OFX export.",
   "tools": [
     {
-      "name": "parse_and_verify_financial_document",
-      "description": "Deterministically parse bank statement, credit card statement, or invoice text into integer-cent transactions and run mathematical balance verification (starting + credits - debits == ending balance & running-balance chain check) with zero LLM hallucination and zero data retention. Authenticate Pro tiers via HTTP Authorization Bearer header.",
+      "name": "parse_financial_document",
+      "description": "Parse raw unstructured plain text from a single digital PDF bank statement, credit card bill, or B2B vendor invoice into normalized integer-cent JSON transactions, declared opening/closing totals, invoice tax/discount metadata, and a balance reconciliation proof. When to use: Choose this tool when starting from raw single-document text and you need structured JSON records; use verify_statement_balance_math instead when transactions are already extracted into a JSON array, merge_statement_batches when consolidating 2 to 24 monthly statements across periods, or export_accounting_ledger when you directly need a formatted .QBO, .OFX, CSV, or TSV file string. Behavior & parameters: Free to call without authentication in ephemeral RAM (zero data retention, zero LLM tokens). defaultCurrency acts only as a fallback when no currency symbol or ISO code is detected in statementText (zero-decimal currencies like JPY parse without cent scaling), and accountId populates accountNumberMasked when redacted. Unauthenticated calls return up to 15 preview rows (truncatedForFreePreview: true if longer) while auditing balance math across all detected rows; pass an HTTP Authorization Bearer key for unlimited rows. Balance mismatches never throw errors (isError: false); they set document.mathCheck.verified to false with the exact integer-cent discrepancyCents.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -17,34 +17,155 @@
         "properties": {
           "statementText": {
             "type": "string",
-            "description": "Extracted plain text from a digital PDF bank statement, credit card bill, or B2B invoice (including line items and optional opening/closing balance lines)."
+            "minLength": 1,
+            "description": "Extracted plain text from a single digital PDF bank statement, credit card statement, or B2B vendor invoice, including transaction lines and optional opening/closing balance headers."
           },
           "defaultCurrency": {
             "type": "string",
-            "description": "Optional 3-letter ISO 4217 currency code fallback when currency symbols in the document are ambiguous (e.g., \"USD\", \"EUR\", \"GBP\", \"TWD\"). Defaults to \"USD\"."
+            "pattern": "^[A-Za-z]{3}$",
+            "description": "Optional 3-letter ISO 4217 currency code used only when no currency symbol or code appears in statementText (e.g., \"USD\", \"EUR\", \"GBP\", \"JPY\", \"TWD\"). Defaults to \"USD\"."
           },
-          "exportFormats": {
+          "accountId": {
+            "type": "string",
+            "description": "Optional masked account label or last-4 digits (e.g., \"9921\") used when the account number is redacted from statementText."
+          }
+        }
+      }
+    },
+    {
+      "name": "verify_statement_balance_math",
+      "description": "Verify mathematical balance conservation at 1-cent integer precision across a pre-extracted JSON array of financial transactions to catch upstream OCR or LLM arithmetic hallucinations, inverted debit/credit signs, or missing rows before ledger import. When to use: Choose this tool as a deterministic audit gate after an upstream OCR engine, LLM prompt, or database query has already produced structured transaction objects; use parse_financial_document instead if your input is raw unstructured statement or invoice text, or merge_statement_batches to consolidate multiple monthly statements. Behavior & parameters: Completely free to call without authentication, row limits, data retention, or LLM cost. Per-row debitCents and creditCents take precedence over signed amountCents (amountCents is used only when both debitCents and creditCents are omitted or zero). Providing both startingBalanceCents and endingBalanceCents runs period-summary reconciliation (starting + credits - debits == ending); omitting either falls back to walking consecutive runningBalanceCents values row-by-row, and omitting all balance anchors returns verificationMode \"unverified_no_balance_column\". Discrepancies return isError: false with mathCheck.verified set to false and signed integer-cent discrepancyCents.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "transactions"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{3}$",
+            "description": "Optional 3-letter ISO 4217 currency code used to format formulaSummary (defaults to \"USD\")."
+          },
+          "startingBalanceCents": {
+            "type": "integer",
+            "description": "Optional declared opening balance in signed integer cents (for example, 125000 represents 1,250.00 in 2-decimal currencies)."
+          },
+          "endingBalanceCents": {
+            "type": "integer",
+            "description": "Optional declared closing balance in signed integer cents. Pair with startingBalanceCents to enable period-summary conservation checks."
+          },
+          "transactions": {
             "type": "array",
-            "description": "Optional list of accounting ledger export formats to generate alongside normalized JSON transactions (defaults to [\"standard_csv\"]).",
+            "minItems": 1,
+            "description": "Ordered list of pre-extracted transaction rows to audit mathematically.",
             "items": {
-              "type": "string",
-              "enum": [
-                "standard_csv",
-                "sheets_tsv",
-                "qbo",
-                "ofx",
-                "quickbooks_csv",
-                "xero_csv",
-                "json"
-              ]
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "date",
+                "description"
+              ],
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "description": "Transaction date in ISO YYYY-MM-DD format."
+                },
+                "description": {
+                  "type": "string",
+                  "description": "Payee, merchant, or line-item description."
+                },
+                "debitCents": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Outflow or charge in non-negative integer cents (takes precedence over amountCents)."
+                },
+                "creditCents": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Inflow, deposit, or card payment in non-negative integer cents (takes precedence over amountCents)."
+                },
+                "amountCents": {
+                  "type": "integer",
+                  "description": "Fallback signed integer cents (positive for credit, negative for debit) used only when debitCents and creditCents are omitted."
+                },
+                "runningBalanceCents": {
+                  "type": "integer",
+                  "description": "Optional printed row-level running balance in integer cents for row-by-row chain verification."
+                }
+              }
             }
           }
         }
       }
     },
     {
+      "name": "merge_statement_batches",
+      "description": "Merge 2 to 24 multi-period bank or credit card statement texts chronologically into one consolidated annual or quarterly ledger, automatically excluding overlapping cross-statement boundary duplicates while preserving genuine same-day intra-statement charges. When to use: Choose this tool when reconciling multiple monthly or multi-export statements across date boundaries into one deduplicated ledger; use parse_financial_document for a single statement or vendor invoice, verify_statement_balance_math for pre-extracted JSON arrays, or export_accounting_ledger to convert a single statement directly into a ledger file. Behavior & parameters: Free preview runs in ephemeral RAM with zero data retention and zero LLM tokens. Entries in statements are auto-sorted chronologically by detected periodStart regardless of input order, and cross-file deduplication matches (date, debitCents, creditCents, normalizedDescription, runningBalanceCents, intraFileOccurrence) so identical purchases within one file stay active while duplicate boundary rows across files are flagged excluded: true and counted in duplicateRowsExcluded. Unauthenticated calls return up to 15 consolidated preview rows and allow standard_csv or sheets_tsv in exportFormat; pass an HTTP Authorization Bearer key for unlimited consolidated rows and qbo, ofx, quickbooks_csv, or xero_csv batch output. Per-file balance mismatches set allVerified: false and totalDiscrepancyCents without throwing a tool error.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "statements"
+        ],
+        "properties": {
+          "statements": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 24,
+            "description": "Array of 2 to 24 monthly or multi-period bank/card statements to parse, sort chronologically, and deduplicate across period boundaries.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "statementText"
+              ],
+              "properties": {
+                "fileName": {
+                  "type": "string",
+                  "description": "Optional source filename or period label (e.g., \"2026-01-chase.pdf\") tagged in audit diagnostics."
+                },
+                "statementText": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Extracted plain text of that individual statement period."
+                }
+              }
+            }
+          },
+          "defaultCurrency": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{3}$",
+            "description": "Optional 3-letter ISO 4217 fallback currency code when omitted from statement text (defaults to \"USD\")."
+          },
+          "exportFormat": {
+            "type": "string",
+            "enum": [
+              "none",
+              "standard_csv",
+              "sheets_tsv",
+              "qbo",
+              "ofx",
+              "quickbooks_csv",
+              "xero_csv"
+            ],
+            "description": "Optional consolidated ledger file payload to emit alongside JSON transactions (\"none\" by default; \"standard_csv\" and \"sheets_tsv\" work on free preview; Pro formats require HTTP Authorization Bearer header)."
+          },
+          "dateFormat": {
+            "type": "string",
+            "enum": [
+              "ISO",
+              "US",
+              "SLASH"
+            ],
+            "description": "Optional date format for consolidated CSV/TSV output (\"ISO\" YYYY-MM-DD default, \"US\" MM/DD/YYYY, or \"SLASH\" YYYY/MM/DD)."
+          }
+        }
+      }
+    },
+    {
       "name": "export_accounting_ledger",
-      "description": "Convert extracted bank statement or credit card statement text directly into a ready-to-import accounting ledger file — QuickBooks Web Connect (.QBO), Xero / Money (.OFX), QuickBooks Online 4-column CSV, Xero Bank Feed CSV, Standard UTF-8 CSV, or Google Sheets TSV — paired with a cent-level balance reconciliation proof. Authenticate Pro formats (.QBO, .OFX, QuickBooks CSV, Xero CSV) via HTTP Authorization Bearer header.",
+      "description": "Export raw single-statement bank or credit card text directly into a ready-to-import accounting ledger file string — QuickBooks Web Connect (.QBO), Xero / Microsoft Money (.OFX), QuickBooks Online 4-column CSV, Xero Bank Feed CSV, Standard UTF-8 CSV, or Google Sheets TSV — paired with an integer-cent balance reconciliation proof. When to use: Choose this tool when the final deliverable is an importable accounting file payload (exportedPayload) for QuickBooks, Xero, Excel, or Google Sheets rather than raw JSON transaction objects; use parse_financial_document for structured JSON extraction, merge_statement_batches to deduplicate multiple monthly statements first, or verify_statement_balance_math to audit pre-extracted JSON arrays. Behavior & parameters: Runs in ephemeral RAM with zero data retention and zero LLM tokens. acctId and acctType (\"CHECKING\" for bank accounts vs \"CREDITLINE\" for credit card liabilities, which applies liability sign conventions) populate .QBO and .OFX SGML BANKACCTFROM headers with deterministic FITID transaction IDs, whereas dateFormat (\"ISO\", \"US\", \"SLASH\") controls CSV/TSV date columns (.QBO and .OFX always emit OFX-compliant YYYYMMDD). Free unauthenticated calls emit standard_csv and sheets_tsv (up to 15 preview rows); requesting qbo, ofx, quickbooks_csv, or xero_csv without an HTTP Authorization Bearer key returns isError: true with the gated format listed in lockedFormatsSkipped.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -55,7 +176,8 @@
         "properties": {
           "statementText": {
             "type": "string",
-            "description": "Extracted plain text from a digital PDF bank statement, credit card statement, or transaction table."
+            "minLength": 1,
+            "description": "Extracted plain text from a single digital PDF bank statement, credit card statement, or transaction table."
           },
           "format": {
             "type": "string",
@@ -67,7 +189,7 @@
               "quickbooks_csv",
               "xero_csv"
             ],
-            "description": "Target accounting import format: \"standard_csv\" or \"sheets_tsv\" (available on free preview), or \"qbo\", \"ofx\", \"quickbooks_csv\", \"xero_csv\" (unlocked via HTTP Authorization Bearer header)."
+            "description": "Target accounting import format: \"standard_csv\" or \"sheets_tsv\" (free without authentication), or \"qbo\", \"ofx\", \"quickbooks_csv\", \"xero_csv\" (unlocked via HTTP Authorization Bearer header)."
           },
           "dateFormat": {
             "type": "string",
@@ -76,11 +198,11 @@
               "US",
               "SLASH"
             ],
-            "description": "Optional date formatting style for CSV/TSV exports: \"ISO\" (YYYY-MM-DD, default), \"US\" (MM/DD/YYYY), or \"SLASH\" (YYYY/MM/DD)."
+            "description": "Optional date formatting style for CSV and TSV exports: \"ISO\" (YYYY-MM-DD, default), \"US\" (MM/DD/YYYY), or \"SLASH\" (YYYY/MM/DD). Ignored for .QBO and .OFX which mandate YYYYMMDD."
           },
           "acctId": {
             "type": "string",
-            "description": "Optional non-sensitive account label or last-4 identifier (e.g., \"CHECKING9921\") populated into .QBO / .OFX BANKACCTFROM ACCTID headers."
+            "description": "Optional non-sensitive account label or last-4 digits (e.g., \"CHECKING9921\") written into .QBO and .OFX BANKACCTFROM ACCTID headers."
           },
           "acctType": {
             "type": "string",
@@ -88,68 +210,7 @@
               "CHECKING",
               "CREDITLINE"
             ],
-            "description": "Optional OFX/QBO ledger type: \"CHECKING\" for bank depository accounts or \"CREDITLINE\" for credit card statements."
-          }
-        }
-      }
-    },
-    {
-      "name": "verify_statement_balance_math",
-      "description": "Audit an array of extracted financial transactions against declared starting/ending balances or running balances to catch LLM OCR hallucinations, flipped debit/credit signs, or missing rows down to $0.01.",
-      "inputSchema": {
-        "type": "object",
-        "required": [
-          "transactions"
-        ],
-        "properties": {
-          "currency": {
-            "type": "string",
-            "description": "3-letter ISO currency code (default USD)."
-          },
-          "startingBalanceCents": {
-            "type": "integer",
-            "description": "Optional declared opening balance in integer cents (e.g., 125000 for $1,250.00)."
-          },
-          "endingBalanceCents": {
-            "type": "integer",
-            "description": "Optional declared closing balance in integer cents."
-          },
-          "transactions": {
-            "type": "array",
-            "description": "Transactions to audit mathematically.",
-            "items": {
-              "type": "object",
-              "required": [
-                "date",
-                "description"
-              ],
-              "properties": {
-                "date": {
-                  "type": "string",
-                  "description": "Transaction date (YYYY-MM-DD)."
-                },
-                "description": {
-                  "type": "string",
-                  "description": "Payee or line item description."
-                },
-                "debitCents": {
-                  "type": "integer",
-                  "description": "Outflow/charge in positive integer cents."
-                },
-                "creditCents": {
-                  "type": "integer",
-                  "description": "Inflow/deposit in positive integer cents."
-                },
-                "amountCents": {
-                  "type": "integer",
-                  "description": "Signed integer cents (credit - debit)."
-                },
-                "runningBalanceCents": {
-                  "type": "integer",
-                  "description": "Optional printed row running balance in cents."
-                }
-              }
-            }
+            "description": "Optional .QBO and .OFX account classification: \"CHECKING\" for depository bank accounts (default) or \"CREDITLINE\" for credit card statements."
           }
         }
       }
@@ -159,10 +220,10 @@
     "type": "registry",
     "registry": "registry.modelcontextprotocol.io",
     "name": "com.veriflowstudio/verified-findoc-mcp",
-    "version": "2.0.1",
+    "version": "2.1.0",
     "remoteUrl": "https://api.veriflowstudio.com/mcp",
-    "publishedAt": "2026-12-14T04:59:48.355631Z",
-    "fetchedAt": "2026-12-14T17:07:24.567Z",
-    "toolsSha256": "78ebe87bf349049385c4aaa3fd7ab34f6ec43bc9803df3e631fea6661d7ebd83"
+    "publishedAt": "2026-12-30T07:44:13.519157Z",
+    "fetchedAt": "2026-12-30T09:10:05.950Z",
+    "toolsSha256": "ff66404cd6ef31e034ad747f330dbc49cbaec64083299cbc73ee939a9c3c9011"
   }
 }

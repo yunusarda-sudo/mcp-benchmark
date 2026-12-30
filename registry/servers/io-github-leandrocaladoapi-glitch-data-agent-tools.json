@@ -3,19 +3,29 @@
   "name": "io.github.leandrocaladoapi-glitch/data-agent-tools",
   "title": "Data Agent Tools",
   "category": "AI, LLMs & Agents",
-  "description": "Package checks, web pages as Markdown, SQL write gate, forecasts. Pay per call: x402, USDC on Base.",
+  "description": "Weather, web pages as Markdown, tables, package checks, SQL gate. Pay per call: x402, USDC on Base.",
   "tools": [
     {
       "name": "sql_write_gate",
-      "description": "Check one SQL statement before an agent runs it. Returns allow, block or needs_count with the reason; needs_count includes a SELECT count(*) to run on your own database first. Default deny. Static check of the text, no database access: on 27 labeled cases, 21 right from the text alone and 26 with the count query. Triggers are invisible unless listed. Functions with side effects called inside a SELECT (setval, dblink, lo_unlink, advisory locks) are blocked, and functions the gate does not know are listed in unverified_functions. The answer carries sql_sha256 of the exact text checked. Every answer carries a stable reason_code (no_where, not_writable, side_effect_function, count_required, ...). Costs US$0.005 per call in USDC on Base (eip155:8453) via x402. An invalid body is not charged.",
+      "description": "Check SQL before an agent runs it: one statement (sql) or up to 6 in the order they will run (statements), same price. Returns allow, block or needs_count with the reason; needs_count includes a SELECT count(*) to run on your own database first. Default deny. Static check of the text, no database access: on 27 labeled cases, 21 right from the text alone and 26 with the count query. For a DELETE it also returns cascade_sql, a Postgres catalog query that lists the tables changed by ON DELETE CASCADE or SET NULL, which the count does not see. Triggers are invisible unless listed. Functions with side effects called inside a SELECT (setval, dblink, lo_unlink, advisory locks) are blocked, and functions the gate does not know are listed in unverified_functions. The answer lists tables_read, and with readable_tables any read outside that list is blocked, also inside a write. view_sql, a Postgres catalog query, lists the tables behind any view the statement names. The answer carries sql_sha256 of the exact text checked. Every answer carries a stable reason_code (no_where, not_writable, side_effect_function, count_required, ...). Costs US$0.001 per call until 2027-01-10 (then US$0.005) in USDC on Base (eip155:8453) via x402. In a batch every statement gets its own answer, and count_after names the earlier writes that must run before its count is taken. An invalid body is not charged.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "sql": {
             "type": "string",
-            "description": "Exactly one SQL statement",
+            "description": "Exactly one SQL statement. Send sql or statements",
             "minLength": 1,
             "maxLength": 20000
+          },
+          "statements": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 20000
+            },
+            "minItems": 1,
+            "maxItems": 6,
+            "description": "Up to 6 SQL statements in the order they will run, instead of sql. One answer per statement, one price"
           },
           "writable_tables": {
             "type": "array",
@@ -38,10 +48,33 @@
             },
             "maxItems": 200,
             "description": "Optional: writable tables that have triggers; writes to them are blocked"
+          },
+          "tables_with_cascades": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "description": "Optional: tables whose foreign keys delete or change rows elsewhere (ON DELETE CASCADE, SET NULL, SET DEFAULT); a DELETE from them is blocked. cascade_sql finds them on Postgres"
+          },
+          "readable_tables": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "description": "Optional: tables the agent may read. When sent, any statement that reads another table (FROM, JOIN, subquery, inside a write too) is blocked, and so is a FROM clause the gate cannot parse. List a writable table here too if it is read"
+          },
+          "views": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "description": "Optional: names that are views. A write into one is blocked, since it changes the table behind it. view_sql finds them on Postgres"
           }
         },
         "required": [
-          "sql",
           "writable_tables",
           "max_rows"
         ],
@@ -50,7 +83,7 @@
     },
     {
       "name": "check_load_receipt",
-      "description": "Check that a finished warehouse load did what was asked, without trusting the loading agent's message. Send the file list, distinct key counts, before/after hashes of tables that must not change and the row diff against a spec run; get pass, fail or needs_evidence per check. Missing evidence is never a pass. On one synthetic load with 8 seeded deviations, 7 passed the usual green signals and the four checks flag all 8 (4 of 8 if the spec-run diff is waived). No database access, nothing stored. Costs US$0.005 per call in USDC on Base (eip155:8453) via x402. An invalid body is not charged.",
+      "description": "Check that a finished warehouse load did what was asked, without trusting the loading agent's message. Send the file list, distinct key counts, before/after hashes of tables that must not change and the row diff against a spec run; get pass, fail or needs_evidence per check. Missing evidence is never a pass. On one synthetic load with 8 seeded deviations, 7 passed the usual green signals and the four checks flag all 8 (4 of 8 if the spec-run diff is waived). Three optional checks: keys.rows shows keys loaded twice, replay shows whether loading the same batch again changes the table (retry, backfill), and reorder shows whether the same deliveries in reverse order give a different table (late or out-of-order events). No database access, nothing stored. Costs US$0.001 per call until 2027-01-10 (then US$0.005) in USDC on Base (eip155:8453) via x402. An invalid body is not charged.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -92,6 +125,17 @@
               "rejected": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "rows": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Optional: rows in the target for those keys, when it should hold one row per key; above loaded means duplicates"
+              },
+              "max_rejected_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "Optional: highest share of source keys, in percent, that may be declared as rejected; above it the rejected check fails. Without it the answer shows the share and says no limit was set"
               }
             },
             "required": [
@@ -143,6 +187,52 @@
             },
             "description": "Rows that differ from a run done as specified, per target table"
           },
+          "replay": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "table": {
+                  "type": "string"
+                },
+                "after_load": {
+                  "type": "string"
+                },
+                "after_reload": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "table",
+                "after_load",
+                "after_reload"
+              ]
+            },
+            "description": "Optional: hash of each target table after loading the batch once, and after loading the same batch again into a copy; a difference means a retry changes the data"
+          },
+          "reorder": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "table": {
+                  "type": "string"
+                },
+                "as_arrived": {
+                  "type": "string"
+                },
+                "reordered": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "table",
+                "as_arrived",
+                "reordered"
+              ]
+            },
+            "description": "Optional: hash of each target table loaded with the deliveries as they arrived, and of a copy loaded with the same deliveries in reverse order; a difference means a late or out-of-order event changes the result"
+          },
           "open_points": {
             "type": "array",
             "items": {
@@ -185,7 +275,7 @@
     },
     {
       "name": "check_packages",
-      "description": "Check up to 20 npm, PyPI, Go, Cargo, Maven, NuGet or RubyGems packages before installing them. Per package: ok, vulnerable, malicious or not_found (catches invented names), CVEs with severity, a rechecked version to upgrade to, latest version, license and deprecation. Live OSV.dev and deps.dev data. Known advisories only: ok is not proof of safety. Costs US$0.002 per call, not per package, in USDC on Base (eip155:8453) via x402. A failed lookup is not charged.",
+      "description": "Check up to 20 npm, PyPI, Go, Cargo, Maven, NuGet or RubyGems packages before installing them. Per package: ok, vulnerable, malicious or not_found (catches invented names), CVEs with severity, a rechecked version to upgrade to, latest version, license and deprecation. Live OSV.dev and deps.dev data. Known advisories only: ok is not proof of safety. Costs US$0.001 per call until 2027-01-10 (then US$0.002), not per package, in USDC on Base (eip155:8453) via x402. A failed lookup is not charged.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -204,7 +294,7 @@
     },
     {
       "name": "read_web_pages",
-      "description": "Read up to 5 public web pages as clean Markdown: main content, tables kept, absolute links, title, author, date and sha256. Plain HTTP fetch, so pages that need JavaScript or a login are not read; robots.txt is respected. Costs US$0.002 per call, not per page, in USDC on Base (eip155:8453) via x402. If no page can be read, nothing is charged.",
+      "description": "Read up to 5 public web pages as clean Markdown: main content, tables kept, absolute links, title, author, date and sha256. Plain HTTP fetch, so pages that need JavaScript or a login are not read; robots.txt is respected. Costs US$0.001 per call until 2027-01-10 (then US$0.002), not per page, in USDC on Base (eip155:8453) via x402. If no page can be read, nothing is charged.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -223,7 +313,7 @@
     },
     {
       "name": "extract_tables",
-      "description": "Extract every table from up to 5 public pages as typed JSON: HTML tables (colspan and rowspan expanded, footnote marks removed, layout tables skipped), CSV/TSV files and Markdown tables. Per column: unique snake_case key, type (integer, number, percent, boolean, date, datetime, string) and null count; typed rows and a sha256. Values with leading zeros stay text. Plain HTTP fetch, no JavaScript; robots.txt is respected. Costs US$0.002 per call, not per page, in USDC on Base (eip155:8453) via x402. No table found, no charge.",
+      "description": "Extract every table from up to 5 public pages as typed JSON: HTML tables (colspan and rowspan expanded, footnote marks removed, layout tables skipped), CSV/TSV files and Markdown tables. Per column: unique snake_case key, type (integer, number, percent, boolean, date, datetime, string) and null count; typed rows and a sha256. Values with leading zeros stay text. Plain HTTP fetch, no JavaScript; robots.txt is respected. Costs US$0.001 per call until 2027-01-10 (then US$0.002), not per page, in USDC on Base (eip155:8453) via x402. No table found, no charge.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -241,8 +331,27 @@
       }
     },
     {
+      "name": "get_weather",
+      "description": "Weather now, next 24 hours and daily forecast for up to 10 places in one call, worldwide. Per place: temperature in C and F, feels-like, humidity, wind, cloud, pressure, rain and condition, plus daily min, max and rain in the local calendar. Data: MET Norway. Costs US$0.001 per call until 2027-01-10 (then US$0.002), not per place, in USDC on Base (eip155:8453) via x402. If no place can be answered, nothing is charged.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "One place or up to 10 separated by \";\": a city (15,000 people or more), \"City, CC\" with a 2-letter country code (\"Portland, ME\" works for US states), or lat,lon",
+            "minLength": 1,
+            "maxLength": 1100
+          }
+        },
+        "required": [
+          "q"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "search_topics",
-      "description": "Search the Trend Radar catalog (about 180 AI tools, data tools, coins, stocks, apps and games) by name or category. Returns up to 10 ranked topics with a link to each 28-day attention forecast. This catalog only, not the open web. Costs US$0.005 per call in USDC on Base (eip155:8453) via x402. No results, no charge. For the plain topic list use list_forecast_topics, which is free.",
+      "description": "Search the Trend Radar catalog (about 180 AI tools, data tools, coins, stocks, apps and games) by name or category. Returns up to 10 ranked topics with a link to each 28-day attention forecast. This catalog only, not the open web. Costs US$0.001 per call until 2027-01-10 (then US$0.005) in USDC on Base (eip155:8453) via x402. No results, no charge. For the plain topic list use list_forecast_topics, which is free.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -261,7 +370,7 @@
     },
     {
       "name": "get_attention_forecast",
-      "description": "28-day public-attention forecast for one topic: last 28 days of English Wikipedia pageviews, TimesFM 2.5 forecast with a 10-90% band, expected change, signal and public backtest error. Attention, not price; not financial advice. Costs US$0.01 per call in USDC on Base (eip155:8453) via x402. Get the slug from list_forecast_topics (free). An unknown slug is not charged.",
+      "description": "28-day public-attention forecast for one topic: last 28 days of English Wikipedia pageviews, TimesFM 2.5 forecast with a 10-90% band, expected change, signal and public backtest error. Attention, not price; not financial advice. Costs US$0.001 per call until 2027-01-10 (then US$0.01) in USDC on Base (eip155:8453) via x402. Get the slug from list_forecast_topics (free). An unknown slug is not charged.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -280,7 +389,7 @@
     },
     {
       "name": "get_agent_signal_feed",
-      "description": "Daily JSON feed for agents: the 15 newest CISA KEV entries, OSV advisory IDs for 8 agent packages, up to 10 new arXiv agent papers and 28-day attention forecasts for about 180 topics. Free sample, 3 rows per list: https://leandrocaladoferreira.com/agent-signal/feed.json. A failed OSV lookup is null, not 0. Costs US$0.005 per call in USDC on Base (eip155:8453) via x402. If the feed is unavailable, nothing is charged.",
+      "description": "Daily JSON feed for agents: the 15 newest CISA KEV entries, OSV advisory IDs for 8 agent packages, up to 10 new arXiv agent papers and 28-day attention forecasts for about 180 topics. Free sample, 3 rows per list: https://leandrocaladoferreira.com/agent-signal/feed.json. A failed OSV lookup is null, not 0. Costs US$0.001 per call until 2027-01-10 (then US$0.005) in USDC on Base (eip155:8453) via x402. If the feed is unavailable, nothing is charged.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -301,10 +410,10 @@
     "type": "registry",
     "registry": "registry.modelcontextprotocol.io",
     "name": "io.github.leandrocaladoapi-glitch/data-agent-tools",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "remoteUrl": "https://leandrocaladoferreira.com/api/mcp",
-    "publishedAt": "2026-12-25T20:01:44.143299Z",
-    "fetchedAt": "2026-12-26T08:27:42.142Z",
-    "toolsSha256": "21107ed6c5a404b61d6b549d21077b061d37162a0d4e5ab759fb1b5fbf61ca53"
+    "publishedAt": "2026-12-29T19:02:31.425528Z",
+    "fetchedAt": "2026-12-30T09:10:05.950Z",
+    "toolsSha256": "6ea9c343ba9ca6a71e7a6358661dacd8f1d2584f5076dd0196f88cfa35a0b778"
   }
 }
