@@ -27,6 +27,7 @@ import { McpToolDefinition, ServerBenchmarkResult } from './types.js';
 import { getAllRules } from './rules/index.js';
 import { findLocalMcpConfigs, formatDiscoveryReport } from './wizard.js';
 import { updateReadmeLeaderboard, registerServer, loadRegistry, PACKAGE_REGISTRY_DIR } from './registry.js';
+import { VERSION } from './version.js';
 
 
 // Split a command line string into executable + args, respecting quotes.
@@ -230,6 +231,11 @@ export function formatMarkdownLeaderboard(results: ServerBenchmarkResult[]): str
 // Parse command line arguments
 const args = process.argv.slice(2);
 
+if (args.includes('--version') || args.includes('-v')) {
+  console.log(VERSION);
+  process.exit(0);
+}
+
 if (args.includes('--help') || args.includes('-h')) {
   console.log(`
 Usage: mcp-benchmark [options]
@@ -237,6 +243,7 @@ Usage: mcp-benchmark [options]
 Deterministic quantitative quality benchmark and linter for Model Context Protocol (MCP) tool definitions.
 
 Options:
+  --version, -v          Show the package version
   --file, -f <path>      Path to a JSON file containing tool definitions to lint
   --cmd <command>        Launch a local MCP server over stdio and benchmark its live tools
   --url, -u <endpoint>   Connect to a remote MCP server over Streamable HTTP

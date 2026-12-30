@@ -11,6 +11,7 @@ const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
 const sample = fileURLToPath(new URL('../examples/sample-mcp-tools.json', import.meta.url));
 const fixture = fileURLToPath(new URL('../fixtures/paginated-mcp-server.mjs', import.meta.url));
 const sampleTools = JSON.parse(readFileSync(sample, 'utf8')).tools;
+const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 function run(args, options) {
   const env = { ...process.env };
@@ -30,6 +31,15 @@ function workspace(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test('--version and -v print only the package version', () => {
+  for (const option of ['--version', '-v']) {
+    const result = run([option, '--file', 'missing.json', '--unknown']);
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout, `${version}\n`);
+    assert.equal(result.stderr, '');
+  }
+});
 
 test('reports the same tool scores from a bare array, tools object, and JSON-RPC result', (t) => {
   const dir = workspace(t);
