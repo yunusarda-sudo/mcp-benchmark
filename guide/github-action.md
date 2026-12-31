@@ -31,3 +31,4 @@ The results table is also appended to the job summary. Inputs (all optional; giv
 | `cost` | `'true'` to add the token footprint and cost estimate. |
 | `pr-comment` | Output path for a PR comment in Markdown. Requires `baseline`. |
 | `html` | Output path for a standalone HTML report. |
+| `scoring` | `v1` (default) or `v2`. See [Scoring v2](rules.md#scoring-v2-opt-in). |

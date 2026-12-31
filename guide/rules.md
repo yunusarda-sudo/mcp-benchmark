@@ -18,6 +18,58 @@ A server's TQI is the rounded average of its tools' scores.
 
 Version 1.4.0 changed the scoring (relative token budget, lower cap for zero-argument tools, higher grade thresholds, narrower security patterns). Scores from earlier versions are not comparable. Version 1.5.0 kept the formula, but some tools score higher because it recognises more parameter types and lowers known harmless security matches.
 
+## Scoring v2 (opt-in)
+
+`--scoring v2` is a second grading system. The default is still `v1`, which is described above. v2 is opt-in and may change before it becomes the default in 2.0.0.
+
+An average can hide a serious gap. v2 computes a score and then caps it. Each cap names the best grade that is still possible. The highest score for each cap is A 94, B 87, C 77, D 64 and F 49.
+
+**Tool score.** The v1 formula with two changes:
+
+- Description length: 80 characters or more gets the full 35 points, with no penalty above 400. 25 to 79 gets 20. Under 25 gets 15.
+- Token efficiency: the budget is `160 + 40 × property count`.
+
+Security deductions are the same as in v1.
+
+**Server score.** The rounded average of the capped tool scores, then the server caps. `--fail-under` checks this capped score. A server with no tools stays F with 0.
+
+**Tool caps.** The lowest cap wins. A tool with no parameters gets no parameter caps.
+
+| Code | Max grade | Applies when |
+| :--- | :---: | :--- |
+| `no-description` | F | The tool has no description. |
+| `critical-security` | F | Any critical security finding. |
+| `params-mostly-undocumented` | D | Fewer than 50% of top-level parameters are documented. |
+| `params-partly-undocumented` | C | 50% to under 80% are documented. |
+| `params-some-undocumented` | A | 80% to under 100% are documented. |
+| `params-untyped` | C | More than 20% of top-level parameters have no type. `$ref`, `enum` and `const` count as typed. |
+| `root-type-not-object` | C | `inputSchema.type` is not `"object"`. |
+| `short-description` | B | The description is shorter than 80 characters. |
+| `long-description` | B | The description is longer than 2048 characters. |
+| `nested-params-undocumented` | B | The finding `schema.nested-parameter-descriptions` is present. |
+| `invalid-name` | B | The name does not match `^[A-Za-z0-9_.-]{1,64}$`. |
+| `no-usage-guidance` | A | An English description does not say when to use the tool. |
+
+**Server caps.**
+
+| Code | Max grade | Applies when |
+| :--- | :---: | :--- |
+| `many-tools-below-b` | C | More than 25% of tools are below B. |
+| `some-tools-below-b` | B | More than 10%, and at most 25%, of tools are below B. |
+| `tool-graded-f` | B | At least one tool is F. |
+| `tool-below-a` | A | At least one tool is below A. |
+| `too-many-tools` | A | More than 40 tools. |
+
+**Documented** means the parameter has a `description` that says more than its name and filler words such as "the value" or "optional". `title` does not count. A parameter with an `enum` only needs a non-blank description.
+
+**Usage guidance** means a phrase such as "use this when", "call this before", "instead of" or "do not use". A description counts as English only if it contains "the" or "and", or two of "of", "for", "to", "with", "from", "by", "or" and "is", and at most 10% of its letters are from a non-Latin script. Otherwise the cap is not applied.
+
+**Findings** are the same in v1 and v2. `description.long` (over 400 characters) still appears under v2, but v2 takes no description points for it. A longer definition can still lower token efficiency, and more than 2048 characters is capped at B.
+
+**Output.** JSON results get `scoring: "v2"` on each server and `limits` on each server and tool. Markdown, HTML and the PR comment say what limited the grade and what the next grade needs. `--scoring v2` cannot be used with `--rules`, `--list-rules`, `--discover`, `--submit` or `--update-leaderboard`.
+
+**Limits.** The thresholds are our own choice. Meaning is not measured, so a long description that says little can still score well.
+
 ## Rules
 
 `npx mcp-benchmark --rules` prints this catalog. A rule can emit more specific diagnostic codes, listed in the last column. Those codes appear in reports and SARIF.

@@ -42,6 +42,7 @@ If the server only exists as source code, build `tools.json` from its tool regis
 - `--fail-under 80`: exit 1 when the TQI is below the threshold.
 - `--sarif`, `--html`, `--badge`, `--pr-comment`: report files for code scanning, sharing, READMEs and pull requests.
 - `--rules`: list every rule with its explanation.
+- `--scoring v2`: opt-in, stricter grading that caps the grade on serious gaps and says why. It may change before 2.0.0.
 
 ## Add it to CI
 

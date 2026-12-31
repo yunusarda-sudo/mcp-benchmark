@@ -19,6 +19,15 @@ export interface ToolDiagnostic {
 }
 export interface AnalysisOptions {
     englishStyle?: boolean;
+    /** `v2` caps the grade on serious gaps and reports why. Default: `v1`. */
+    scoring?: 'v1' | 'v2';
+}
+/** Why a v2 grade cannot be higher than `maxGrade`. */
+export interface ScoringLimit {
+    code: string;
+    maxGrade: ServerBenchmarkResult['grade'];
+    message: string;
+    fix: string;
 }
 export interface MetricBreakdown {
     schemaStrictness: number;
@@ -37,6 +46,8 @@ export interface ToolAnalysisReport {
     findings: string[];
     /** Stable rule IDs and JSON Pointers. Older persisted reports may omit this field. */
     diagnostics?: ToolDiagnostic[];
+    /** Grade caps that apply, strictest first. Only with `--scoring v2`. */
+    limits?: ScoringLimit[];
 }
 export interface ServerBenchmarkResult {
     serverName: string;
@@ -49,6 +60,9 @@ export interface ServerBenchmarkResult {
     overallTQI: number;
     grade: 'A+' | 'A' | 'B' | 'C' | 'D' | 'F';
     tools: ToolAnalysisReport[];
+    /** Present only with `--scoring v2`. */
+    scoring?: 'v2';
+    limits?: ScoringLimit[];
 }
 export interface McpServerConfigEntry {
     /** Transport hint used by some clients: "stdio", "http", "streamable-http" or "sse". */

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { benchmarkServerTools } from './analyzer.js';
 import { gradeFromScore } from './scoring.js';
+import { explainGrade } from './scoringV2.js';
 import { compareToolCatalogs } from './compare.js';
 import { generateHtmlReport } from './htmlReport.js';
 import { fixToolCatalog } from './fixer.js';
@@ -188,6 +189,8 @@ function formatComparison(comparison) {
 }
 export function formatMarkdownLeaderboard(results) {
     let md = '# 📊 Model Context Protocol (MCP) Tool Quality Benchmark — Leaderboard\n\n';
+    if (results.some(r => r.scoring === 'v2'))
+        md += 'Scoring: v2 (opt-in, may change before 2.0.0).\n\n';
     md += '| Rank | MCP Server | Grade | TQI Score | Schema Strictness | Semantic Density | Token Efficiency | Avg Tokens/Tool |\n';
     md += '|:---:|:---|:---:|:---:|:---:|:---:|:---:|:---:|\n';
     results.forEach((r, idx) => {
@@ -196,6 +199,8 @@ export function formatMarkdownLeaderboard(results) {
     md += '\n\n### 🔍 Detailed Diagnostic Insights\n\n';
     for (const r of results) {
         md += `#### ${markdownText(r.serverName)} (Grade: ${r.grade} · TQI: ${r.overallTQI}/100)\n`;
+        if (r.scoring === 'v2')
+            md += `${explainGrade(r).map(line => `> - ${line}`).join('\n')}\n\n`;
         for (const t of r.tools) {
             md += `* **${markdownText(t.toolName)}** (${t.metrics.overallScore}/100) — Estimated tokens: ${t.tokenCount}\n`;
             if (t.diagnostics?.length) {
@@ -241,6 +246,7 @@ Options:
   --baseline <path>      Compare a tool catalog against the input source
   --fail-on <level>      Fail on critical, high (or higher), or breaking changes; repeatable
   --english-style        Add advisory checks for English wording
+  --scoring <v1|v2>      Grading system (default: v1). v2 caps the grade on serious gaps and says why
   --json                 Output results as JSON
   --markdown, -m         Output results as a Markdown table (default)
   --html [path]          Write a self-contained HTML report to disk (default: mcp-benchmark-report.html)
@@ -311,6 +317,7 @@ function readOptions(args) {
             baseline: { type: 'string' },
             'fail-on': { type: 'string', multiple: true },
             'english-style': { type: 'boolean' },
+            scoring: { type: 'string' },
             json: { type: 'boolean' },
             markdown: { type: 'boolean', short: 'm' },
             html: { type: 'string' },
@@ -353,6 +360,14 @@ function readOptions(args) {
     }
     if (failOn.includes('breaking') && !values.baseline)
         throw new Error('--fail-on breaking requires --baseline.');
+    const scoring = values.scoring;
+    if (scoring !== undefined && scoring !== 'v1' && scoring !== 'v2')
+        throw new Error('--scoring must be v1 or v2.');
+    // These modes grade nothing, or (--submit) rewrite a leaderboard that is always v1.
+    const ungraded = ['rules', 'list-rules', 'discover', 'update-leaderboard', 'submit']
+        .find(mode => values[mode] !== undefined);
+    if (scoring === 'v2' && ungraded)
+        throw new Error(`--scoring v2 cannot be used with --${ungraded}.`);
     if (values.header && !values.url)
         throw new Error('--header requires --url.');
     const headers = Object.fromEntries((values.header ?? []).map(header => {
@@ -364,6 +379,7 @@ function readOptions(args) {
     }));
     return {
         ...values,
+        scoring: scoring,
         headers: values.header ? headers : undefined,
         failOn,
         failUnder: threshold === undefined ? null : Number(threshold),
@@ -401,7 +417,7 @@ function errorMessage(error) {
 }
 async function run() {
     const options = readOptions(args);
-    const analysis = { englishStyle: options['english-style'] };
+    const analysis = { englishStyle: options['english-style'], scoring: options.scoring };
     if (options.rules || options['list-rules']) {
         const rules = getAllRules();
         console.log('# 📋 Model Context Protocol (MCP) Benchmark & Linter Rules\n');

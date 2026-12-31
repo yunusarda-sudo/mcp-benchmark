@@ -13,3 +13,4 @@ export * from './badge.js';
 export * from './costEstimator.js';
 export * from './prComment.js';
 export * from './scoring.js';
+export * from './scoringV2.js';

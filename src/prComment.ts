@@ -1,5 +1,6 @@
 import { CatalogComparison } from './compare.js';
 import { escapeText } from './safeText.js';
+import { explainGrade } from './scoringV2.js';
 import { ServerBenchmarkResult } from './types.js';
 
 // Tool names, paths and messages come from the server under test, and GitHub renders the comment.
@@ -51,6 +52,10 @@ export function formatPrComment(
   md += `| **Context Token Footprint** | ${baseTokens} | **${candTokens}** | ${tokenSign} |\n`;
   md += `| **Total Tools Count** | ${baselineBenchmark ? baselineBenchmark.toolsAnalyzed : '—'} | ${candidateBenchmark.toolsAnalyzed} | ${comparison.addedTools.length - comparison.removedTools.length >= 0 ? '+' : ''}${comparison.addedTools.length - comparison.removedTools.length} |\n`;
   md += `| **Breaking Changes** | — | — | **${breakingBadge}** |\n\n`;
+
+  if (candidateBenchmark.scoring === 'v2') {
+    md += `### Why this grade (scoring v2)\n\n${explainGrade(candidateBenchmark).map(line => `* ${line}`).join('\n')}\n\n`;
+  }
 
   if (breakingCount > 0) {
     md += '### 🚨 Breaking Changes Detected\n\n';

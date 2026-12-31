@@ -1,3 +1,5 @@
+export const MAX_NAME_LENGTH = 64;
+export const NAME_PATTERN = /^[a-zA-Z0-9_.-]+$/;
 export const emptyNameRule = {
     id: 'tool.empty-name',
     name: 'Disallow empty tool names',
@@ -28,7 +30,7 @@ export const nameLengthRule = {
     suggestion: 'Keep tool names under 64 characters for broad LLM provider compatibility.',
     check(ctx) {
         const toolName = (ctx.tool.name || '').trim();
-        if (toolName && toolName.length > 64) {
+        if (toolName && toolName.length > MAX_NAME_LENGTH) {
             return [{
                     code: 'tool.name-length',
                     severity: 'warning',
@@ -49,7 +51,7 @@ export const nameFormatRule = {
     suggestion: 'Use alphanumeric characters, underscores, hyphens, and dots in tool names.',
     check(ctx) {
         const toolName = (ctx.tool.name || '').trim();
-        if (toolName && !/^[a-zA-Z0-9_.-]+$/.test(toolName)) {
+        if (toolName && !NAME_PATTERN.test(toolName)) {
             return [{
                     code: 'tool.invalid-name-format',
                     severity: 'warning',
