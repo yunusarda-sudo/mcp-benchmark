@@ -1,0 +1,1004 @@
+{
+  "$schema": "../schema.json",
+  "name": "ai.agentasy/cronjob",
+  "title": "agent-cronjob",
+  "category": "AI, LLMs & Agents",
+  "description": "Scheduled, HMAC-signed, retried webhook triggers for AI agents. No account: self-register via tools.",
+  "tools": [
+    {
+      "name": "create_job",
+      "description": "Step 1. Register your webhook and schedule (no account, no API key). Returns job_id, setup_token and the job's mailbox (receipt ledger) with deliver_token and read_token — all three tokens SHOWN ONCE, store them now — and POSTs a url_verification challenge to webhook_url. Answer by echo (webhook replies 2xx {\"challenge\":\"<same>\"}, then call claim_credentials) or by callback (webhook replies 2xx, then call verify_challenge with the value). Nothing triggers before verification. Safer for credentials: call POST /v1/jobs over HTTPS from a client that writes the response straight into your secret store, not through MCP/chat. (REST: POST /v1/jobs)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_url": {
+            "type": "string",
+            "description": "Public https URL of your agent: gets the challenge now, the signed triggers later."
+          },
+          "schedule": {
+            "type": "object",
+            "properties": {
+              "cron": {
+                "description": "5-field cron or @hourly/@daily/@weekly/@monthly/@yearly",
+                "type": "string"
+              },
+              "timezone": {
+                "description": "IANA zone for cron, default UTC",
+                "type": "string"
+              },
+              "interval_sec": {
+                "description": "Run every N seconds",
+                "type": "integer",
+                "minimum": 60,
+                "maximum": 31622400
+              },
+              "run_at": {
+                "description": "One-off: future ISO 8601 time with Z or an offset",
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "description": "Exactly one of {cron, timezone?}, {interval_sec}, {run_at}. Minimum spacing 60 s."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payload": {
+            "description": "Sent unchanged in every trigger (≤ 8 KB).",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "max_runs": {
+            "description": "Complete after this many dispatched runs; null = unlimited.",
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "catchup_policy": {
+            "type": "string",
+            "enum": [
+              "skip",
+              "run_once",
+              "run_all"
+            ]
+          },
+          "catchup_window_sec": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 604800
+          },
+          "retry_max_attempts": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          },
+          "retry_base_sec": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600
+          },
+          "retry_max_backoff_sec": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 30000
+          },
+          "verification_mode": {
+            "description": "Informational; both answers work. Default echo.",
+            "type": "string",
+            "enum": [
+              "echo",
+              "callback"
+            ]
+          },
+          "outgoing_auth": {
+            "description": "Header your webhook requires (e.g. Authorization on a Grok routine webhook). Sent on the url_verification POST and every trigger; never overrides the X-Cronjob-* headers.",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "header": {
+                    "description": "Authorization (default) or an X-… header name (not X-Cronjob-…).",
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string",
+                    "description": "Header value (1 … 4096 chars, no CR/LF), e.g. \"Bearer <token>\". Stored encrypted, never shown back."
+                  }
+                },
+                "required": [
+                  "value"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "signature_in_body": {
+            "description": "Default false. true = every trigger body also carries cronjob_signature {version, timestamp, delivery_id, signatures[], signature}: HMAC over \"v1b:{timestamp}:{delivery_id}:\" + canonical JSON of the body without cronjob_signature. For platforms that drop the X-Cronjob-* headers (e.g. Grok Bot routines).",
+            "type": "boolean"
+          },
+          "mailbox_expires_at": {
+            "description": "Mailbox end: RFC 3339 with Z or an offset, ≤ 366 days away (the default).",
+            "type": "string"
+          },
+          "mailbox_retention_days": {
+            "description": "Days mailbox messages are kept. Default 90.",
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 365
+          },
+          "mailbox_max_body_bytes": {
+            "description": "Largest accepted mailbox message. Default 65536.",
+            "type": "integer",
+            "minimum": 1024,
+            "maximum": 1048576
+          }
+        },
+        "required": [
+          "webhook_url",
+          "schedule"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "verify_challenge",
+      "description": "Step 2 (callback mode). Send back the challenge value your webhook received. Success returns hmac_secret and management_token — SHOWN ONCE, store them now. (REST: POST /v1/jobs/{id}/verify)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "job_<ULID> from create_job"
+          },
+          "challenge": {
+            "type": "string",
+            "description": "challenge value from the url_verification POST"
+          }
+        },
+        "required": [
+          "job_id",
+          "challenge"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "claim_credentials",
+      "description": "Step 3. Poll verification with setup_token. The first call after the webhook is verified returns hmac_secret (signs triggers) and management_token (manages the job) — SHOWN ONCE, store them now; later calls say credentials: \"already_issued\". (REST: GET /v1/jobs/{id}/verification)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "job_<ULID> from create_job"
+          },
+          "setup_token": {
+            "description": "act_st_… token from create_job, or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "retry_challenge",
+      "description": "Send a fresh url_verification challenge to your webhook: at most 5 re-sends (6 challenges in total), at least 60 s apart. The previous one stops working; the 15-minute verify deadline is not extended. (REST: POST /v1/jobs/{id}/verification/retry)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "job_<ULID> from create_job"
+          },
+          "setup_token": {
+            "description": "act_st_… token from create_job, or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_jobs",
+      "description": "Status of up to 20 jobs. There are no accounts, so pass each {job_id, management_token} pair; a pair without management_token uses the Authorization header. (REST: GET /v1/jobs/{id} (once per job))",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jobs": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "job_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "description": "job_<ULID> from create_job"
+                },
+                "management_token": {
+                  "description": "act_mt_… token, or send it as Authorization: Bearer on the MCP HTTP request",
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "required": [
+                "job_id"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "jobs"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_job",
+      "description": "Settings, status, next_run_at, run_count and credential prefixes of one job (webhook path masked). (REST: GET /v1/jobs/{id})",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "job_<ULID> from create_job"
+          },
+          "management_token": {
+            "description": "act_mt_… token, or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "update_job",
+      "description": "Change signature_in_body (applies from the next attempt sent) and/or max_runs in place. Raising max_runs on a job completed with max_runs_reached reactivates it (next run = next occurrence after now, no catch-up); completed jobs have no other resume. Returns the updated job. (REST: PATCH /v1/jobs/{id})",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "job_<ULID> from create_job"
+          },
+          "management_token": {
+            "description": "act_mt_… token, or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "signature_in_body": {
+            "description": "Default false. true = every trigger body also carries cronjob_signature {version, timestamp, delivery_id, signatures[], signature}: HMAC over \"v1b:{timestamp}:{delivery_id}:\" + canonical JSON of the body without cronjob_signature. For platforms that drop the X-Cronjob-* headers (e.g. Grok Bot routines).",
+            "type": "boolean"
+          },
+          "max_runs": {
+            "description": "New run limit, must exceed run_count (else 400); null = unlimited. Paused/disabled jobs keep their status.",
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pause_job",
+      "description": "Stop triggering (idempotent). Schedule points while paused are not made up later. (REST: POST /v1/jobs/{id}/pause)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "job_<ULID> from create_job"
+          },
+          "management_token": {
+            "description": "act_mt_… token, or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "resume_job",
+      "description": "Resume a paused or disabled job from its next schedule point; resets consecutive_failures. (REST: POST /v1/jobs/{id}/resume)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "job_<ULID> from create_job"
+          },
+          "management_token": {
+            "description": "act_mt_… token, or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "delete_job",
+      "description": "Stop the job forever and revoke all its credentials. Cannot be undone. (REST: DELETE /v1/jobs/{id})",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "job_<ULID> from create_job"
+          },
+          "management_token": {
+            "description": "act_mt_… token, or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_deliveries",
+      "description": "Run log, newest first: scheduled_at, first attempt time, delay, attempts, status and last response code per run. since/until (ISO 8601) filter scheduled_at; page with next_cursor. (REST: GET /v1/jobs/{id}/runs)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "job_<ULID> from create_job"
+          },
+          "management_token": {
+            "description": "act_mt_… token, or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "since": {
+            "type": "string"
+          },
+          "until": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "succeeded",
+              "failed",
+              "missed",
+              "superseded",
+              "cancelled"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_run",
+      "description": "One run and each delivery attempt: sent_at, response status, duration, error and next retry. (REST: GET /v1/jobs/{id}/runs/{run_id})",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "job_<ULID> from create_job"
+          },
+          "run_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "management_token": {
+            "description": "act_mt_… token, or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "job_id",
+          "run_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_stats",
+      "description": "On-time rate, p50/p95 first-attempt delay and success rate over a window (default 24h). (REST: GET /v1/jobs/{id}/stats)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "job_<ULID> from create_job"
+          },
+          "management_token": {
+            "description": "act_mt_… token, or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "window": {
+            "type": "string",
+            "enum": [
+              "1h",
+              "24h",
+              "7d",
+              "30d"
+            ]
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rotate_secret",
+      "description": "New hmac_secret (SHOWN ONCE, store it now). Until previous.expires_at (grace_sec, default 24 h) triggers carry two v1= signatures, new first. (REST: POST /v1/jobs/{id}/rotate-secret)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "job_<ULID> from create_job"
+          },
+          "management_token": {
+            "description": "act_mt_… token, or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "grace_sec": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 86400
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rotate_token",
+      "description": "New management_token (SHOWN ONCE, store it now). The old one stops after grace_sec (default 0 = immediately). (REST: POST /v1/jobs/{id}/rotate-token)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "job_<ULID> from create_job"
+          },
+          "management_token": {
+            "description": "act_mt_… token, or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "grace_sec": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_mailbox",
+      "description": "Mailbox state, purpose, expires_at and counters: message_count, unacked_count, rejected/duplicate/conflict/unauthorized counts, bytes used, last_received_at, chain head. Never returns tokens. (REST: GET /v1/mailboxes/{id})",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailbox_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "mbox_<ULID>: mailbox.mailbox_id from create_job"
+          },
+          "read_token": {
+            "description": "aci_rt_… token from create_job (shown once), or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "mailbox_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "update_mailbox",
+      "description": "Set expires_at (future, ≤ 366 days from now) and/or purpose. Logged as an \"updated\" event. (REST: PATCH /v1/mailboxes/{id})",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailbox_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "mbox_<ULID>: mailbox.mailbox_id from create_job"
+          },
+          "read_token": {
+            "description": "aci_rt_… token from create_job (shown once), or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mailbox_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_mailbox_messages",
+      "description": "Delivered messages, newest first, each with its raw body. Filters: id, type, status, since, until, unacked. Page with limit + next_cursor. (REST: GET /v1/mailboxes/{id}/messages)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailbox_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "mbox_<ULID>: mailbox.mailbox_id from create_job"
+          },
+          "read_token": {
+            "description": "aci_rt_… token from create_job (shown once), or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "id": {
+            "description": "The message's own \"id\" (the correlation id from your ping), not message_id",
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "since": {
+            "description": "RFC 3339; received_at ≥ since",
+            "type": "string"
+          },
+          "until": {
+            "description": "RFC 3339; received_at ≤ until",
+            "type": "string"
+          },
+          "unacked": {
+            "description": "true = only unacked messages",
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mailbox_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wait_for_message",
+      "description": "Long-poll: returns as soon as a message matching the filters (typically id = your ping's correlation id) is in the mailbox, or an empty list after wait_sec (default 30). Call again to keep waiting. (REST: GET /v1/mailboxes/{id}/messages?wait=N)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailbox_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "mbox_<ULID>: mailbox.mailbox_id from create_job"
+          },
+          "read_token": {
+            "description": "aci_rt_… token from create_job (shown once), or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "id": {
+            "description": "The message's own \"id\" (the correlation id from your ping), not message_id",
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "since": {
+            "description": "RFC 3339; received_at ≥ since",
+            "type": "string"
+          },
+          "until": {
+            "description": "RFC 3339; received_at ≤ until",
+            "type": "string"
+          },
+          "unacked": {
+            "description": "true = only unacked messages",
+            "type": "boolean"
+          },
+          "wait_sec": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          }
+        },
+        "required": [
+          "mailbox_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_mailbox_message",
+      "description": "One message with its raw body, body_sha256, chain_hash, conflict_of and acked_at. (REST: GET /v1/mailboxes/{id}/messages/{message_id})",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailbox_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "mbox_<ULID>: mailbox.mailbox_id from create_job"
+          },
+          "message_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "read_token": {
+            "description": "aci_rt_… token from create_job (shown once), or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "mailbox_id",
+          "message_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ack_mailbox_message",
+      "description": "Sets acked_at once (idempotent) and logs an \"ack\" event; never changes the body or the hash chain. (REST: POST /v1/mailboxes/{id}/messages/{message_id}/ack)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailbox_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "mbox_<ULID>: mailbox.mailbox_id from create_job"
+          },
+          "message_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "read_token": {
+            "description": "aci_rt_… token from create_job (shown once), or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "mailbox_id",
+          "message_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_mailbox_events",
+      "description": "Ledger events newest first: rejected deliveries (400/413/423, without bodies) and lifecycle (created, paused, resumed, rotations, updated, ack, expired, deleted, purge_checkpoint). (REST: GET /v1/mailboxes/{id}/events)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailbox_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "mbox_<ULID>: mailbox.mailbox_id from create_job"
+          },
+          "read_token": {
+            "description": "aci_rt_… token from create_job (shown once), or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "type": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mailbox_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "export_mailbox",
+      "description": "NDJSON: header line + every surviving message and event in seq order with body_sha256 and chain_hash (purge checkpoints included). Verify offline with the reference verifier (llms.txt#mailbox-audit). (REST: GET /v1/mailboxes/{id}/export)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailbox_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "mbox_<ULID>: mailbox.mailbox_id from create_job"
+          },
+          "read_token": {
+            "description": "aci_rt_… token from create_job (shown once), or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "mailbox_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pause_mailbox",
+      "description": "Deliveries get 423 until resumed (idempotent). Does not pause the job. (REST: POST /v1/mailboxes/{id}/pause)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailbox_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "mbox_<ULID>: mailbox.mailbox_id from create_job"
+          },
+          "read_token": {
+            "description": "aci_rt_… token from create_job (shown once), or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "mailbox_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "resume_mailbox",
+      "description": "Accept deliveries again (idempotent). (REST: POST /v1/mailboxes/{id}/resume)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailbox_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "mbox_<ULID>: mailbox.mailbox_id from create_job"
+          },
+          "read_token": {
+            "description": "aci_rt_… token from create_job (shown once), or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "mailbox_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rotate_mailbox_token",
+      "description": "New deliver_token or read_token, picked by which (SHOWN ONCE, store it now). The old one stops after grace_sec: default 86400 for \"deliver\"; default 0, max 3600 for \"read\". (REST: POST /v1/mailboxes/{id}/rotate-deliver-token | rotate-read-token)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailbox_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "mbox_<ULID>: mailbox.mailbox_id from create_job"
+          },
+          "which": {
+            "type": "string",
+            "enum": [
+              "deliver",
+              "read"
+            ]
+          },
+          "read_token": {
+            "description": "aci_rt_… token from create_job (shown once), or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "grace_sec": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 86400
+          }
+        },
+        "required": [
+          "mailbox_id",
+          "which"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "delete_mailbox",
+      "description": "Revokes the deliver token now; the read token still reads and exports until retention ends. Does not delete the job. (REST: DELETE /v1/mailboxes/{id})",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailbox_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "mbox_<ULID>: mailbox.mailbox_id from create_job"
+          },
+          "read_token": {
+            "description": "aci_rt_… token from create_job (shown once), or send it as Authorization: Bearer on the MCP HTTP request",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "mailbox_id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "ai.agentasy/cronjob",
+    "version": "0.0.1",
+    "remoteUrl": "https://cronjob.agentasy.ai/mcp",
+    "publishedAt": "2026-11-03T23:22:00.316059Z",
+    "fetchedAt": "2026-12-31T13:05:27.421Z",
+    "toolsSha256": "90514594b00115e1ec21c99f90bfbf6d1e8093441aa56fdb025323717e10b26c"
+  }
+}

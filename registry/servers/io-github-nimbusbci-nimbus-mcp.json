@@ -1,0 +1,2241 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.nimbusbci/nimbus-mcp",
+  "title": "Nimbus BCI",
+  "category": "Developer Tools & DevOps",
+  "description": "BCI/EEG toolkit: public MOABB/BNCI datasets, pipeline build/validate, hosted training, BIDS export.",
+  "repository": "https://github.com/nimbusbci/nimbus-mcp",
+  "tools": [
+    {
+      "name": "account.whoami",
+      "description": "Who you are authenticated as: account email, plan (isPro / pioneer),\nthis month's free-run quota, and — with a hosted token — the token name\nand days until it expires. Call this first when setup guidance appears\nor to check which credential a session uses. In anonymous Local Free\nmode there is no account: the response says so (mode/tier) instead of\ndemanding a login.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "catalog.nodes",
+      "description": "List Nimbus pipeline node types (data, preprocessing, features, models...).\n\nUse catalog.node_schema(node_type) for one node's full config schema and ports.",
+      "inputSchema": {
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional filter by category id — e.g. \"data\",\n\"preprocessing\", \"feature\", \"model\" (singular ids; plurals such\nas \"models\"/\"features\" are accepted). An unknown category is an\nerror that lists the valid ids."
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "catalog.node_schema",
+      "description": "Full config JSON schema + input/output ports for one node type.",
+      "inputSchema": {
+        "properties": {
+          "node_type": {
+            "type": "string",
+            "description": "Node id from catalog.nodes (e.g. \"csp\", \"nimbus_lda\")."
+          }
+        },
+        "required": [
+          "node_type"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "catalog.templates",
+      "description": "List built-in starter pipelines (MI/P300/SSVEP...).\ncatalog.template(id) returns the graph. Each row carries ``datasetId``\n(catalog id, e.g. \"BNCI2014_001\" — the id catalog.leaderboard and\ncatalog.datasets use) and ``paradigm`` when the template loads a public dataset.",
+      "inputSchema": {
+        "properties": {
+          "dataset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only templates on this dataset id (e.g. \"BNCI2014_001\"); case-insensitive."
+          },
+          "paradigm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only templates with this paradigm (e.g. \"motor_imagery\", \"p300\", \"ssvep\")."
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "catalog.template",
+      "description": "Full template incl. the 'train' execGraph needed by execution.run/pipeline.validate.",
+      "inputSchema": {
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Template id from catalog.templates (e.g. \"mi_csp_lda\")."
+          }
+        },
+        "required": [
+          "template_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "catalog.datasets",
+      "description": "Curated public EEG datasets (MOABB packs) available to pipelines.",
+      "inputSchema": {
+        "properties": {
+          "only_on_disk": {
+            "default": true,
+            "type": "boolean",
+            "description": "Only return datasets whose data packs are present on this\nbackend (True by default; False also lists known-but-missing sets)."
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "catalog.leaderboard",
+      "description": "Public benchmark leaderboard: pipeline rankings per dataset.\n\nTwo tracks: the top-level ``within_session`` block (curated suite\npipelines) and ``crossSubject`` (leave-one-subject-out — curated\npipelines plus BYO ``python_model`` submissions; BYO rows carry\n``kind: \"byo\"`` and an ``owner`` name). Within each dataset, ``rows``\nsort desc by ``meanAccuracyPct`` (95% CI in ``ciLoPct``/``ciHiPct``).\n``packFingerprint`` identifies the exact dataset pack behind the\nscores; ``updated`` marks each dataset's most recent run. The\n``pretrainedFewTrial`` efficiency track means: accuracy at a\nprotocol-fixed 100-trials-per-subject budget — the frozen-backbone /\nfew-parameter rows that matter when calibration data is scarce\n(``paramsTrained`` shown per row so cost is readable next to\naccuracy). ``submittableDatasets`` is the set open for\n``leaderboard.submit``; a dataset can appear under ``crossSubject``\nand still be closed for new submissions.",
+      "inputSchema": {
+        "properties": {
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional dataset id. When set, every track is filtered\nto that dataset. Omit it for the full board."
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "leaderboard.submit",
+      "description": "Submit a BYO python_model to a leaderboard track for server-side scoring.\n\nNimbus scores it server-side under the track's fixed protocol — you\nsubmit code, never results. Poll ``leaderboard.status`` with the\nreturned ``submissionId``; scoring takes minutes (classical) to tens\nof minutes (deep). Requirements must be plain PyPI names/specs (max\n20, no URLs). Identical code resubmission is idempotent per track\n(``deduplicated: true``).\n\nVerification contract (tier model X10): ``verification=\"verified\"``\n(default) is the server-side-scored submission above — on the hosted\nbackend it is Pro-only; free accounts get a structured tier response.\n``verification=\"unverified_local\"`` names the designed Account-Free\nlane for locally-computed results; the backend has no unverified\nsubmission kind yet (see the response it returns — nothing is\nstored, and no row is faked). Anonymous callers get a structured\nlogin prompt: a submission needs an identity. Local (desktop/dev)\nbackends keep their existing server-side quota behaviour.",
+      "inputSchema": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "A dataset id from catalog.leaderboard\n``submittableDatasets`` (e.g. \"BNCI2014_001\"). A dataset can\nappear under crossSubject and still be closed for submission\n(BNCI2014_008 is scored there and is not in the open set)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name on the board (<=100 chars)."
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Python source defining a class with fit(X, y, info) and\npredict(X) (<=256KB; validate first with python.validate).\nRequired unless backbone_repo is set."
+          },
+          "class_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Contract class to instantiate; omit to auto-detect."
+          },
+          "requirements": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional PyPI requirements (e.g. [\"sklearn>=1.4\"])."
+          },
+          "track": {
+            "default": "cross_subject",
+            "enum": [
+              "cross_subject",
+              "pretrained_few_trial"
+            ],
+            "type": "string",
+            "description": "\"cross_subject\" (default — full-data leave-one-subject-out,\nseed 42) or \"pretrained_few_trial\" (efficiency track: LOSO with\na protocol-fixed 100-trials-per-subject cap; code that imports\ntorch must declare its trained parameter count as a class\nattribute — PARAMS_TRAINED = <int> — which becomes the row's\nparamsTrained and is cross-checked when computable)."
+          },
+          "verification": {
+            "default": "verified",
+            "enum": [
+              "verified",
+              "unverified_local"
+            ],
+            "type": "string",
+            "description": "\"verified\" (default; server-side scored, Pro on\nthe hosted backend) or \"unverified_local\" (Account-Free\nlocally-computed lane; see the tool description for its\ncurrent backend status)."
+          },
+          "backbone_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Checkpoint family for the BYO backbone lane — one\nof the zoo's supported kinds (e.g. \"cbramod\", \"labram\")."
+          },
+          "backbone_repo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "HF 'org/name' repo id for the BYO backbone lane."
+          },
+          "backbone_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Full 40-char commit SHA pinning the backbone."
+          },
+          "backbone_license": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "License declared for the backbone checkpoint."
+          }
+        },
+        "required": [
+          "dataset_id",
+          "name"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "leaderboard.status",
+      "description": "Fetch one of your leaderboard submissions (owner-only).\n\nReturns status (queued | scoring | done | failed), metrics when done\n(meanAccuracyPct + CI, same shape as leaderboard rows), or the error\nthat failed it.",
+      "inputSchema": {
+        "properties": {
+          "submission_id": {
+            "type": "string",
+            "description": "The submissionId returned by leaderboard.submit."
+          }
+        },
+        "required": [
+          "submission_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "leaderboard.mine",
+      "description": "List your leaderboard submissions (newest first), all datasets.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pipeline.validate",
+      "description": "Validate a pipeline graph before running.\nExecGraphSnapshot: {nodes: [{id, type, config}], connections: [{from, to}]}.\nBuild it from catalog.template(id).train or from scratch using catalog.nodes().",
+      "inputSchema": {
+        "properties": {
+          "train_graph": {
+            "additionalProperties": true,
+            "type": "object",
+            "description": "The graph to validate ({nodes, connections})."
+          }
+        },
+        "required": [
+          "train_graph"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pipeline.validate_node",
+      "description": "Validate one node's config (schema + semantic checks).\n\nCatches the same value errors as pipeline.validate for a single node\n(inverted bandpass, CSP components vs channel count when dataset is set).",
+      "inputSchema": {
+        "properties": {
+          "node_type": {
+            "type": "string",
+            "description": "Node type id from catalog.nodes (e.g. \"csp\", \"bandpass_filter\")."
+          },
+          "config": {
+            "additionalProperties": true,
+            "type": "object",
+            "description": "The node's config object to check."
+          },
+          "dataset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional MOABB pack id (e.g. \"BNCI2014_001\") so CSP/Nyquist\nchecks can use channel count and sampling rate. Omitted → those\ncontext checks are skipped; inverted-band checks still run."
+          }
+        },
+        "required": [
+          "node_type",
+          "config"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "execution.run",
+      "description": "Start a pipeline run (NON-BLOCKING). Returns executionId — poll with\nexecution.get() until status is completed/failed, then execution.results().\nIf an identical graph is already running for you, the run still starts but\nthe response carries a ``warning`` + ``duplicateOf`` ids (cancel one with\nexecution.cancel to avoid paying twice).\nThe server runs a limited number of executions at once (3 by default); when\nall slots are busy the call fails immediately with 429\nnimbus.execution.queue_full and a retryAfter (seconds) — wait, then retry.",
+      "inputSchema": {
+        "properties": {
+          "train_graph": {
+            "additionalProperties": true,
+            "type": "object",
+            "description": "Pipeline graph {nodes: [{id, type, config}], connections:\n[{from, to}]} as built by catalog.template/pipeline.validate."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Display name for the run (shown in the Runs list)."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional longer description of the experiment."
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional dataset subject code (e.g. \"S01\") recorded with the run."
+          },
+          "layout": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional canvas positions {nodes: {id: {x, y}}}; a deterministic\ngrid is synthesized when omitted."
+          }
+        },
+        "required": [
+          "train_graph"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "execution.cancel",
+      "description": "Cancel a running execution.",
+      "inputSchema": {
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "The run to terminate (from execution.run/execution.list)."
+          }
+        },
+        "required": [
+          "execution_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "execution.delete",
+      "description": "Permanently delete one of your finished runs (completed/failed/cancelled)\nwith its results. Running runs must be cancelled first (409\nnimbus.execution.delete_not_terminal). Owner only.",
+      "inputSchema": {
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "The run to delete (from execution.run/execution.list)."
+          },
+          "confirm": {
+            "default": false,
+            "type": "boolean",
+            "description": "MUST be true to delete — the explicit user go-ahead."
+          }
+        },
+        "required": [
+          "execution_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "execution.get",
+      "description": "Execution status summary (status: running/completed/failed/cancelled).\n\nSummary fields: ``dataset`` is the human-readable display label\n(e.g. \"BCIIV2a\"); ``datasetId`` is the catalog id (e.g. \"BNCI2014_001\")\naccepted by other tools (data.inspect_dataset, public_data.dataset).\n``title`` is the run name shown in Studio.",
+      "inputSchema": {
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "The run to check (from execution.run/execution.list)."
+          }
+        },
+        "required": [
+          "execution_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "execution.list",
+      "description": "Recent executions. Optional status filter (running/completed/failed/cancelled).\n\nPer-run fields: ``dataset`` is the human-readable display label\n(e.g. \"BCIIV2a\"); ``datasetId`` is the catalog id (e.g. \"BNCI2014_001\")\naccepted by other tools (data.inspect_dataset, public_data.dataset).\n``title`` is the run name shown in Studio.",
+      "inputSchema": {
+        "properties": {
+          "limit": {
+            "default": 20,
+            "type": "integer",
+            "description": "Maximum number of runs to return (default 20)."
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "enum": [
+              "running",
+              "completed",
+              "failed",
+              "cancelled",
+              null
+            ],
+            "description": "Filter by run status: running/completed/failed/cancelled."
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "execution.results",
+      "description": "Metrics for a completed run. Trimmed by default (accuracy, kappa, ITR,\nconfusion matrix, per-class); full=True returns the complete result object.",
+      "inputSchema": {
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "The completed run to fetch metrics for."
+          },
+          "full": {
+            "default": false,
+            "type": "boolean",
+            "description": "Return the backend's complete result object (all fields)."
+          }
+        },
+        "required": [
+          "execution_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "calibration.start",
+      "description": "Start a guided subject calibration session (NON-BLOCKING; confirm-gated —\nthe device goes on a human's head). The Nimbus Studio app shows the cues on\nits calibration dashboard automatically; poll calibration.status.\nRequires a Pro plan (hosted token or Pro session): calibration nodes and\ncustom-data training are gated by the freemium node policy; local\nX-MCP-Key principals pass only when the desktop app flags the signed-in\nPro session (MCP_LOCAL_IS_PRO).",
+      "inputSchema": {
+        "properties": {
+          "paradigm": {
+            "default": "mi",
+            "type": "string",
+            "description": "mi | p300 | sart | target_hit."
+          },
+          "confirm": {
+            "default": false,
+            "type": "boolean",
+            "description": "MUST be true — explicit user go-ahead for a session on their head."
+          },
+          "trials_per_class": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Override the template's trial count (minimum 5)."
+          },
+          "classes": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Override class list [{id,label,cue}] (MI default: left/right hand)."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Display name recorded on the execution."
+          },
+          "device_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Device id from device.list (omit → template default synthetic)."
+          },
+          "connection_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Device selector when several exist (e.g. serial vs wifi)."
+          },
+          "port": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Serial/COM port for wired devices."
+          },
+          "ip_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Device IP for network/wifi devices."
+          },
+          "ip_port": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Port for network devices."
+          },
+          "stream_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LSL stream name (LSL devices)."
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LSL source id."
+          },
+          "mac_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Bluetooth MAC (BT devices)."
+          },
+          "serial_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Device serial (some BLE stacks)."
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "calibration.status",
+      "description": "Live snapshot of a calibration session (phase, current trial, progress,\npaused). Once complete, carries the recorded upload — call\ncalibration.train to turn it into the subject's own classifier.",
+      "inputSchema": {
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "The calibration run to inspect (from calibration.start)."
+          }
+        },
+        "required": [
+          "execution_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "calibration.pause",
+      "description": "Pause a running calibration between trials (cues hold; resume anytime).",
+      "inputSchema": {
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "The calibration run to pause."
+          }
+        },
+        "required": [
+          "execution_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "calibration.resume",
+      "description": "Resume a paused calibration session.",
+      "inputSchema": {
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "The calibration run to resume."
+          }
+        },
+        "required": [
+          "execution_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "calibration.train",
+      "description": "Train the subject's own classifier from a COMPLETED calibration session\n(NON-BLOCKING). Fetches the recorded upload, wires it into a train\npipeline as a custom_data source, and starts the run. Requires a Pro\nplan (custom_data training is freemium-gated). The calibrate→train\nhandoff resolves on every backend, desktop-local included; only\nrecordings made before the desktop execution-linkage build resolve\nno upload — rerun calibration.start for those.",
+      "inputSchema": {
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "The COMPLETED calibration run (from calibration.start)."
+          },
+          "paradigm": {
+            "default": "mi",
+            "type": "string",
+            "description": "Paradigm of the recording (mi | p300 | sart | target_hit);\nmi and p300 have default train templates."
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Train template to use (e.g. from catalog.templates);\nrequired for sart/target_hit (mi defaults to mi_headband_csp_lda,\np300 to p300_hardware_xdawn_lda)."
+          },
+          "train_graph": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit train graph instead of a template; its first\ndata node (custom_data/public_data) is rewired onto the recording."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Display name recorded on the training run."
+          }
+        },
+        "required": [
+          "execution_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "experiment.run",
+      "description": "Run 1-25 pipelines as ONE paced experiment (NON-BLOCKING). Returns an\nexperimentId immediately; a background thread submits at most 2 runs at\na time (min(max_concurrent, 2)), retries queue-full up to 3 times per\nrun, and polls each execution to completion. Poll experiment.get() for\nper-run status and, once finished, aggregated metrics.\n\nPORTABILITY: the experiment record is written through to the\nNimbus server under your account (at start and at completion), so\nexperiment.get works from ANY entry point — local stdio, hosted\ngateway, another machine — signed in with the same account/token.\nIf the server is unreachable when the experiment starts it still\nruns and polls locally, but other entry points cannot read it\nuntil a write-through succeeds (#518).",
+      "inputSchema": {
+        "properties": {
+          "runs": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "description": "1-25 entries, each {name: str, train_graph: {nodes, connections}}\n(same graph shape as execution.run's train_graph)."
+          },
+          "max_concurrent": {
+            "default": 2,
+            "type": "integer",
+            "description": "Parallel submissions cap, clamped to 1-2 (default 2)."
+          }
+        },
+        "required": [
+          "runs"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "experiment.delete",
+      "description": "Delete one of your experiment records (server + this machine's local\ncache). Its individual runs are kept — delete them with execution.delete.\nA still-running experiment cannot be deleted.",
+      "inputSchema": {
+        "properties": {
+          "experiment_id": {
+            "type": "string",
+            "description": "The experiment to delete (from experiment.run)."
+          },
+          "confirm": {
+            "default": false,
+            "type": "boolean",
+            "description": "MUST be true to delete — the explicit user go-ahead."
+          }
+        },
+        "required": [
+          "experiment_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "experiment.get",
+      "description": "Experiment snapshot: status (running/completed/failed), per-run rows\n({name, executionId, status, error?, metrics?, evaluationKind?}) and,\nonce finished, aggregates over completed runs only: per-metric\n{mean, std, best, n}, plus ``pooledExecutionIds`` / ``pooledRunNames``\n/ ``kindBreakdown`` (per-subject vs LOSO etc. — each row has kind, n,\nmean, std, executionIds, runNames; #470). Pooled headline means are\nunchanged; kindBreakdown labels what was pooled. std is population;\nNone below 2 values. kindBreakdown is always present when aggregates\nexist (including single-kind experiments).\n\nPORTABILITY: experiment records are stored on the Nimbus server\nunder your account, so any entry point (local stdio, hosted\ngateway, another machine) signed in with the same account/token\ncan read them; the serving process and the local\n~/.nimbus/experiments store remain as fast-path caches.\nExperiments run before server-side storage landed exist only in\nthe origin machine's local store and read as unknown elsewhere\n(#518).",
+      "inputSchema": {
+        "properties": {
+          "experiment_id": {
+            "type": "string",
+            "description": "The experiment to inspect (from experiment.run)."
+          }
+        },
+        "required": [
+          "experiment_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "execution.artifacts",
+      "description": "Trained artifacts (models/filters, e.g. *.pkl) saved by an execution.",
+      "inputSchema": {
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "Run whose artifacts to list."
+          }
+        },
+        "required": [
+          "execution_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "execution.download_artifact",
+      "description": "Download one artifact file.\n\nLocal/stdio: saved to NIMBUS_EXPORT_DIR/executions/<id>/ and its path returned.\nHosted gateway: returned inline as ``contentBase64`` (up to 1 MB of base64);\nlarger files point to Nimbus Studio. Nothing is written on the gateway.",
+      "inputSchema": {
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "Run that produced the artifact."
+          },
+          "artifact_name": {
+            "type": "string",
+            "description": "File name from execution.artifacts (e.g. \"nimbus_lda.pkl\")."
+          }
+        },
+        "required": [
+          "execution_id",
+          "artifact_name"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pipeline.export",
+      "description": "Export the pipeline as a standalone runnable Python bundle (zip).\n\nLocal/stdio: the zip is saved under NIMBUS_EXPORT_DIR/exports and its path\nreturned. Hosted gateway: the zip is returned inline as ``contentBase64``\n(up to 1 MB of base64). UI-only nodes (interactive_application) are left out and\nlisted in ``exportNotes``.",
+      "inputSchema": {
+        "properties": {
+          "train_graph": {
+            "additionalProperties": true,
+            "type": "object",
+            "description": "Pipeline graph {nodes, connections} to export."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional name recorded inside the bundle."
+          }
+        },
+        "required": [
+          "train_graph"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "bids.export_dataset",
+      "description": "Export a Nimbus dataset as a BIDS-layout zip (local: saved to\nNIMBUS_EXPORT_DIR/bids/; hosted gateway: inline ``contentBase64``, up to 1 MB).\n\nContinuous sources (EDF/BDF uploads, stream recordings) export as BIDS-raw\n(EDF byte-passthrough; recordings converted HDF5→EDF with events.tsv).\nEpoched sources (MOABB packs, trial-table uploads) export as BIDS-derivatives\n(data passthrough + descriptive trial_index/label/session/run events — no\nfabricated onsets). The zip embeds nimbus_export_manifest.json with sha256s.",
+      "inputSchema": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "description": "Dataset id — a MOABB pack id (e.g. \"BNCI2014_001\"), an upload\npath (as returned by data.upload), or a recording name. Auto-detected."
+          },
+          "subjects": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Pack exports only — subject filter (e.g. [\"S01\", \"S03\"]) to\nbound zip size; default exports all installed subjects."
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "enum": [
+              "auto",
+              "pack",
+              "upload",
+              "recording",
+              null
+            ],
+            "description": "Optional explicit source kind: pack|upload|recording (default auto)."
+          }
+        },
+        "required": [
+          "dataset"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "bids.export_execution",
+      "description": "Export an execution's results as a BIDS-derivative zip (metrics.json,\nper-subject participants.tsv, protocol.json, full pipeline_snapshot.json,\npredictions.tsv when stored, provenance/execution.json). Local: saved to\nNIMBUS_EXPORT_DIR/bids/. Hosted gateway: inline ``contentBase64`` (up to\n1 MB of base64); larger zips point to Nimbus Studio.",
+      "inputSchema": {
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "Run whose results to export (from execution.run)."
+          }
+        },
+        "required": [
+          "execution_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "device.list",
+      "description": "EEG devices supported by this backend (OpenBCI, Muse, BrainBit, LSL, PiEEG...).",
+      "inputSchema": {
+        "properties": {},
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "device.test",
+      "description": "Test a device connection WITHOUT starting a stream (safe, no confirm needed).",
+      "inputSchema": {
+        "properties": {
+          "device_type": {
+            "type": "string",
+            "description": "Device id from device.list (e.g. \"brainbit\", \"muse\")."
+          },
+          "connection_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Device-specific selector when several exist (e.g. serial vs wifi)."
+          },
+          "port": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Serial/COM port for wired devices."
+          },
+          "ip_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Device IP for network/wifi devices."
+          },
+          "ip_port": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Port for network devices."
+          },
+          "stream_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LSL stream name (LSL devices)."
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LSL source id."
+          },
+          "mac_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Bluetooth MAC (BT devices)."
+          },
+          "serial_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Device serial (some BLE stacks)."
+          }
+        },
+        "required": [
+          "device_type"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "stream.start",
+      "description": "Connect an EEG device and START a live streaming session on the user's head.\nRequires confirm=True; call device.test first. Track with stream.status().\nIdle watchdog: if no stream.status()/stream.telemetry() poll happens for\nidle_timeout_sec (default 900), the session is stopped and the device\ndisconnected automatically — an abandoned stream never keeps running on\nthe user's head. Any poll resets the timer; idle_timeout_sec=0 disables\nthe watchdog.",
+      "inputSchema": {
+        "properties": {
+          "device_type": {
+            "type": "string",
+            "description": "Device id from device.list (e.g. \"brainbit\")."
+          },
+          "confirm": {
+            "default": false,
+            "type": "boolean",
+            "description": "MUST be true to start — the explicit user go-ahead for a live\nsession on their head; anything else is refused with zero requests."
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional existing session to resume/reuse."
+          },
+          "chunk_size": {
+            "default": 125,
+            "type": "integer",
+            "description": "Samples per streamed chunk (default 125)."
+          },
+          "n_channels": {
+            "default": 8,
+            "type": "integer",
+            "description": "Channel count to open (default 8)."
+          },
+          "connection_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Device-specific selector (e.g. serial vs wifi)."
+          },
+          "port": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Serial/COM port for wired devices."
+          },
+          "ip_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Device IP for network/wifi devices."
+          },
+          "ip_port": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Port for network devices."
+          },
+          "stream_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LSL stream name (LSL devices)."
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LSL source id."
+          },
+          "mac_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Bluetooth MAC (BT devices)."
+          },
+          "serial_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Device serial (some BLE stacks)."
+          },
+          "idle_timeout_sec": {
+            "default": 900,
+            "type": "integer",
+            "description": "Watchdog: stop+disconnect after this many seconds\nwithout a status poll (default 900; 0 disables)."
+          }
+        },
+        "required": [
+          "device_type"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "stream.status",
+      "description": "Live snapshot of a streaming session (running, deviceConnected).\nPolling this also feeds the idle watchdog: each call resets the\nsession's idle timer (see stream.start's idle_timeout_sec).",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "The streaming session to inspect."
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "stream.stop",
+      "description": "Stop a streaming session and disconnect the device (always safe to call).\nAlso removes the session from the idle watchdog so it cannot fire after\nan explicit stop.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "The streaming session to stop."
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "plots.confusion",
+      "description": "Confusion-matrix figure for one execution: heatmap with trial\ncounts + per-class accuracy bars, rendered as a PNG the assistant can\nsee. Use it right after execution.results to eyeball WHICH classes are\nconfused, not just the accuracy number.",
+      "inputSchema": {
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "Run to plot (from execution.run / execution.results)."
+          },
+          "matrix": {
+            "default": "eval",
+            "type": "string",
+            "description": "\"eval\" (held-out, default) or \"train\" (fit-set / cross-validation).\nCV and evaluation-plan runs often have no eval matrix — use \"train\"."
+          },
+          "save": {
+            "default": false,
+            "type": "boolean",
+            "description": "Local/stdio: also write the PNG to NIMBUS_EXPORT_DIR/plots/ and return\nits path. Ignored on the hosted gateway (the image is returned inline)."
+          }
+        },
+        "required": [
+          "execution_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "plots.dataset",
+      "description": "Figure over an EEG data source — the visual companion to\ndata.inspect_dataset. kind=psd (Welch, channel mean bold),\nkind=bandpower (channel × band dB heatmap), kind=topomap (band-power\nscalp map), kind=spectrogram (time-frequency for one channel). Sources\nare the same ones inspect uses: MOABB packs, uploads, local files.",
+      "inputSchema": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "psd",
+              "topomap",
+              "bandpower",
+              "spectrogram"
+            ],
+            "type": "string",
+            "description": "Figure type: psd | topomap | bandpower | spectrogram."
+          },
+          "source": {
+            "enum": [
+              "dataset",
+              "upload",
+              "local"
+            ],
+            "type": "string",
+            "description": "\"dataset\" (MOABB pack), \"upload\" (path from data.upload), or\n\"local\" (absolute path, local backend only)."
+          },
+          "dataset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "MOABB dataset id, e.g. \"BNCI2014_001\" (source=dataset)."
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Subject id, e.g. \"S01\" (source=dataset)."
+          },
+          "mode": {
+            "default": "all",
+            "enum": [
+              "training",
+              "evaluation",
+              "all"
+            ],
+            "type": "string",
+            "description": "Pack split to load: training | evaluation | all (source=dataset)."
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Upload path (source=upload) or absolute local path (source=local)."
+          },
+          "band": {
+            "default": "alpha",
+            "enum": [
+              "delta",
+              "theta",
+              "alpha",
+              "beta",
+              "gamma"
+            ],
+            "type": "string",
+            "description": "Band for kind=topomap: delta|theta|alpha|beta|gamma (default alpha)."
+          },
+          "channel_idx": {
+            "default": 0,
+            "type": "integer",
+            "description": "0-based channel for kind=spectrogram (default 0)."
+          },
+          "save": {
+            "default": false,
+            "type": "boolean",
+            "description": "Local/stdio: also write the PNG to NIMBUS_EXPORT_DIR/plots/ and return\nits path. Ignored on the hosted gateway (the image is returned inline)."
+          }
+        },
+        "required": [
+          "kind",
+          "source"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "plots.erp",
+      "description": "ERP butterfly figure from epoched data: one subplot per class, all\nchannel means (thin) + across-channel mean (bold), time-locked to the\ntrial event. Shows whether class-conditioned evoked structure exists\nBEFORE training anything.",
+      "inputSchema": {
+        "properties": {
+          "source": {
+            "enum": [
+              "dataset",
+              "upload",
+              "local"
+            ],
+            "type": "string",
+            "description": "\"dataset\" (MOABB pack), \"upload\" (path from data.upload), or\n\"local\" (absolute path, local backend only)."
+          },
+          "dataset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "MOABB dataset id, e.g. \"BNCI2014_001\" (source=dataset)."
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Subject id, e.g. \"S01\" (source=dataset)."
+          },
+          "mode": {
+            "default": "all",
+            "enum": [
+              "training",
+              "evaluation",
+              "all"
+            ],
+            "type": "string",
+            "description": "Pack split to load: training | evaluation | all (source=dataset)."
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Upload path (source=upload) or absolute local path (source=local)."
+          },
+          "max_channels": {
+            "default": 16,
+            "type": "integer",
+            "description": "Channels drawn per class subplot (default 16, max 64)."
+          },
+          "save": {
+            "default": false,
+            "type": "boolean",
+            "description": "Local/stdio: also write the PNG to NIMBUS_EXPORT_DIR/plots/ and return\nits path. Ignored on the hosted gateway (the image is returned inline)."
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "plots.leaderboard",
+      "description": "Leaderboard bar chart for one dataset: accuracy with 95% CI\nwhiskers, best first; BYO python_model submissions highlighted in a\ndistinct color. The visual companion to catalog.leaderboard. On the\npretrained_few_trial track the figure also includes the classical\nLOSO baseline as a muted side panel for comparison.",
+      "inputSchema": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset to chart, e.g. \"BNCI2014_001\" (see catalog.leaderboard)."
+          },
+          "track": {
+            "default": "within_session",
+            "enum": [
+              "within_session",
+              "crossSubject",
+              "pretrained_few_trial"
+            ],
+            "type": "string",
+            "description": "\"within_session\" (curated 5-fold), \"crossSubject\" (LOSO,\ncurated + BYO submissions), or \"pretrained_few_trial\" (the\nefficiency track: LOSO at the protocol's fixed per-subject\ntrial budget — the figure also includes the classical LOSO\nbaseline as a muted side panel for comparison)."
+          },
+          "save": {
+            "default": false,
+            "type": "boolean",
+            "description": "Local/stdio: also write the PNG to NIMBUS_EXPORT_DIR/plots/ and return\nits path. Ignored on the hosted gateway (the image is returned inline)."
+          }
+        },
+        "required": [
+          "dataset_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "stream.telemetry",
+      "description": "Live snapshot of a streaming session: latest prediction + recent window,\nsignal quality (meanChannelQuality, snrDb, artifactProbability), indicators,\nrunning stats. Poll this while a session runs. Works with OR without a\ndeployed model: modelless hardware streams (no classifier) report live\nsignal quality + focus/relaxation band-power indicators with\nlatestPrediction null; deployed sessions additionally carry predictions\nand confidence stats. Expect low\nconfidence during filter/ASR warm-up (first seconds); quality < 0.5 or high\nartifactProbability means the signal is poor. 404 => session not active in\nthis backend. Each poll also feeds the idle watchdog (see stream.start's\nidle_timeout_sec), keeping an actively watched session alive.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "The streaming session to read telemetry for."
+          },
+          "window": {
+            "default": 50,
+            "type": "integer",
+            "description": "How many recent predictions/chunks to include (default 50)."
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "data.upload",
+      "description": "Upload an EEG file (.edf/.bdf/.mat/.csv/.txt/.tsv/.h5/.hdf5, <=500MB) to the\nbackend and get the registered path for a custom_data node.\n\nsampling_rate (Hz, e.g. 250.0) is REQUIRED for plain CSV/TSV/TXT files\nwithout embedded metadata — uploads without it are rejected (no silent\n250 Hz assumption). format overrides extension-based detection\n(auto, mat, csv, tsv, txt, edf, bdf, h5, hdf5).",
+      "inputSchema": {
+        "properties": {
+          "file_path": {
+            "type": "string",
+            "description": "Local file to upload (.edf/.bdf/.mat/.csv/.txt/.tsv/.h5/.hdf5, <=500MB)."
+          },
+          "dataset_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional label for the uploaded dataset."
+          },
+          "sampling_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Hz for headerless CSV/TSV/TXT (REQUIRED there, e.g. 250.0)."
+          },
+          "format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Override extension-based detection (auto|mat|csv|tsv|txt|edf|bdf|h5|hdf5)."
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "data.delete_upload",
+      "description": "Delete an uploaded file from your account (disk + registry).\n\nRequires confirm=True. Pass the path returned by data.upload\n(file.path). Only your own uploads can be deleted; missing paths\nreturn not-found.",
+      "inputSchema": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Upload path from data.upload (e.g. user_…/file.csv)."
+          },
+          "confirm": {
+            "default": false,
+            "type": "boolean",
+            "description": "MUST be true to delete — the explicit user go-ahead."
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "data.inspect_dataset",
+      "description": "Exploratory summary of a public EEG dataset (MOABB pack): channels,\nsampling rate, trial/class balance, per-channel µV stats, band powers\nand a PSD overview.\n\nLook at the data BEFORE building pipelines: class balance drives\nstratification choices (imbalanced classes skew accuracy), and\nflatlined channels mean a montage/reference problem worth fixing\nfirst. subject defaults to the dataset's catalog ``defaultSubject``\n(see catalog.datasets), e.g. \"S01\"; a comma-list like\n\"S01,S03\" loads a cohort. mode: training | evaluation | all.\nUnits note: values are ASSUMED volts by the loader — a µV-native file\nreads 1e6x too large; set unitsScale in a pipeline's custom_data\nconfig when needed.",
+      "inputSchema": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "description": "Dataset id from catalog.datasets (e.g. \"BNCI2014_001\")."
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Subject code (\"S01\") or comma-list cohort (\"S01,S03\"); defaults to\nthe catalog defaultSubject."
+          },
+          "mode": {
+            "default": "all",
+            "enum": [
+              "training",
+              "evaluation",
+              "all"
+            ],
+            "type": "string",
+            "description": "Which split to summarize — training | evaluation | all."
+          }
+        },
+        "required": [
+          "dataset"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "data.inspect_file",
+      "description": "Exploratory summary of an EEG file (.edf/.bdf/.mat/.csv/.tsv/.txt/.h5):\nchannels, sampling rate, trial/class balance, per-channel µV stats,\nband powers and a PSD overview.\n\nThe path shape picks the source: ABSOLUTE path → read the file from\ndisk (only on a LOCAL backend: desktop app / MCP local mode — no\nupload needed); RELATIVE path (the one data.upload returns) → describe\nthe uploaded file, which works on ANY backend (hosted or local).\n\nLook at the data BEFORE building pipelines: class balance drives\nstratification choices, and flatlined channels mean a\nmontage/reference problem worth fixing first. Units note: values are\nASSUMED volts by the loader — a µV-native CSV reads 1e6x too large;\nset unitsScale in a pipeline's custom_data config when needed. On a\nhosted backend absolute paths are refused with an error that explains\nhow to proceed (upload the file first or switch to a local backend).\n\nCSV/TSV/TXT files have no embedded sampling rate: pass sampling_rate\n(Hz) for them — the backend never assumes 250 Hz. Formats that embed\ntheir rate (EDF/BDF/MAT/H5) ignore it.",
+      "inputSchema": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "ABSOLUTE filesystem path (`~` is expanded; local backends\nonly) or the RELATIVE upload path returned by data.upload\n(works on any backend)."
+          },
+          "sampling_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Hz for CSV/TSV/TXT files (REQUIRED there, e.g. 250.0)."
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "project.create",
+      "description": "Create a project (container for one pipeline document). Returns projectId.",
+      "inputSchema": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Project display name (e.g. \"MI CSP-LDA sweep\")."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional longer description shown in the studio."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "project.list",
+      "description": "List projects owned by the current principal (agent work included).",
+      "inputSchema": {
+        "properties": {},
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "project.save",
+      "description": "Save a pipeline graph into a project (visible on the studio canvas).\n\nAlways pass expected_revision from the last project.load (or a prior\nsave/create response). When it does not match the current server\nrevision, the save fails with a conflict — it does NOT silently\noverwrite concurrent edits. Omitting it is rejected so a stale\nsingle-writer convenience path cannot wipe another client's work.",
+      "inputSchema": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Target project (from project.create/project.list)."
+          },
+          "train_graph": {
+            "additionalProperties": true,
+            "type": "object",
+            "description": "Pipeline graph {nodes, connections} to persist."
+          },
+          "expected_revision": {
+            "type": "integer",
+            "description": "Optimistic-concurrency base from project.load /\na prior save. Required."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional pipeline name stored on the document."
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional dataset subject code (e.g. \"S01\") for this pipeline."
+          }
+        },
+        "required": [
+          "project_id",
+          "train_graph",
+          "expected_revision"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "project.load",
+      "description": "Load a project's saved pipeline (train graph + meta) for editing/re-running.",
+      "inputSchema": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project whose pipeline document to load."
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "project.rename",
+      "description": "Rename a project you own (max 200 characters).",
+      "inputSchema": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project to rename (from project.create/project.list)."
+          },
+          "name": {
+            "type": "string",
+            "description": "New display name."
+          }
+        },
+        "required": [
+          "project_id",
+          "name"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "project.delete",
+      "description": "Delete a project (and its saved pipeline document) from the studio workspace.\n\nRequires confirm=True: this removes the project from the user's project\nlist. Executions already run from it are not affected. Find ids with\nproject.list.",
+      "inputSchema": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project to delete (from project.create/project.list)."
+          },
+          "confirm": {
+            "default": false,
+            "type": "boolean",
+            "description": "MUST be true to delete — the explicit user go-ahead."
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "protocol.validate",
+      "description": "Validate a neurofeedback protocol document WITHOUT saving it.\nReturns {valid: true, spec} on success, or {valid: false, errors: [...]}\nwith the per-violation list (loc/msg) when the document is invalid —\nthe verdict is data, never an exception.",
+      "inputSchema": {
+        "properties": {
+          "spec": {
+            "additionalProperties": true,
+            "type": "object",
+            "description": "Wire-format protocol document (camelCase): id, name,\nindicator {name, transform}, armDefaults, blocks\n[{id, kind: assessment|training, durationSec, feedback?}],\nthreshold, sessions, breakCriteria."
+          }
+        },
+        "required": [
+          "spec"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "protocol.save",
+      "description": "Validate and persist the NEXT VERSION of a protocol document\n(confirm-gated: each call appends a version row; accidental calls\nclutter the version history). Edits create a new version — the\nassignment pins the version it runs.",
+      "inputSchema": {
+        "properties": {
+          "spec": {
+            "additionalProperties": true,
+            "type": "object",
+            "description": "Wire-format protocol document (validate first to iterate)."
+          },
+          "confirm": {
+            "default": false,
+            "type": "boolean",
+            "description": "MUST be true to write."
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional — bind the version to a project (the project\nprotocol page lists bound ids). Omitted, the id inherits its\nlatest version's binding server-side."
+          }
+        },
+        "required": [
+          "spec"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "protocol.list",
+      "description": "Every saved protocol id at its latest version.",
+      "inputSchema": {
+        "properties": {
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional — narrow the list to that project's\nprotocols (the project protocol page scope)."
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "protocol.start_assignment",
+      "description": "Enroll a subject and prepare their neurofeedback deploy session\n(confirm-gated — a session runs on a human). Creates the assignment\n(yoked sham arms REQUIRE yoked_donor_upload_id: a recorded simulated\nsession's upload — mint one by running an active-arm session and\ndata.upload-ing its recording), then persists the protocol graph as a\ndeployable execution. Requires a Pro plan for LIVE hardware sessions;\nsimulated-source sessions (the default template) are free.\n\nGraph source: execution_id reuses THAT run's stored graph (it must\ncontain a protocol_session node; no device is pre-connected — the\ndeploy session's data source stays yours). Without execution_id the\nbuilt-in template graph is cloned — simulated source → bandpass →\nbandpower_indicator → protocol_session stamped with the protocol refs —\nand a simulated device is connected to the returned session id.\n\nThe session starts when a client opens {statusUrl} (the deploy WS),\nsends init_deployment with modelExecutionId={executionId}, then start;\nthe Studio app shows the feedback panel automatically. Poll\nprotocol.session_status; stop with protocol.stop (the recording's\nblock annotations + assignment progression are written on stop).",
+      "inputSchema": {
+        "properties": {
+          "protocol_id": {
+            "type": "string",
+            "description": "Saved protocol id (protocol.save)."
+          },
+          "protocol_version": {
+            "type": "integer",
+            "description": "Immutable version the assignment pins."
+          },
+          "subject_label": {
+            "type": "string",
+            "description": "Subject identifier (e.g. \"S01\")."
+          },
+          "arm": {
+            "type": "string",
+            "description": "active | sham."
+          },
+          "confirm": {
+            "default": false,
+            "type": "boolean",
+            "description": "MUST be true — explicit go-ahead for a session on a human."
+          },
+          "yoked_donor_upload_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Donor recording upload (required when the\narm's blocks resolve to yoked — the backend validates coverage)."
+          },
+          "execution_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional completed execution whose stored graph\ncarries a protocol_session node; default clones the template."
+          }
+        },
+        "required": [
+          "protocol_id",
+          "protocol_version",
+          "subject_label",
+          "arm"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "protocol.session_status",
+      "description": "Live snapshot of a protocol deploy session: the scheduler block /\nsession progress + threshold state (under ``protocol``) beside the\ntelemetry window (recent indicators, quality, stats).",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "The deploy session to inspect (from start_assignment)."
+          },
+          "window": {
+            "default": 50,
+            "type": "integer",
+            "description": "How many recent predictions to include (1-200, default 50)."
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "protocol.pause",
+      "description": "Pause a running protocol session (blocks freeze; the session and\ndevice stay alive — resume with protocol.resume). Simulated and\nplayback sessions only while paused: no data is recorded.",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "The deploy session to pause."
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "protocol.resume",
+      "description": "Resume a paused protocol session (restarts the server-driven device\nloop). Live-hardware resume requires a Pro plan; simulated sessions are\nfree. Pass the session's channel count (start_assignment reports it).",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "The deploy session to resume."
+          },
+          "chunk_size": {
+            "default": 125,
+            "type": "integer",
+            "description": "Samples per streamed chunk (default 125)."
+          },
+          "n_channels": {
+            "default": 4,
+            "type": "integer",
+            "description": "Session channel count (the built-in template opens 4)."
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "protocol.stop",
+      "description": "Stop a protocol session (always safe to call): stops streaming,\nsaves the block-annotated recording, advances the assignment when the\nscheduler reached its natural end, and disconnects the device\n(best-effort — a failed disconnect is reported, never raised).",
+      "inputSchema": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "The deploy session to stop."
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "protocol.export_stats",
+      "description": "Paired pre/post analysis for one assignment's recorded sessions:\nper-block aggregates (descriptive + CSV), paired t / Wilcoxon / dz\n(per-statistic minimums: paired t and Cohen's dz need ≥ 3 completed\nsessions, Wilcoxon needs ≥ 5), specificity notes, the\nadaptive-threshold trajectory, and a pre/post figure (base64 PNG —\nrender or save it to look at the effect). An assignment with no\nrecordings yet returns the empty payload with a note, never an error.",
+      "inputSchema": {
+        "properties": {
+          "assignment_id": {
+            "type": "string",
+            "description": "The assignment to analyze (from start_assignment)."
+          }
+        },
+        "required": [
+          "assignment_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "python.validate",
+      "description": "Statically check a python_model script (BYO model class) without running it.\n\nCompiles the source and verifies the contract — a class with\nfit(X, y, info) and predict(X); optional predict_proba(X) unlocks\nconfidence panels. Never executes the code, so it is safe against the\nhosted backend. Use it before execution.run to catch syntax errors,\nmissing methods, or the wrong class name cheaply.",
+      "inputSchema": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Python source of the model class (<=256KB UTF-8)."
+          },
+          "class_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Contract class to instantiate; omit to auto-detect the\nfirst class defining fit+predict."
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "stats.grouped",
+      "description": "Cluster-aware group statistics across executions.\n\nREQUIREMENT (read first): each execution must have been run with an\nevaluation plan that STORED per-SUBJECT accuracies for at least 3\nsubjects — e.g. leave-one-subject-out (LOSO) or grouped CV over\n>= 3 subjects. Session groups within one subject (multi-session\nsingle-subject runs) are refused with\n``nimbus.stats.non_subject_groups`` — those are not independent\nsubjects. A plain single-subject CV run with no subject/session\ngrouping stores no group stats and fails with\n``nimbus.stats.insufficient_groups``.\n\nHOW to get grouped stats: in the train graph set ``public_data.subject``\nto >= 3 subjects (e.g. \"S01,S02,S03\", mode \"all\"), add an\n``evaluation_plan`` node wired right after public_data with\n``method: \"loso\"`` and ``evaluationTargetNodeId`` = your model node id,\nand keep an ``epoching`` node. See catalog.node_schema(\"evaluation_plan\")\nand the ``mi_bciiv2a_csp_cv`` template for a working plan.\n\nWhat it does: pools the per-subject accuracies each run's evaluation\nplan stored, then reports the between-group summary — mean accuracy\nwith a t-interval and a one-sample t-test vs chance. Responses label\n``groupKind``, real ``groupKeys`` (subject ids like S01 when stamped\nor recoverable), ``perGroup`` (key + accuracy pairs),\n``overall.pooledExecutionIds``, and ``kindBreakdown`` /\n``overall.kindBreakdown`` (per_subject vs loso etc. with n + mean —\n#470; between-group pooled mean is unchanged).",
+      "inputSchema": {
+        "properties": {
+          "execution_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "description": "1–25 executions (from execution.run) to pool. Runs\nwithout subject group stats are reported with nulls but do not\nfail the request — unless NONE qualifies\n(``nimbus.stats.insufficient_groups``) or only session groups\nare present (``nimbus.stats.non_subject_groups``)."
+          },
+          "chance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Chance level in [0, 1]; default 1/nClasses per execution."
+          }
+        },
+        "required": [
+          "execution_ids"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "foundation.compare",
+      "description": "Run every available pretrained backbone on YOUR data and see which wins —\na ranked bar chart with CI whiskers, params, and wall time per backbone.\nBackbones that can't process your data (window size, channel count) are\nnoted, not silently skipped. Each backbone embeds your\ntrials frozen (the exact foundation_features preprocessing), a LDA is\ncross-validated on the embeddings. Returns a PNG image PLUS a JSON text\nblock (and structuredContent.meta.results) with per-backbone accuracy,\nCI, embed dim, params, and time — pick the foundation_features backbone\nby measurement, not vibes.",
+      "inputSchema": {
+        "properties": {
+          "source": {
+            "enum": [
+              "dataset",
+              "upload",
+              "local"
+            ],
+            "type": "string",
+            "description": "\"dataset\" (MOABB pack), \"upload\" (path from data.upload), or\n\"local\" (absolute path, local backend only)."
+          },
+          "dataset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "MOABB dataset id, e.g. \"BNCI2014_001\" (source=dataset)."
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Subject id, e.g. \"S01\" (source=dataset)."
+          },
+          "mode": {
+            "default": "all",
+            "enum": [
+              "training",
+              "evaluation",
+              "all"
+            ],
+            "type": "string",
+            "description": "Pack split to load: training | evaluation | all (source=dataset)."
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Upload path (source=upload) or absolute local path (source=local)."
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.nimbusbci/nimbus-mcp",
+    "version": "0.14.21",
+    "remoteUrl": "https://nimbus-mcp.fly.dev/mcp",
+    "publishedAt": "2026-11-03T21:23:47.699596Z",
+    "fetchedAt": "2026-12-31T13:05:27.421Z",
+    "toolsSha256": "e71f39520fe5461604de7d6e92b63fa812ee8267ef7294c19ffea341b75a5f99"
+  }
+}
