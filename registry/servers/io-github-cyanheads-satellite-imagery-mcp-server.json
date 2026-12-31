@@ -1,0 +1,796 @@
+{
+  "$schema": "../schema.json",
+  "name": "io.github.cyanheads/satellite-imagery-mcp-server",
+  "category": "Developer Tools & DevOps",
+  "description": "Get Sentinel and Landsat satellite images of any place on land by name and date, and measure change.",
+  "repository": "https://github.com/cyanheads/satellite-imagery-mcp-server",
+  "tools": [
+    {
+      "name": "imagery_get_image",
+      "description": "Get a satellite or aerial picture of a place. Returns the most recent usable pass by default, or the usable pass nearest a date, as a north-up JPEG photograph or a PNG temperature map, with its date, source, cloud over the area, license, and credit line. Free satellite images show fields, coastlines, and city blocks at 10 to 30 m per pixel; sharper images that exist for the place are listed, not substituted. Use imagery_compare_dates for before and after an event.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "place": {
+            "description": "Name of a place on Earth, such as \"Paiporta, Spain\" or \"Lake Mead\". Add a state or country when the name is common. Give exactly one of place, bbox, latitude with longitude, or geometry. A place stands for the box around it, not its boundary; pass geometry to measure inside one. A place over 110 km a side is cut to a square of 40 km around its center, and area.adjusted says so.",
+            "type": "string",
+            "maxLength": 200
+          },
+          "bbox": {
+            "description": "Box in decimal degrees as [west, south, east, north], up to 110 km a side. West greater than east means the box crosses the 180° meridian.",
+            "minItems": 4,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "latitude": {
+            "description": "Latitude of the center point in decimal degrees. Needs longitude.",
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "longitude": {
+            "description": "Longitude of the center point in decimal degrees. Needs latitude.",
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180
+          },
+          "size_km": {
+            "description": "Side of a square area in kilometers, 0.1 to 110. Goes only with place or with latitude and longitude. With latitude and longitude the default is 5. With place it replaces the place's own box with a square around its center. Single houses show at 1 or less, in the sharper sources.",
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 110
+          },
+          "geometry": {
+            "description": "GeoJSON Polygon or MultiPolygon in longitude, latitude order, up to 110 km a side and 5000 positions. Measurements are clipped to it; pictures show its bounding box.",
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "Polygon",
+                  "MultiPolygon"
+                ],
+                "description": "Kind of geometry."
+              },
+              "coordinates": {
+                "type": "array",
+                "items": {},
+                "description": "Rings of [longitude, latitude] positions for a Polygon, or a list of such polygons for a MultiPolygon."
+              }
+            },
+            "required": [
+              "type",
+              "coordinates"
+            ],
+            "additionalProperties": false
+          },
+          "date": {
+            "description": "latest (default), a day as YYYY-MM-DD, a month as YYYY-MM, or a year as YYYY. A day returns the nearest usable pass, before or after it; a month or year prefers passes inside it.",
+            "default": "latest",
+            "type": "string",
+            "maxLength": 100
+          },
+          "search_days": {
+            "description": "How far to look in sentinel-2, landsat, and sentinel-1: back from today for latest, either side of a date. Default 30; a larger value than 400 is lowered to 400 and says so. The other sources hold few images, so they are searched 3 years either side of a date, and back to their newest image for latest.",
+            "default": 30,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "scene_id": {
+            "description": "A pass from imagery_find_scenes or an earlier result. Replaces date, search_days, and source, and is shown whatever its cloud.",
+            "type": "string",
+            "maxLength": 200
+          },
+          "view": {
+            "description": "natural (default except on sentinel-1) is true color. infrared shows healthy plants in red. shortwave separates burned ground, bare soil and water. sentinel-2 and landsat have all three, naip has natural and infrared, and aerial and disaster releases have natural only. radar sees through cloud and darkness and is the only view of sentinel-1. temperature maps clear Landsat surface pixels in °C. With auto, radar selects sentinel-1 and temperature selects landsat.",
+            "type": "string",
+            "enum": [
+              "natural",
+              "infrared",
+              "shortwave",
+              "radar",
+              "temperature"
+            ]
+          },
+          "source": {
+            "description": "auto (default) uses Sentinel-2 from July 2015 and Landsat before, except for radar and temperature. Or sentinel-2, landsat, sentinel-1, naip, vantor, maxar, planet, noaa, disaster_release (the four publishers together), or openaerialmap.",
+            "default": "auto",
+            "type": "string",
+            "enum": [
+              "auto",
+              "sentinel-2",
+              "landsat",
+              "sentinel-1",
+              "naip",
+              "vantor",
+              "maxar",
+              "planet",
+              "noaa",
+              "openaerialmap",
+              "disaster_release"
+            ]
+          },
+          "max_area_cloud": {
+            "description": "Most cloud accepted over the area, in percent. When no pass meets it, the clearest one is returned and marked best_available.",
+            "default": 20,
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "size_px": {
+            "description": "Longest side of the picture in pixels. Default 1024; a larger value than 2048 is lowered to 2048 and says so.",
+            "default": 1024,
+            "type": "integer",
+            "minimum": 64,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "imagery_compare_dates",
+      "description": "Get matching pictures of a place before and after an event, on one grid, and optionally measure what changed. Give event_date to have the last usable pass before it and the first after it picked, or name either side with before and after. Set change to burned_area, vegetation, open_water, or new_water_radar for a change map and square kilometers. House-level disaster imagery is used when it covers the area on both sides and no change is asked for. Both sides come from one source, except that disaster images can pair two publishers and two scene IDs can name any two sources.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "place": {
+            "description": "Name of a place on Earth, such as \"Paiporta, Spain\" or \"Lake Mead\". Add a state or country when the name is common. Give exactly one of place, bbox, latitude with longitude, or geometry. A place stands for the box around it, not its boundary; pass geometry to measure inside one. A place over 110 km a side is cut to a square of 40 km around its center, and area.adjusted says so.",
+            "type": "string",
+            "maxLength": 200
+          },
+          "bbox": {
+            "description": "Box in decimal degrees as [west, south, east, north], up to 110 km a side. West greater than east means the box crosses the 180° meridian.",
+            "minItems": 4,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "latitude": {
+            "description": "Latitude of the center point in decimal degrees. Needs longitude.",
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "longitude": {
+            "description": "Longitude of the center point in decimal degrees. Needs latitude.",
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180
+          },
+          "size_km": {
+            "description": "Side of a square area in kilometers, 0.1 to 110. Goes only with place or with latitude and longitude. With latitude and longitude the default is 5. With place it replaces the place's own box with a square around its center. Single houses show at 1 or less, in the sharper sources.",
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 110
+          },
+          "geometry": {
+            "description": "GeoJSON Polygon or MultiPolygon in longitude, latitude order, up to 110 km a side and 5000 positions. Measurements are clipped to it; pictures show its bounding box.",
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "Polygon",
+                  "MultiPolygon"
+                ],
+                "description": "Kind of geometry."
+              },
+              "coordinates": {
+                "type": "array",
+                "items": {},
+                "description": "Rings of [longitude, latitude] positions for a Polygon, or a list of such polygons for a MultiPolygon."
+              }
+            },
+            "required": [
+              "type",
+              "coordinates"
+            ],
+            "additionalProperties": false
+          },
+          "event_date": {
+            "description": "Day (YYYY-MM-DD) or month (YYYY-MM) of the event, UTC. Fills each side that before or after does not name. No pass of that day, or of any day of that month, is picked, so give the day when it is known. The first pass after the first day of a long fire or flood can show a small part of it: give a day once it was over as after.",
+            "type": "string",
+            "maxLength": 100
+          },
+          "before": {
+            "description": "The earlier side: a day, a month, a year, a range such as 2024-10-01/2024-10-20, or a scene_id. A day takes the nearest usable pass within search_days, earlier or later; a month, a year, or a range takes only passes inside it.",
+            "type": "string",
+            "maxLength": 200
+          },
+          "after": {
+            "description": "The later side, in the same forms as before, or latest.",
+            "type": "string",
+            "maxLength": 200
+          },
+          "search_days": {
+            "description": "How far to look from event_date, or either side of a day, in sentinel-2, landsat, and sentinel-1. A month, a year, or a range is searched as it is. Default 45; a larger value than 400 is lowered to 400 and says so. The other sources hold few images, so they are searched 3 years instead.",
+            "default": 45,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "view": {
+            "description": "natural (default except on sentinel-1), infrared and shortwave are available on sentinel-2 and landsat. naip has natural and infrared, sentinel-1 radar alone and the other sources natural alone. temperature uses Landsat surface pixels on one Celsius scale for both maps. new_water_radar requires radar.",
+            "type": "string",
+            "enum": [
+              "natural",
+              "infrared",
+              "shortwave",
+              "radar",
+              "temperature"
+            ]
+          },
+          "source": {
+            "description": "auto (default) prefers disaster releases for natural pictures without a change measurement, then Sentinel-2 or Landsat. temperature selects Landsat. disaster_release includes vantor, maxar, planet and noaa. Applies to each side not given as a scene_id.",
+            "default": "auto",
+            "type": "string",
+            "enum": [
+              "auto",
+              "sentinel-2",
+              "landsat",
+              "sentinel-1",
+              "naip",
+              "vantor",
+              "maxar",
+              "planet",
+              "noaa",
+              "openaerialmap",
+              "disaster_release"
+            ]
+          },
+          "max_area_cloud": {
+            "description": "Most cloud accepted over the area on each side, in percent. When a change is measured, haze and shadow count as cloud, because the ground below them is left out.",
+            "default": 20,
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "change": {
+            "description": "What to measure. none (default): pictures alone. burned_area: drop in burn ratio. vegetation: loss and gain of green cover. open_water: water gained and lost. These three need sentinel-2 or landsat. new_water_radar: ground newly dark to radar, which works through cloud and needs sentinel-1. Leave source out to have the right one picked.",
+            "default": "none",
+            "type": "string",
+            "enum": [
+              "none",
+              "burned_area",
+              "vegetation",
+              "open_water",
+              "new_water_radar"
+            ]
+          },
+          "size_px": {
+            "description": "Longest side of each photograph and of the change map in pixels; the change map never goes over 1024 pixels. Default 1024; a larger value than 2048 is lowered to 2048 and says so.",
+            "default": 1024,
+            "type": "integer",
+            "minimum": 64,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "imagery_measure_area",
+      "description": "Measure vegetation, open water, snow or surface temperature over time. Each row gives one pass, its date, the clear share of the area and its measured values. Cloudy periods appear as gaps. Set every to year with a season such as 7-8 to compare the same months across years, back to 1982. For open_water the result includes the 1984 to 2020 surface water record.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "place": {
+            "description": "Name of a place on Earth, such as \"Paiporta, Spain\" or \"Lake Mead\". Add a state or country when the name is common. Give exactly one of place, bbox, latitude with longitude, or geometry. A place stands for the box around it, not its boundary; pass geometry to measure inside one. A place over 110 km a side is cut to a square of 40 km around its center, and area.adjusted says so.",
+            "type": "string",
+            "maxLength": 200
+          },
+          "bbox": {
+            "description": "Box in decimal degrees as [west, south, east, north], up to 110 km a side. West greater than east means the box crosses the 180° meridian.",
+            "minItems": 4,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "latitude": {
+            "description": "Latitude of the center point in decimal degrees. Needs longitude.",
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "longitude": {
+            "description": "Longitude of the center point in decimal degrees. Needs latitude.",
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180
+          },
+          "size_km": {
+            "description": "Side of a square area in kilometers, 0.1 to 110. Goes only with place or with latitude and longitude. With latitude and longitude the default is 5. With place it replaces the place's own box with a square around its center. Single houses show at 1 or less, in the sharper sources.",
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 110
+          },
+          "geometry": {
+            "description": "GeoJSON Polygon or MultiPolygon in longitude, latitude order, up to 110 km a side and 5000 positions. Measurements are clipped to it; pictures show its bounding box.",
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "Polygon",
+                  "MultiPolygon"
+                ],
+                "description": "Kind of geometry."
+              },
+              "coordinates": {
+                "type": "array",
+                "items": {},
+                "description": "Rings of [longitude, latitude] positions for a Polygon, or a list of such polygons for a MultiPolygon."
+              }
+            },
+            "required": [
+              "type",
+              "coordinates"
+            ],
+            "additionalProperties": false
+          },
+          "measure": {
+            "type": "string",
+            "enum": [
+              "vegetation",
+              "open_water",
+              "snow",
+              "surface_temperature"
+            ],
+            "description": "vegetation gives NDVI. open_water and snow give square kilometers. surface_temperature gives Landsat ground surface temperatures at overpass time in °C, which can differ from air temperatures."
+          },
+          "start": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "First day (YYYY-MM-DD), month (YYYY-MM), or year (YYYY). With every: year only its year counts."
+          },
+          "end": {
+            "description": "Last day, month, or year. Default today. With every: year only its year counts.",
+            "type": "string",
+            "maxLength": 100
+          },
+          "every": {
+            "description": "One row per satellite pass, per month (default), or per year.",
+            "default": "month",
+            "type": "string",
+            "enum": [
+              "pass",
+              "month",
+              "year"
+            ]
+          },
+          "season": {
+            "description": "Months to use with every: year, as numbers or English names, such as 7, 7-8, 12-2, or jul-aug. Without it a year's row can come from any month. A season that crosses New Year belongs to the year it ends in.",
+            "type": "string",
+            "maxLength": 200
+          },
+          "min_clear_percent": {
+            "description": "Least clear share of the area for a row, in percent.",
+            "default": 80,
+            "type": "number",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "source": {
+            "description": "auto (default) uses Landsat for surface_temperature and series starting before 2016, otherwise Sentinel-2. Only Landsat supports surface_temperature.",
+            "default": "auto",
+            "type": "string",
+            "enum": [
+              "auto",
+              "sentinel-2",
+              "landsat"
+            ]
+          },
+          "max_points": {
+            "description": "Periods to work through in this call, oldest first. Default 6; a larger value than 12 is lowered to 12 and says so. next_start continues the series.",
+            "default": 6,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "measure",
+          "start"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "imagery_get_land_cover",
+      "description": "Get how much of an area is water, trees, flooded vegetation, crops, built area, bare ground, snow and ice, or rangeland, in square kilometers and percent, for any years from 2017 to 2025, and how each class changed. Set include_map for a color-coded map per year. For change after 2025, use imagery_compare_dates, which measures green cover or open water gained and lost between two dates.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "place": {
+            "description": "Name of a place on Earth, such as \"Paiporta, Spain\" or \"Lake Mead\". Add a state or country when the name is common. Give exactly one of place, bbox, latitude with longitude, or geometry. A place stands for the box around it, not its boundary; pass geometry to measure inside one. A place over 110 km a side is cut to a square of 40 km around its center, and area.adjusted says so.",
+            "type": "string",
+            "maxLength": 200
+          },
+          "bbox": {
+            "description": "Box in decimal degrees as [west, south, east, north], up to 110 km a side. West greater than east means the box crosses the 180° meridian.",
+            "minItems": 4,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "latitude": {
+            "description": "Latitude of the center point in decimal degrees. Needs longitude.",
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "longitude": {
+            "description": "Longitude of the center point in decimal degrees. Needs latitude.",
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180
+          },
+          "size_km": {
+            "description": "Side of a square area in kilometers, 0.1 to 110. Goes only with place or with latitude and longitude. With latitude and longitude the default is 5. With place it replaces the place's own box with a square around its center. Single houses show at 1 or less, in the sharper sources.",
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 110
+          },
+          "geometry": {
+            "description": "GeoJSON Polygon or MultiPolygon in longitude, latitude order, up to 110 km a side and 5000 positions. Measurements are clipped to it; pictures show its bounding box.",
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "Polygon",
+                  "MultiPolygon"
+                ],
+                "description": "Kind of geometry."
+              },
+              "coordinates": {
+                "type": "array",
+                "items": {},
+                "description": "Rings of [longitude, latitude] positions for a Polygon, or a list of such polygons for a MultiPolygon."
+              }
+            },
+            "required": [
+              "type",
+              "coordinates"
+            ],
+            "additionalProperties": false
+          },
+          "years": {
+            "description": "Years to report, 2017 to 2025. Default the first and last year available.",
+            "default": [
+              2017,
+              2025
+            ],
+            "maxItems": 9,
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 2017,
+              "maximum": 2025
+            }
+          },
+          "include_map": {
+            "description": "Also return one color-coded map per year as image blocks.",
+            "default": false,
+            "type": "boolean"
+          },
+          "size_px": {
+            "description": "Longest side of each map in pixels when include_map is true; maps never go over 1024 pixels. Default 1024; a larger value than 2048 is lowered to 2048 and says so.",
+            "default": 1024,
+            "type": "integer",
+            "minimum": 64,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "imagery_find_scenes",
+      "description": "List the satellite and aerial images that exist for a place and period, one row per pass, with cloud and cover measured over the area, license, and credit line. Use it to choose a scene_id for the other tools, to see what a sharper source has, or, with include_files or assets, to get the original band files for GIS software. Use imagery_get_image to see a picture.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "place": {
+            "description": "Name of a place on Earth, such as \"Paiporta, Spain\" or \"Lake Mead\". Add a state or country when the name is common. Give exactly one of place, bbox, latitude with longitude, or geometry. A place stands for the box around it, not its boundary; pass geometry to measure inside one. A place over 110 km a side is cut to a square of 40 km around its center, and area.adjusted says so.",
+            "type": "string",
+            "maxLength": 200
+          },
+          "bbox": {
+            "description": "Box in decimal degrees as [west, south, east, north], up to 110 km a side. West greater than east means the box crosses the 180° meridian.",
+            "minItems": 4,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "latitude": {
+            "description": "Latitude of the center point in decimal degrees. Needs longitude.",
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "longitude": {
+            "description": "Longitude of the center point in decimal degrees. Needs latitude.",
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180
+          },
+          "size_km": {
+            "description": "Side of a square area in kilometers, 0.1 to 110. Goes only with place or with latitude and longitude. With latitude and longitude the default is 5. With place it replaces the place's own box with a square around its center. Single houses show at 1 or less, in the sharper sources.",
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 110
+          },
+          "geometry": {
+            "description": "GeoJSON Polygon or MultiPolygon in longitude, latitude order, up to 110 km a side and 5000 positions. Measurements are clipped to it; pictures show its bounding box.",
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "Polygon",
+                  "MultiPolygon"
+                ],
+                "description": "Kind of geometry."
+              },
+              "coordinates": {
+                "type": "array",
+                "items": {},
+                "description": "Rings of [longitude, latitude] positions for a Polygon, or a list of such polygons for a MultiPolygon."
+              }
+            },
+            "required": [
+              "type",
+              "coordinates"
+            ],
+            "additionalProperties": false
+          },
+          "start": {
+            "description": "First day, month, or year. Default 60 days before end for sentinel-2, landsat, and sentinel-1, and no limit for the other sources, which hold few images.",
+            "type": "string",
+            "maxLength": 100
+          },
+          "end": {
+            "description": "Last day, month, or year. Default today.",
+            "type": "string",
+            "maxLength": 100
+          },
+          "sources": {
+            "description": "Sources to list include sentinel-2, landsat, sentinel-1, naip, openaerialmap and the disaster publishers vantor, maxar, planet and noaa. Default all but sentinel-1.",
+            "maxItems": 9,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "sentinel-2",
+                "landsat",
+                "sentinel-1",
+                "naip",
+                "vantor",
+                "maxar",
+                "planet",
+                "noaa",
+                "openaerialmap"
+              ]
+            }
+          },
+          "max_area_cloud": {
+            "description": "Leave out passes with more cloud than this over the area, in percent. Passes without a measured figure stay in and say so.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "sort": {
+            "description": "newest (default), or clearest: the pages run from the provider's lowest cloud figure up, and each page is then ordered by the clear ground measured over the area.",
+            "default": "newest",
+            "type": "string",
+            "enum": [
+              "newest",
+              "clearest"
+            ]
+          },
+          "near_date": {
+            "description": "A day as YYYY-MM-DD. Lists the passes nearest to it first, in place of sort. Without start and end, the period is 60 days either side of it for sentinel-2, landsat, and sentinel-1, and has no limit for the other sources.",
+            "type": "string",
+            "maxLength": 100
+          },
+          "scene_ids": {
+            "description": "List exactly these passes over the area, on one page. Replaces the dates, sources, cloud filter, order, limit, and cursor.",
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "include_files": {
+            "description": "Add every file of each pass with its URL, resolution, and size. Combine with scene_ids or assets for a short answer.",
+            "default": false,
+            "type": "boolean"
+          },
+          "assets": {
+            "description": "Return only these file asset names per pass, matched without regard to case, such as [\"B04\", \"B08\", \"SCL\"] for sentinel-2 or [\"red\", \"nir08\", \"qa_pixel\"] for landsat. Naming any asset turns files on even without include_files.",
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          "limit": {
+            "description": "Passes per page. Default 10; a larger value than 50 is lowered to 50 and says so.",
+            "default": 10,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "cursor": {
+            "description": "next_cursor from the previous page, with the same inputs. limit, include_files, and assets may change.",
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "imagery_find_disasters",
+      "description": "Find earthquakes, floods, fires, storms, and other disasters with free imagery from Vantor, Maxar, Planet, or NOAA. Search by place, words in the event name or description, or date. All filters are optional. Where images_searchable is all or some, pass a 1 to 2 km bbox inside a listed area to imagery_find_scenes with sources set to the publisher. Use imagery_compare_dates with event_date to see individual houses before and after. NOAA lists events since 2005 and searchable flights from 2021. Older events may lack a footprint, so search by name or date. Open catalog_url to browse the files.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "query": {
+            "description": "Words in the event name, date, or description, such as \"Spain flood\" or \"earthquake 2026\". Every word must match. Publishers rarely name towns, so search for a town with place.",
+            "type": "string",
+            "maxLength": 200
+          },
+          "place": {
+            "description": "Name of a place on Earth, such as \"Valencia, Spain\" or \"Florida\". Add a state or country when the name is common. Give at most one of place, bbox, latitude with longitude, or geometry. A country or a state is searched whole, by its outline.",
+            "type": "string",
+            "maxLength": 200
+          },
+          "bbox": {
+            "description": "Box in decimal degrees as [west, south, east, north], of any size. West greater than east means the box crosses the 180° meridian.",
+            "minItems": 4,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "latitude": {
+            "description": "Latitude of the center point in decimal degrees. Needs longitude.",
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "longitude": {
+            "description": "Longitude of the center point in decimal degrees. Needs latitude.",
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180
+          },
+          "size_km": {
+            "description": "Side of a square area in kilometers, 0.1 to 110. Goes only with place or with latitude and longitude. With latitude and longitude the default is 5. With place it replaces the place's own box with a square around its center. Single houses show at 1 or less, in the sharper sources.",
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 110
+          },
+          "geometry": {
+            "description": "GeoJSON Polygon or MultiPolygon in longitude, latitude order, of any size and up to 5000 positions. Events with images inside it are listed.",
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "Polygon",
+                  "MultiPolygon"
+                ],
+                "description": "Kind of geometry."
+              },
+              "coordinates": {
+                "type": "array",
+                "items": {},
+                "description": "Rings of [longitude, latitude] positions for a Polygon, or a list of such polygons for a MultiPolygon."
+              }
+            },
+            "required": [
+              "type",
+              "coordinates"
+            ],
+            "additionalProperties": false
+          },
+          "since": {
+            "description": "Leave out events that were over before this day, month, or year. An event lasts until its date or its last image, whichever is later.",
+            "type": "string",
+            "maxLength": 100
+          },
+          "until": {
+            "description": "Leave out events that began after this day, month, or year. Where the publisher names only a month, the month before it counts too.",
+            "type": "string",
+            "maxLength": 100
+          },
+          "publisher": {
+            "description": "Only this publisher, one of vantor, maxar, planet, or noaa.",
+            "type": "string",
+            "enum": [
+              "vantor",
+              "maxar",
+              "planet",
+              "noaa"
+            ]
+          },
+          "limit": {
+            "description": "Events per page. Default 10; a larger value than 100 is lowered to 100 and says so.",
+            "default": 10,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "cursor": {
+            "description": "next_cursor from the previous page, with the same inputs. limit may change.",
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "imagery_list_reference",
+      "description": "Look up what the imagery tools accept and how they work: sources with their dates and sharpness, views, measures, change methods with formulas and thresholds, land cover classes, licenses with credit lines, and limits.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "topic": {
+            "type": "string",
+            "enum": [
+              "sources",
+              "views",
+              "measures",
+              "change_methods",
+              "land_cover_classes",
+              "licenses",
+              "limits"
+            ],
+            "description": "Table to return."
+          }
+        },
+        "required": [
+          "topic"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "io.github.cyanheads/satellite-imagery-mcp-server",
+    "version": "0.3.0",
+    "remoteUrl": "https://satellite-imagery.caseyjhand.com/mcp",
+    "publishedAt": "2026-12-31T06:01:21.537277Z",
+    "fetchedAt": "2026-12-31T09:09:12.888Z",
+    "toolsSha256": "bbeb7c3fe2e72b99df3dbaf2982e3aac86da9dfd9c16f081b6a68d2356e99c90"
+  }
+}

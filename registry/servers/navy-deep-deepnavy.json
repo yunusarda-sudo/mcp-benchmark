@@ -1,0 +1,2334 @@
+{
+  "$schema": "../schema.json",
+  "name": "navy.deep/deepnavy",
+  "title": "deep.navy",
+  "category": "AI, LLMs & Agents",
+  "description": "A financial research terminal for AI agents: filings, news, satellite data and more",
+  "tools": [
+    {
+      "name": "company_fetch",
+      "description": "Fetch a legal entity by its 20-character LEI from company_search, including reported direct/ultimate accounting-consolidation parent LEIs or reporting exceptions. This is not beneficial ownership; missing parent information does not establish that an entity has no owner. Returns GLEIF source, documentation and license links.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "lei": {
+            "default": "",
+            "description": "A 20-character Legal Entity Identifier returned by company_search.",
+            "pattern": "^[A-Z0-9]{18}[0-9]{2}$",
+            "type": "string"
+          }
+        },
+        "title": "Fetch Company Request",
+        "type": "object"
+      }
+    },
+    {
+      "name": "company_search",
+      "description": "Search GLEIF legal entity reference data by entity name (legal, other or transliterated names; addresses do not match) or an exact LEI, with an optional two-letter legal-address country. Returns Legal Entity Identifiers (LEIs), legal names, addresses and status. Only entities with LEIs are covered, not every company. Pass an LEI to company_fetch. Page with nextPageToken and unchanged query, country and limit. Source: https://www.gleif.org/en/lei-data/gleif-api ; CC0 reference data: https://www.gleif.org/en/meta/lei-data-terms-of-use .",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "patternProperties": {
+          "^(page_token)$": {
+            "$ref": "#/properties/pageToken"
+          }
+        },
+        "properties": {
+          "country": {
+            "description": "ISO 3166-1 alpha-2 legal-address country, e.g. US.",
+            "pattern": "^[A-Z]{2}$",
+            "type": "string"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "maximum": 50,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              }
+            ],
+            "description": "1-50 results, default 10. Keep the same limit when paging."
+          },
+          "pageToken": {
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "query": {
+            "default": "",
+            "description": "Company name (legal, other or transliterated names; addresses do not match), or an LEI.",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "title": "Search Companies Request",
+        "type": "object"
+      }
+    },
+    {
+      "name": "edgar_fetch",
+      "description": "Supply exactly one of accession, url, facts or citation. A citation from edgar_search returns its exact passage or an unavailable-revision error. Fetch one SEC filing document as markdown and text, by accession number or sec.gov URL, optionally only one section such as \"Item 1A\" (risk factors) or \"Item 7\" (MD&A); or XBRL financial facts (NetIncomeLoss, Assets, RevenueFromContractWithCustomerExcludingAssessedTax, ...) for a company by ticker or CIK, filtered by concepts and periods: fiscal years and quarters in the company's own calendar (\"FY2025\", \"FY2025Q3\") or EDGAR's calendar frames (\"CY2025\", \"CY2025Q3\", \"CY2025Q3I\"), when periods are supplied, one value per concept, unit and period, preferring the latest 10-K, 10-Q, 20-F, 40-F or amendment, otherwise the latest other filing. Without periods, returns individual filing copies, newest period first, within the result limit. Includes period dates, fiscal label, frame and source filing. facts.unmatchedConcepts names requested concepts absent from that company; omit concepts to discover its exact names. Revenue concept names vary by company. 20-F/40-F document responses include exhibit links, not exhibit bodies. A 40-F cover may omit financial statements and MD&A; follow the exhibits. If exhibitsError is set, use filing.filingIndexUrl for the SEC document list. accession and url need an indexed filing; facts cover any company, indexed or not.",
+      "inputSchema": {
+        "$defs": {
+          "d0": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "additionalProperties": false,
+            "properties": {
+              "cik": {
+                "default": "",
+                "pattern": "^[0-9]{0,10}$",
+                "type": "string"
+              },
+              "concepts": {
+                "description": "XBRL concepts such as \"Revenues\", \"NetIncomeLoss\", \"Assets\" (any taxonomy; case-insensitive;\n \"us-gaap:Revenues\" pins the taxonomy). Empty = every concept, newest facts first.",
+                "items": {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              "limit": {
+                "anyOf": [
+                  {
+                    "maximum": 500,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "pattern": "^-?[0-9]+$",
+                    "type": "string"
+                  }
+                ],
+                "default": 0,
+                "description": "1-500 facts (default 100), newest period first."
+              },
+              "periods": {
+                "description": "Periods to return; empty = every fact, each filing's copy of it, newest period first.\n Fiscal periods follow the company's own calendar and labels: \"FY2025\" (or \"2025\") is the\n fiscal year its 10-K calls fiscal 2025, i.e. the twelve months ending on that 10-K's fiscal\n year end (Apple: 2024-09-29 to 2025-09-27), plus balance-sheet values at that date; \"FY2025Q3\"\n is the three months ending on that year's Q3 10-Q date (Q4 = the year's last three months,\n which few companies report on their own). Calendar periods are EDGAR's frames: \"CY2025\"\n (a year, 365 +/- 30 days), \"CY2025Q3\" (a quarter, 91 +/- 30 days), \"CY2025Q3I\" (an instant),\n each the company's period that best aligns with the calendar one, so Apple's fiscal 2025 is\n CY2025 and its fiscal Q1 2026 (to 2025-12-27) is CY2025Q4. For a December year end the two\n agree. With periods, each concept, unit and period comes once, from the latest 10-K, 10-Q,\n 20-F or 40-F (or amendment) that reports it, else the latest filing of another form (a later\n comparative, restated or not, replaces the original; accession, form and filed_at name it).\n Year-to-date spans (six and nine months) match neither.",
+                "items": {
+                  "maxLength": 12,
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              "ticker": {
+                "default": "",
+                "maxLength": 12,
+                "type": "string"
+              }
+            },
+            "title": "Facts Query",
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "patternProperties": {
+          "^(max_characters)$": {
+            "$ref": "#/properties/maxCharacters"
+          }
+        },
+        "properties": {
+          "accession": {
+            "default": "",
+            "description": "The filing's accession number (0000320193-25-000079) ...",
+            "pattern": "^([0-9]{10}-[0-9]{2}-[0-9]{6})?$",
+            "type": "string"
+          },
+          "citation": {
+            "default": "",
+            "description": "Return the exact cited text or report an unavailable revision. Omit section and max_characters.",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "facts": {
+            "$ref": "#/$defs/d0",
+            "description": "XBRL financial facts for a company instead of a document."
+          },
+          "maxCharacters": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 2147483648,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              }
+            ],
+            "default": 0,
+            "description": "Truncate markdown and text to this many characters (0 = no limit); truncation is flagged."
+          },
+          "section": {
+            "default": "",
+            "description": "One section of the document, by its heading, e.g. \"Item 1A\" (risk factors) or \"Item 7\"\n (MD&A); empty returns the whole document.",
+            "maxLength": 40,
+            "type": "string"
+          },
+          "url": {
+            "default": "",
+            "description": "... or the sec.gov URL of its primary document.",
+            "maxLength": 2048,
+            "type": "string"
+          }
+        },
+        "title": "Fetch Filing Request",
+        "type": "object"
+      }
+    },
+    {
+      "name": "edgar_search",
+      "description": "Search SEC EDGAR filings (10-K, 10-Q, 8-K, 20-F, 40-F and foreign annual-form amendments) by keywords or a question and/or filters: a company (ticker or CIK), form types and a filing-date range. Supply at least one of these; without keywords, the newest matching filings are listed. The index holds filings from 2025-10-03 and adds new ones daily, and can miss some, so an empty result does not mean the company filed nothing. Returns the accession number, company, form, filing date, period, sec.gov URL and a snippet; pass the accession number to edgar_fetch. With a query, includePassages adds a citable excerpt when available. Pass passage.citation alone to edgar_fetch to retrieve the same text. Page with nextPageToken as pageToken and unchanged filters. Text searches expose at most 100 ranked results; no next token ends that window.",
+      "inputSchema": {
+        "$defs": {
+          "d0": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "patternProperties": {
+          "^(filed_after)$": {
+            "$ref": "#/$defs/d0"
+          },
+          "^(filed_before)$": {
+            "$ref": "#/$defs/d0"
+          },
+          "^(form_types)$": {
+            "$ref": "#/properties/formTypes"
+          },
+          "^(include_passages)$": {
+            "$ref": "#/properties/includePassages"
+          },
+          "^(num_results)$": {
+            "$ref": "#/properties/numResults"
+          },
+          "^(page_token)$": {
+            "$ref": "#/properties/pageToken"
+          }
+        },
+        "properties": {
+          "cik": {
+            "description": "... or by CIK (digits, leading zeros optional).",
+            "pattern": "^[0-9]{0,10}$",
+            "type": "string"
+          },
+          "filedAfter": {
+            "$ref": "#/$defs/d0"
+          },
+          "filedBefore": {
+            "$ref": "#/$defs/d0"
+          },
+          "formTypes": {
+            "description": "Form types such as \"10-K\", \"10-Q\", \"8-K\", \"20-F\", \"40-F\" and foreign amendments; empty = all synced forms.",
+            "items": {
+              "maxLength": 20,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "includePassages": {
+            "description": "With a text query, include the best citable passage per matching filing when available.",
+            "type": "boolean"
+          },
+          "numResults": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              }
+            ],
+            "description": "1-100 results (default 10)."
+          },
+          "pageToken": {
+            "description": "Continue with the same search parameters. Omit for the first page.",
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "query": {
+            "description": "Keywords or a question; empty lists the newest filings matching the filters.",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "ticker": {
+            "description": "Restrict to one company by ticker symbol (resolved to its CIK) ...",
+            "maxLength": 12,
+            "type": "string"
+          }
+        },
+        "title": "Search Filings Request",
+        "type": "object"
+      }
+    },
+    {
+      "name": "energy_fetch",
+      "description": "Fetch observations from an EIA dataset returned by energy_search. Use its exact dataset id, one supported column, frequency and optional facet filters. Default 50, maximum 200 rows, newest first; continue with nextPageToken and unchanged filters. Values are decimal strings with original units; missing or suppressed observations have missingReason, never zero. Data is historical/latest published survey data and can be revised, not a live market-price feed. Requires the operator's EIA API key; customers do not supply keys in tool arguments.",
+      "inputSchema": {
+        "$defs": {
+          "d0": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "additionalProperties": false,
+            "properties": {
+              "facet": {
+                "default": "",
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              "values": {
+                "items": {
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "title": "Filter",
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "patternProperties": {
+          "^(page_token)$": {
+            "$ref": "#/properties/pageToken"
+          }
+        },
+        "properties": {
+          "column": {
+            "description": "One supported data column (omit for the dataset default).",
+            "maxLength": 50,
+            "type": "string"
+          },
+          "dataset": {
+            "default": "",
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "end": {
+            "maxLength": 10,
+            "type": "string"
+          },
+          "filters": {
+            "items": {
+              "$ref": "#/$defs/d0"
+            },
+            "maxItems": 4,
+            "type": "array"
+          },
+          "frequency": {
+            "maxLength": 20,
+            "type": "string"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "maximum": 200,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              }
+            ],
+            "description": "Default 50; maximum 200 observations, newest period first."
+          },
+          "pageToken": {
+            "description": "Continue with unchanged dataset, column, frequency, dates and filters.",
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "start": {
+            "description": "YYYY, YYYY-MM, YYYY-Qn or YYYY-MM-DD according to frequency.",
+            "maxLength": 10,
+            "type": "string"
+          }
+        },
+        "title": "Fetch Request",
+        "type": "object"
+      }
+    },
+    {
+      "name": "energy_search",
+      "description": "Discover supported U.S. Energy Information Administration (EIA) survey datasets: weekly petroleum inventories, natural gas storage, electricity retail prices/sales and electricity generation. Returns dataset ids, available columns, frequencies, facet examples, source/homepage/documentation/reuse links and whether server credentials are configured. Optional query filters this curated catalog; this is not a search across all EIA data.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "description": "Optional keywords matched against our supported EIA dataset catalog.",
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "title": "Search Request",
+        "type": "object"
+      }
+    },
+    {
+      "name": "federalregister_fetch",
+      "description": "Read one inspection or published Federal Register revision by documentNumber and stage. Continue long text with nextPageToken. Consult the official PDF for legal reliance.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "documentNumber": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string",
+            "description": "inspection or published"
+          },
+          "revision": {
+            "type": "integer",
+            "description": "Specific revision from search. Defaults to the latest revision of this stage"
+          },
+          "pageToken": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "documentNumber",
+          "stage"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "federalregister_search",
+      "description": "Search Federal Register documents using keywords and semantic similarity, or browse by agency and publication date. Inspection copies may change. Published copies are a separate stage. Use the linked official PDF for legal reliance. Page by nextPageToken.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Words or concepts. Omit for newest records by date"
+          },
+          "agency": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string",
+            "description": "inspection or published; omit to search both"
+          },
+          "type": {
+            "type": "string",
+            "description": "Rule, Proposed Rule, Notice or Presidential Document"
+          },
+          "from": {
+            "type": "string",
+            "description": "First publication date YYYY-MM-DD inclusive"
+          },
+          "to": {
+            "type": "string",
+            "description": "Last publication date YYYY-MM-DD inclusive"
+          },
+          "keywordOnly": {
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "pageToken": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "geo_fetch",
+      "description": "Fetch one STAC 1.1 Item (GeoJSON Feature) by id from a geo_search result. Compact by default, with key properties and selected asset URLs, media types, roles and access hints; set fields to FIELDS_FULL for every property and asset, including band metadata when available. Pass dataset when the same id exists in more than one dataset.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "dataset": {
+            "default": "",
+            "description": "The item's dataset; needed only when the same id exists in more than one dataset.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "pattern": "^FIELDS_UNSPECIFIED$",
+                "type": "string"
+              },
+              {
+                "enum": [
+                  "FIELDS_COMPACT",
+                  "FIELDS_FULL"
+                ],
+                "type": "string"
+              },
+              {
+                "maximum": 2,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "default": 0,
+            "title": "Fields"
+          },
+          "id": {
+            "default": "",
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "title": "Get Item Request",
+        "type": "object"
+      }
+    },
+    {
+      "name": "geo_places",
+      "description": "Look up places and administrative boundaries in Overture Maps by name (\"Paris\", \"Paris, Texas\", \"Paris, FR\") or by a point: countries, regions, counties, localities, boroughs and neighborhoods with their containing hierarchy, centroid, bbox, population, Wikidata id and, with includeGeometry, the boundary polygon as GeoJSON. Pass a result's id as geo_search's area.divisionId to search exactly that area.",
+      "inputSchema": {
+        "$defs": {
+          "d0": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "additionalProperties": false,
+            "properties": {
+              "lat": {
+                "anyOf": [
+                  {
+                    "maximum": 90,
+                    "minimum": -90,
+                    "type": "number"
+                  },
+                  {
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                    "type": "string"
+                  }
+                ],
+                "default": 0
+              },
+              "lon": {
+                "anyOf": [
+                  {
+                    "maximum": 180,
+                    "minimum": -180,
+                    "type": "number"
+                  },
+                  {
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                    "type": "string"
+                  }
+                ],
+                "default": 0
+              }
+            },
+            "title": "Point",
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "patternProperties": {
+          "^(include_geometry)$": {
+            "$ref": "#/properties/includeGeometry"
+          }
+        },
+        "properties": {
+          "country": {
+            "default": "",
+            "description": "ISO 3166-1 alpha-2 country code to restrict to.",
+            "pattern": "^([A-Z]{2})?$",
+            "type": "string"
+          },
+          "includeGeometry": {
+            "default": false,
+            "description": "Include the boundary polygon as GeoJSON.",
+            "type": "boolean"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "maximum": 50,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              }
+            ],
+            "default": 0,
+            "description": "Number of results; 0 = 5."
+          },
+          "near": {
+            "$ref": "#/$defs/d0",
+            "description": "Prefer (or, without a query, find) divisions nearest to this point using their\n stored representative point and population. This is not boundary containment."
+          },
+          "query": {
+            "default": "",
+            "description": "A place name, optionally qualified: \"Paris\", \"Paris, Texas\", \"Paris, FR\".",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "subtypes": {
+            "description": "Only these Overture subtypes: country, region, county, localadmin, locality, borough,\n neighborhood. Empty = any.",
+            "items": {
+              "pattern": "^[a-z]+$",
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
+          }
+        },
+        "title": "Search Places Request",
+        "type": "object"
+      }
+    },
+    {
+      "name": "geo_search",
+      "description": "Search geospatial datasets for scenes, records and events by area, time and filters: Sentinel-2 L2A optical satellite imagery (10 m, every ~5 days, with cloud cover), NOAA GOES-18/19 ABI geostationary imagery and fire/hot-spot products (every 5-10 minutes over the Americas), NOAA HRRR hourly weather forecasts (3 km, CONUS), NOAA GHCNh hourly weather-station observations worldwide and USGS earthquakes since 2025 (magnitude 4.5 and up worldwide, 2.5 and up mostly in the US; updated every 10 minutes, with depth, felt reports, PAGER alert level and USGS event links; filter with minMagnitude). Call with datasets: [] first to list compact dataset summaries with ids, time ranges and licenses; use fields: FIELDS_FULL with datasets: [] for complete STAC Collections. The area is a place name resolved through Overture Maps (\"Los Angeles\", \"Paris, FR\"), an Overture divisionId from geo_places, a bbox, a GeoJSON geometry, or a point with a radius. Items match by footprint: intersecting the area (RELATION_WITHIN: inside it); a point with a radius matches footprint centroids or station points within it. Sentinel-2 is searched live in its source catalog: always intersection, and a point with a radius becomes the circle's bounding box. datetime is an RFC 3339 instant, a date or an interval (\"2026-09-01/2026-09-30\", \"../2026-09-30\"). Returns a standard STAC 1.1 ItemCollection (GeoJSON FeatureCollection) with each item's footprint, key properties and asset URLs with an access hint (public: open directly); compact by default, fields FIELDS_FULL for whole items, geo_fetch for one. Page with pageToken.",
+      "inputSchema": {
+        "$defs": {
+          "d0": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "additionalProperties": false,
+            "description": "Area is where to look: a place name or Overture division id (resolved by geo_places), a bbox,\n a GeoJSON geometry, or a point with a radius. A place, division, bbox or geometry is matched\n against the item's footprint (or station point) with the request's relation; see Relation.",
+            "patternProperties": {
+              "^(division_id)$": {
+                "$ref": "#/$defs/d0/properties/divisionId"
+              }
+            },
+            "properties": {
+              "bbox": {
+                "$ref": "#/$defs/d1"
+              },
+              "divisionId": {
+                "description": "An Overture Maps division id, as returned by geo_places.",
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "intersects": {
+                "$ref": "#/$defs/d5",
+                "description": "A GeoJSON geometry object (Polygon, MultiPolygon, Point, ...), WGS 84."
+              },
+              "near": {
+                "$ref": "#/$defs/d2",
+                "description": "Synced datasets: items whose footprint centroid (or station point) lies within radius_km\n of the center. Live catalogs (Sentinel-2): items intersecting a bounding box drawn around\n the circle, so items in the box's corners can lie farther away than radius_km."
+              },
+              "place": {
+                "description": "A place name such as \"Los Angeles\" or \"California, US\" (first match wins; pass\n division_id to be exact).",
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "title": "Area",
+            "type": "object"
+          },
+          "d1": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "additionalProperties": false,
+            "description": "BBox is west, south, east, north in WGS 84 degrees (STAC/GeoJSON order).",
+            "properties": {
+              "east": {
+                "anyOf": [
+                  {
+                    "maximum": 180,
+                    "minimum": -180,
+                    "type": "number"
+                  },
+                  {
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                    "type": "string"
+                  }
+                ],
+                "default": 0
+              },
+              "north": {
+                "anyOf": [
+                  {
+                    "maximum": 90,
+                    "minimum": -90,
+                    "type": "number"
+                  },
+                  {
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                    "type": "string"
+                  }
+                ],
+                "default": 0
+              },
+              "south": {
+                "anyOf": [
+                  {
+                    "maximum": 90,
+                    "minimum": -90,
+                    "type": "number"
+                  },
+                  {
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                    "type": "string"
+                  }
+                ],
+                "default": 0
+              },
+              "west": {
+                "anyOf": [
+                  {
+                    "maximum": 180,
+                    "minimum": -180,
+                    "type": "number"
+                  },
+                  {
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                    "type": "string"
+                  }
+                ],
+                "default": 0
+              }
+            },
+            "title": "B Box",
+            "type": "object"
+          },
+          "d2": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^(radius_km)$": {
+                "$ref": "#/$defs/d2/properties/radiusKm"
+              }
+            },
+            "properties": {
+              "center": {
+                "$ref": "#/$defs/d4"
+              },
+              "radiusKm": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 2000,
+                    "type": "number"
+                  },
+                  {
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                    "type": "string"
+                  }
+                ],
+                "default": 0
+              }
+            },
+            "required": [
+              "center"
+            ],
+            "title": "Circle",
+            "type": "object"
+          },
+          "d3": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "additionalProperties": false,
+            "description": "Filters are typed item-property filters. A filter on a property a dataset's items lack returns\n no items from it: max_cloud_cover matches only Sentinel-2 items, min_magnitude only earthquakes.\n Sentinel-2 ignores product.",
+            "patternProperties": {
+              "^(max_cloud_cover)$": {
+                "$ref": "#/$defs/d3/properties/maxCloudCover"
+              },
+              "^(min_magnitude)$": {
+                "$ref": "#/$defs/d3/properties/minMagnitude"
+              }
+            },
+            "properties": {
+              "maxCloudCover": {
+                "anyOf": [
+                  {
+                    "maximum": 100,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                    "type": "string"
+                  }
+                ],
+                "description": "Keep items whose eo:cloud_cover is at or below this percentage (optical datasets)."
+              },
+              "minMagnitude": {
+                "anyOf": [
+                  {
+                    "maximum": 10,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                    "type": "string"
+                  }
+                ],
+                "description": "Keep earthquakes whose magnitude (usgs:mag) is at or above this."
+              },
+              "platform": {
+                "description": "Platform ids, e.g. \"sentinel-2a\", \"goes-19\".",
+                "items": {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              "product": {
+                "default": "",
+                "description": "Dataset-specific product, e.g. GOES \"ABI-L2-CMIPC\", HRRR \"wrfsfc\".",
+                "maxLength": 64,
+                "type": "string"
+              }
+            },
+            "title": "Filters",
+            "type": "object"
+          },
+          "d4": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "additionalProperties": false,
+            "properties": {
+              "lat": {
+                "anyOf": [
+                  {
+                    "maximum": 90,
+                    "minimum": -90,
+                    "type": "number"
+                  },
+                  {
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                    "type": "string"
+                  }
+                ],
+                "default": 0
+              },
+              "lon": {
+                "anyOf": [
+                  {
+                    "maximum": 180,
+                    "minimum": -180,
+                    "type": "number"
+                  },
+                  {
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                    "type": "string"
+                  }
+                ],
+                "default": 0
+              }
+            },
+            "title": "Point",
+            "type": "object"
+          },
+          "d5": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "Struct",
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "patternProperties": {
+          "^(page_token)$": {
+            "$ref": "#/properties/pageToken"
+          }
+        },
+        "properties": {
+          "area": {
+            "$ref": "#/$defs/d0"
+          },
+          "datasets": {
+            "description": "Dataset (STAC Collection) ids, e.g. [\"sentinel-2-c1-l2a\"]. Empty lists the datasets.",
+            "items": {
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "datetime": {
+            "default": "",
+            "description": "RFC 3339 instant or interval: \"2026-09-01T00:00:00Z/2026-09-30T23:59:59Z\", \"../2026-09-30\",\n \"2026-09-01/..\". Dates alone are accepted.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "pattern": "^FIELDS_UNSPECIFIED$",
+                "type": "string"
+              },
+              {
+                "enum": [
+                  "FIELDS_COMPACT",
+                  "FIELDS_FULL"
+                ],
+                "type": "string"
+              },
+              {
+                "maximum": 2,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "default": 0,
+            "title": "Fields"
+          },
+          "filters": {
+            "$ref": "#/$defs/d3"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              }
+            ],
+            "default": 0,
+            "description": "Items per page; 0 = 10."
+          },
+          "pageToken": {
+            "default": "",
+            "description": "Opaque continuation cursor; named place boundaries are referenced by division id.",
+            "maxLength": 65536,
+            "type": "string"
+          },
+          "relation": {
+            "anyOf": [
+              {
+                "pattern": "^RELATION_UNSPECIFIED$",
+                "type": "string"
+              },
+              {
+                "enum": [
+                  "RELATION_INTERSECTS",
+                  "RELATION_WITHIN"
+                ],
+                "type": "string"
+              },
+              {
+                "maximum": 2,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "default": 0,
+            "description": "Footprint relation for synced datasets (see Relation); ignored for Sentinel-2 and `near`.",
+            "title": "Relation"
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "pattern": "^SORT_UNSPECIFIED$",
+                "type": "string"
+              },
+              {
+                "enum": [
+                  "SORT_DATETIME_DESC",
+                  "SORT_DATETIME_ASC",
+                  "SORT_CLOUD_COVER_ASC"
+                ],
+                "type": "string"
+              },
+              {
+                "maximum": 3,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "default": 0,
+            "title": "Sort"
+          }
+        },
+        "title": "Search Items Request",
+        "type": "object"
+      }
+    },
+    {
+      "name": "holdings_fetch",
+      "description": "Retrieve all reported lines in one SEC 13F filing by accession in filing order, up to 100 per page. Continue with nextPageToken.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accession": {
+            "type": "string",
+            "description": "SEC accession including dashes"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "pageToken": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accession"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "holdings_search",
+      "description": "Search SEC 13F-HR holdings as filed. Distinguish original, restatement and new holdings before adding values. Filter by manager, issuer, CUSIP or report quarter. Tickers cover verified dated evidence only. Page by nextPageToken.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "manager": {
+            "type": "string",
+            "description": "Reporting manager name or CIK, distinct from security issuer"
+          },
+          "issuer": {
+            "type": "string",
+            "description": "As-filed issuer name, substring"
+          },
+          "cusip": {
+            "type": "string",
+            "description": "As-filed security identifier"
+          },
+          "ticker": {
+            "type": "string",
+            "description": "Only verified mappings valid on the report date are searched"
+          },
+          "quarter": {
+            "type": "string",
+            "description": "Reported calendar quarter YYYY-Q1 to YYYY-Q4, not filing date"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "pageToken": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "insider_fetch",
+      "description": "Supply exactly one of accession or summary. accession: one Form 3, 4 or 5 in full: issuer, reporting owners, every line in filing order, all footnotes, remarks, signatures and the sec.gov filing page. summary: one company (issuer: ticker or CIK) or one insider (ownerCik) over days (1-730, default 90) or start/end, by transaction date: open-market purchases (P) and sales (S) in Table I with filings, lines, derived value, distinct insiders and shares by security; net value overall and by role; the value and share of sales under a Rule 10b5-1 plan; the five largest purchases and sales; and line counts by code of every other line, Table II included. Lines of amended filings (amendedLines), and purchases or sales without a price (unpricedLines) or with a flagged price (priceFlaggedLines), are counted apart and kept out of the totals. With ownerCik, insiders and roles are that insider's alone. Keep the returned attribution with the data.",
+      "inputSchema": {
+        "$defs": {
+          "d0": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^(owner_cik)$": {
+                "$ref": "#/$defs/d0/properties/ownerCik"
+              }
+            },
+            "properties": {
+              "days": {
+                "anyOf": [
+                  {
+                    "maximum": 730,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  {
+                    "pattern": "^-?[0-9]+$",
+                    "type": "string"
+                  }
+                ],
+                "description": "Days back from today by transaction date, 1-730 (default 90)."
+              },
+              "end": {
+                "$ref": "#/$defs/d1"
+              },
+              "issuer": {
+                "description": "Ticker or CIK.",
+                "maxLength": 12,
+                "minLength": 1,
+                "type": "string"
+              },
+              "ownerCik": {
+                "pattern": "^[0-9]{1,10}$",
+                "type": "string"
+              },
+              "start": {
+                "$ref": "#/$defs/d1"
+              }
+            },
+            "title": "Summary Request",
+            "type": "object"
+          },
+          "d1": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "accession": {
+            "description": "Accession number, e.g. 0000320193-26-000101: the whole filing.",
+            "pattern": "^[0-9]{10}-[0-9]{2}-[0-9]{6}$",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/$defs/d0",
+            "description": "Totals for one company or one insider over a window."
+          }
+        },
+        "title": "Fetch Request",
+        "type": "object"
+      }
+    },
+    {
+      "name": "insider_search",
+      "description": "Search SEC Forms 3, 4 and 5 (and amendments) line by line, as filed: what company insiders bought, sold, were granted or hold. Filter by issuers (tickers or CIKs, up to 50), ownerCik or ownerName, roles, SEC transaction codes (P open-market purchase, S open-market sale, A grant, F tax withholding, M option exercise, G gift, and the SEC's other codes), acquiredDisposed, minValue, minShares, plan10b51, tables, kinds (default: transactions), formTypes and transaction or filing dates. With ownerCik or ownerName, roles apply to that same owner. value is derived (shares x pricePerShare), absent without a price or when priceFlag marks the filed price implausible (e.g. a total entered as the price). plan10b51 is the filing's Rule 10b5-1 box, absent before 2023. Each row carries the text of the footnotes it references. History from 2024-10-01; new filings arrive nightly, before the US market opens. Newest filed first, or largest value first; page with nextPageToken as pageToken and unchanged filters. Keep the returned attribution with the data.",
+      "inputSchema": {
+        "$defs": {
+          "d0": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "patternProperties": {
+          "^(acquired_disposed)$": {
+            "$ref": "#/properties/acquiredDisposed"
+          },
+          "^(filed_after)$": {
+            "$ref": "#/$defs/d0"
+          },
+          "^(filed_before)$": {
+            "$ref": "#/$defs/d0"
+          },
+          "^(form_types)$": {
+            "$ref": "#/properties/formTypes"
+          },
+          "^(min_shares)$": {
+            "$ref": "#/properties/minShares"
+          },
+          "^(min_value)$": {
+            "$ref": "#/properties/minValue"
+          },
+          "^(num_results)$": {
+            "$ref": "#/properties/numResults"
+          },
+          "^(owner_cik)$": {
+            "$ref": "#/properties/ownerCik"
+          },
+          "^(owner_name)$": {
+            "$ref": "#/properties/ownerName"
+          },
+          "^(page_token)$": {
+            "$ref": "#/properties/pageToken"
+          },
+          "^(plan_10b5_1)$": {
+            "$ref": "#/properties/plan10b51"
+          },
+          "^(transaction_after)$": {
+            "$ref": "#/$defs/d0"
+          },
+          "^(transaction_before)$": {
+            "$ref": "#/$defs/d0"
+          }
+        },
+        "properties": {
+          "acquiredDisposed": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ACQUIRED_DISPOSED_ACQUIRED",
+                  "ACQUIRED_DISPOSED_DISPOSED"
+                ],
+                "type": "string"
+              },
+              {
+                "maximum": 2,
+                "minimum": 1,
+                "type": "integer"
+              }
+            ],
+            "title": "Acquired Disposed"
+          },
+          "codes": {
+            "description": "SEC transaction codes: P open-market purchase, S sale, A grant, F tax withholding, M exercise, G gift, ...",
+            "items": {
+              "pattern": "^[A-Z]$",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "filedAfter": {
+            "$ref": "#/$defs/d0"
+          },
+          "filedBefore": {
+            "$ref": "#/$defs/d0"
+          },
+          "formTypes": {
+            "items": {
+              "enum": [
+                "3",
+                "3/A",
+                "4",
+                "4/A",
+                "5",
+                "5/A"
+              ],
+              "type": "string"
+            },
+            "maxItems": 6,
+            "type": "array"
+          },
+          "issuers": {
+            "description": "Companies by ticker or CIK, up to 50.",
+            "items": {
+              "maxLength": 12,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "kinds": {
+            "description": "Default: transactions only.",
+            "items": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "LINE_KIND_TRANSACTION",
+                    "LINE_KIND_HOLDING",
+                    "LINE_KIND_FILING"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "maximum": 3,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              ],
+              "title": "Line Kind"
+            },
+            "maxItems": 3,
+            "type": "array"
+          },
+          "minShares": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "enum": [
+                  "Infinity"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "minValue": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "enum": [
+                  "Infinity"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Minimum derived value (shares x price) in dollars."
+          },
+          "numResults": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              }
+            ],
+            "description": "1-100 results (default 10)."
+          },
+          "ownerCik": {
+            "description": "One insider (reporting owner) by CIK.",
+            "pattern": "^[0-9]{1,10}$",
+            "type": "string"
+          },
+          "ownerName": {
+            "description": "Reporting owner name as filed, often last name first.",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "pageToken": {
+            "description": "Continue with the same search parameters. Omit for the first page.",
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "plan10b51": {
+            "description": "The filing's Rule 10b5-1 box; filings before 2023 have no value and never match.",
+            "type": "boolean"
+          },
+          "roles": {
+            "description": "Any of these roles; with owner_cik or owner_name, that same owner holds the role.",
+            "items": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "ROLE_DIRECTOR",
+                    "ROLE_OFFICER",
+                    "ROLE_TEN_PERCENT_OWNER",
+                    "ROLE_OTHER"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "maximum": 4,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              ],
+              "title": "Role"
+            },
+            "maxItems": 4,
+            "type": "array"
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "pattern": "^SORT_UNSPECIFIED$",
+                "type": "string"
+              },
+              {
+                "enum": [
+                  "SORT_FILED_DESC",
+                  "SORT_VALUE_DESC"
+                ],
+                "type": "string"
+              },
+              {
+                "maximum": 2,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "default": 0,
+            "title": "Sort"
+          },
+          "tables": {
+            "description": "Default: both tables.",
+            "items": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "TABLE_NON_DERIVATIVE",
+                    "TABLE_DERIVATIVE"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "maximum": 2,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              ],
+              "title": "Table"
+            },
+            "maxItems": 2,
+            "type": "array"
+          },
+          "transactionAfter": {
+            "$ref": "#/$defs/d0"
+          },
+          "transactionBefore": {
+            "$ref": "#/$defs/d0"
+          }
+        },
+        "title": "Search Request",
+        "type": "object"
+      }
+    },
+    {
+      "name": "news_search",
+      "description": "Search news articles by keywords, ranked by word match and closeness in meaning with fresher articles boosted; an article close in meaning can match without the words. Page through up to 100 ranked results using nextPageToken as pageToken with unchanged filters; no next token means this window is exhausted. Filter by recency, publish-date range, include/exclude domains, and `near`: articles located in or near an area given as a place name (resolved like geo_places, with containment: \"California\" matches articles located in Los Angeles), an Overture division id, a point with a radius in km, or a bbox. `near.basis` picks which location signals count: BASIS_CONTENT (publisher-declared JSON-LD contentLocation/spatialCoverage, otherwise explicit headline locations resolved exactly against the gazetteer), BASIS_DATELINE (filed from it), BASIS_PUBLISHER (the outlet is local to it); default content and dateline. The content-headline rule recognizes locative phrases such as in/near/at, hits/strikes, shaken by, feels tremors and place-prefixed headlines; it abstains on ambiguity, negation and hypothetical headlines. It does not infer arbitrary body mentions or an event's epicenter; locations may still be empty. Returns URL, title, publish time, publisher, a snippet and the article's `locations` (each signal with its division, point, rule and evidence, so you can see why it matched); use web_fetch for the full article.",
+      "inputSchema": {
+        "$defs": {
+          "d0": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "additionalProperties": false,
+            "description": "BBox is west, south, east, north in WGS 84 degrees (STAC/GeoJSON order).",
+            "properties": {
+              "east": {
+                "anyOf": [
+                  {
+                    "maximum": 180,
+                    "minimum": -180,
+                    "type": "number"
+                  },
+                  {
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                    "type": "string"
+                  }
+                ],
+                "default": 0
+              },
+              "north": {
+                "anyOf": [
+                  {
+                    "maximum": 90,
+                    "minimum": -90,
+                    "type": "number"
+                  },
+                  {
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                    "type": "string"
+                  }
+                ],
+                "default": 0
+              },
+              "south": {
+                "anyOf": [
+                  {
+                    "maximum": 90,
+                    "minimum": -90,
+                    "type": "number"
+                  },
+                  {
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                    "type": "string"
+                  }
+                ],
+                "default": 0
+              },
+              "west": {
+                "anyOf": [
+                  {
+                    "maximum": 180,
+                    "minimum": -180,
+                    "type": "number"
+                  },
+                  {
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                    "type": "string"
+                  }
+                ],
+                "default": 0
+              }
+            },
+            "title": "B Box",
+            "type": "object"
+          },
+          "d1": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^(radius_km)$": {
+                "$ref": "#/$defs/d1/properties/radiusKm"
+              }
+            },
+            "properties": {
+              "center": {
+                "$ref": "#/$defs/d2"
+              },
+              "radiusKm": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 2000,
+                    "type": "number"
+                  },
+                  {
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                    "type": "string"
+                  }
+                ],
+                "default": 0
+              }
+            },
+            "required": [
+              "center"
+            ],
+            "title": "Circle",
+            "type": "object"
+          },
+          "d2": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "additionalProperties": false,
+            "properties": {
+              "lat": {
+                "anyOf": [
+                  {
+                    "maximum": 90,
+                    "minimum": -90,
+                    "type": "number"
+                  },
+                  {
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                    "type": "string"
+                  }
+                ],
+                "default": 0
+              },
+              "lon": {
+                "anyOf": [
+                  {
+                    "maximum": 180,
+                    "minimum": -180,
+                    "type": "number"
+                  },
+                  {
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                    "type": "string"
+                  }
+                ],
+                "default": 0
+              }
+            },
+            "title": "Point",
+            "type": "object"
+          },
+          "d3": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "additionalProperties": false,
+            "description": "Near restricts results to articles whose location signals fall in an area: a place name\n (resolved through geo_places, administrative containment, so \"California\" matches articles\n located in Los Angeles), an Overture division id, a point with a radius, or a bbox.",
+            "patternProperties": {
+              "^(division_id)$": {
+                "$ref": "#/$defs/d3/properties/divisionId"
+              }
+            },
+            "properties": {
+              "basis": {
+                "description": "Which signals count; empty = content and dateline (\"filed from Kyiv\" and \"a Kyiv local\n paper\" stay distinguishable: add BASIS_PUBLISHER to include local outlets). BASIS_META is\n reserved; it currently has no effect (no article carries that signal, so it adds no matches).",
+                "items": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "BASIS_UNSPECIFIED",
+                        "BASIS_CONTENT",
+                        "BASIS_DATELINE",
+                        "BASIS_PUBLISHER",
+                        "BASIS_META"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "maximum": 4,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  ],
+                  "title": "Basis"
+                },
+                "maxItems": 4,
+                "type": "array"
+              },
+              "bbox": {
+                "$ref": "#/$defs/d0"
+              },
+              "circle": {
+                "$ref": "#/$defs/d1"
+              },
+              "divisionId": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "place": {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "title": "Near",
+            "type": "object"
+          },
+          "d4": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "patternProperties": {
+          "^(exclude_domains)$": {
+            "$ref": "#/properties/excludeDomains"
+          },
+          "^(include_domains)$": {
+            "$ref": "#/properties/includeDomains"
+          },
+          "^(num_results)$": {
+            "$ref": "#/properties/numResults"
+          },
+          "^(page_token)$": {
+            "$ref": "#/properties/pageToken"
+          },
+          "^(published_after)$": {
+            "$ref": "#/$defs/d4"
+          },
+          "^(published_before)$": {
+            "$ref": "#/$defs/d4"
+          }
+        },
+        "properties": {
+          "excludeDomains": {
+            "description": "No articles from these domains or their subdomains.",
+            "items": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,63}(\\.[A-Za-z0-9-][A-Za-z0-9-]{0,63})*$",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "includeDomains": {
+            "description": "Only articles from these domains or their subdomains (e.g. \"bbc.co.uk\").",
+            "items": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,63}(\\.[A-Za-z0-9-][A-Za-z0-9-]{0,63})*$",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "near": {
+            "$ref": "#/$defs/d3",
+            "description": "Only articles located in or near a place (see Near)."
+          },
+          "numResults": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              }
+            ],
+            "description": "Number of results; 0 = 10."
+          },
+          "pageToken": {
+            "description": "Continue with the same search parameters. Omit for the first page.",
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "publishedAfter": {
+            "$ref": "#/$defs/d4"
+          },
+          "publishedBefore": {
+            "$ref": "#/$defs/d4"
+          },
+          "query": {
+            "default": "",
+            "description": "Keywords to search article titles and text for.",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "recency": {
+            "anyOf": [
+              {
+                "enum": [
+                  "RECENCY_UNSPECIFIED",
+                  "RECENCY_HOUR",
+                  "RECENCY_DAY",
+                  "RECENCY_WEEK",
+                  "RECENCY_MONTH",
+                  "RECENCY_YEAR"
+                ],
+                "type": "string"
+              },
+              {
+                "maximum": 5,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "title": "Recency"
+          }
+        },
+        "title": "Search News Request",
+        "type": "object"
+      }
+    },
+    {
+      "name": "offerings_fetch",
+      "description": "Fetch one as-filed SEC Form D notice by accession. Follow previousAccession for the prior disclosure if reported.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accession": {
+            "type": "string",
+            "description": "SEC accession including dashes"
+          }
+        },
+        "required": [
+          "accession"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "offerings_search",
+      "description": "Search SEC Form D notices and amendments by issuer, industry, amount and filing date. Sold amounts are cumulative per filing, not incremental proceeds. Indefinite amounts are separate. Page by nextPageToken.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "description": "Issuer name or CIK"
+          },
+          "industry": {
+            "type": "string"
+          },
+          "minOfferedUsd": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "description": "Exclude indefinite amounts"
+          },
+          "minSoldUsd": {
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "amendment": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "from": {
+            "type": "string",
+            "description": "First filing date YYYY-MM-DD inclusive"
+          },
+          "to": {
+            "type": "string",
+            "description": "Last filing date YYYY-MM-DD inclusive"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "pageToken": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "paper_fetch",
+      "description": "Supply a workId from paper_search or a DOI. Returns dated authorships, affiliations, versions and source links when available. This collection contains metadata only. Continue long bylines with nextPageToken.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workId": {
+            "type": "string"
+          },
+          "doi": {
+            "type": "string"
+          },
+          "pageToken": {
+            "type": "string",
+            "description": "Continue a long byline"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "paper_search",
+      "description": "Search the selected OpenAlex collection by keywords, DOI, publication year, personId or byline institution. Each result cites a workId usable in paper_fetch. Return up to 50 results. Continue with unchanged parameters and nextPageToken.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Keywords in title, venue or topics"
+          },
+          "doi": {
+            "type": "string"
+          },
+          "personId": {
+            "type": "string"
+          },
+          "institutionId": {
+            "type": "string",
+            "description": "Publication-time institution on the same byline as personId"
+          },
+          "fromYear": {
+            "type": "integer"
+          },
+          "toYear": {
+            "type": "integer"
+          },
+          "numResults": {
+            "type": "integer"
+          },
+          "pageToken": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "people_connection",
+      "description": "Use personId from people_search or paper_fetch. operation=coauthors returns visible collaborators and distinct shared work counts. affiliations lists institutions on dated bylines, not employment. path also requires targetPersonId and searches at most two coauthorship steps, with a different supporting paper per step. Empty results describe the visible collection only. Check incompleteBylines, truncated and nextPageToken.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string",
+            "description": "coauthors or affiliations for one person, or path for two",
+            "enum": [
+              "coauthors",
+              "affiliations",
+              "path"
+            ]
+          },
+          "personId": {
+            "type": "string",
+            "description": "Stable personId from people_search or a paper byline"
+          },
+          "targetPersonId": {
+            "type": "string",
+            "description": "Required for path only"
+          },
+          "numResults": {
+            "type": "integer"
+          },
+          "pageToken": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation",
+          "personId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "people_search",
+      "description": "Search by name, role, institution or topic. Default scope profiles covers public websites seeded by Wikidata. Apply includeDomains or excludeDomains to filter profile hosts. Snippets redact detected email addresses and phone numbers, but obfuscated details can remain. Use web_fetch for a source page. When the research catalog is enabled, scope researchers searches credited authors and all includes both sources. Use a returned personId with people_connection. Page with nextPageToken as pageToken and unchanged filters.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "patternProperties": {
+          "^(exclude_domains)$": {
+            "$ref": "#/properties/excludeDomains"
+          },
+          "^(include_domains)$": {
+            "$ref": "#/properties/includeDomains"
+          },
+          "^(num_results)$": {
+            "$ref": "#/properties/numResults"
+          },
+          "^(page_token)$": {
+            "$ref": "#/properties/pageToken"
+          }
+        },
+        "properties": {
+          "excludeDomains": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "includeDomains": {
+            "description": "Only profiles hosted on these domains (subdomains match), e.g. [\"edu\"].",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "numResults": {
+            "anyOf": [
+              {
+                "maximum": 50,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              }
+            ],
+            "description": "1-50, default 10."
+          },
+          "pageToken": {
+            "description": "Continue with the same search parameters. Omit for the first page.",
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "query": {
+            "default": "",
+            "description": "Name, role, employer, topic: keyword relevance over the profile's name, role, description,\n Wikidata description, title and text.",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "scope": {
+            "description": "Search public profiles (default), researchers, or both. Research requires the research catalog.",
+            "enum": [
+              "profiles",
+              "researchers",
+              "all"
+            ],
+            "type": "string"
+          }
+        },
+        "title": "Search People Request",
+        "type": "object"
+      }
+    },
+    {
+      "name": "positioning_fetch",
+      "description": "Fetch official weekly CFTC futures-only positions for an exact contractCode from positioning_search and the same reportType. Optional inclusive start/end YYYY-MM-DD report dates, default 20, maximum 100 newest-first observations; follow nextPageToken with unchanged arguments. A code the reportType does not have returns not_found; a range without reports returns no observations. Returns open interest, category long/short/spreading, provider weekly changes and derived net=long-short when both exist. Counts are exact int64 JSON strings; omitted means missing, never zero. Report date is normally Tuesday and publication normally Friday at 15:30 Eastern with exceptions; retrievedAt is not release time and no historical publication timestamp is inferred. Not prices, individual-trader holdings, warehouse data or a trading signal.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "patternProperties": {
+          "^(contract_code)$": {
+            "$ref": "#/properties/contractCode"
+          },
+          "^(page_token)$": {
+            "$ref": "#/properties/pageToken"
+          },
+          "^(report_type)$": {
+            "$ref": "#/properties/reportType"
+          }
+        },
+        "properties": {
+          "contractCode": {
+            "default": "",
+            "description": "Use the exact code returned by positioning_search for this report type.",
+            "maxLength": 12,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9]+$",
+            "type": "string"
+          },
+          "end": {
+            "maxLength": 10,
+            "type": "string"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              }
+            ],
+            "description": "Default 20; maximum 100 weekly reports, newest report date first."
+          },
+          "pageToken": {
+            "description": "Continue with unchanged report type, code, dates and limit.",
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "reportType": {
+            "anyOf": [
+              {
+                "pattern": "^REPORT_TYPE_UNSPECIFIED$",
+                "type": "string"
+              },
+              {
+                "enum": [
+                  "REPORT_TYPE_DISAGGREGATED_FUTURES_ONLY",
+                  "REPORT_TYPE_TFF_FUTURES_ONLY"
+                ],
+                "type": "string"
+              },
+              {
+                "maximum": 2,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "default": 0,
+            "description": "Unspecified defaults to Disaggregated futures-only.",
+            "title": "Report Type"
+          },
+          "start": {
+            "description": "Inclusive report-date bounds, YYYY-MM-DD. Neither is a publication cutoff.",
+            "maxLength": 10,
+            "type": "string"
+          }
+        },
+        "title": "Fetch Request",
+        "type": "object"
+      }
+    },
+    {
+      "name": "positioning_search",
+      "description": "Discover official CFTC Commitments of Traders contract codes and historical name/unit variants. Choose reportType REPORT_TYPE_DISAGGREGATED_FUTURES_ONLY (default, agriculture/natural resources) or REPORT_TYPE_TFF_FUTURES_ONLY (financial contracts); classifications are distinct. Optional query matches contract, exchange or commodity names/codes, not broker tickers. Most recently reported first, so retired variants and markets no longer reported come last. Default 20, maximum 100 results, query-bound nextPageToken. Preserve code leading zeroes and units; one code may have historical name/unit variants. Public source, documentation and release-schedule links included; no provider key required.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "patternProperties": {
+          "^(page_token)$": {
+            "$ref": "#/properties/pageToken"
+          },
+          "^(report_type)$": {
+            "$ref": "#/properties/reportType"
+          }
+        },
+        "properties": {
+          "limit": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              }
+            ],
+            "description": "Default 20; maximum 100 contract variants."
+          },
+          "pageToken": {
+            "description": "Continue with the same report type, query and limit.",
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "query": {
+            "description": "Case-insensitive literal text matched against official names or contract codes.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "reportType": {
+            "anyOf": [
+              {
+                "pattern": "^REPORT_TYPE_UNSPECIFIED$",
+                "type": "string"
+              },
+              {
+                "enum": [
+                  "REPORT_TYPE_DISAGGREGATED_FUTURES_ONLY",
+                  "REPORT_TYPE_TFF_FUTURES_ONLY"
+                ],
+                "type": "string"
+              },
+              {
+                "maximum": 2,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "default": 0,
+            "description": "Unspecified defaults to Disaggregated futures-only. TFF is a separate report.",
+            "title": "Report Type"
+          }
+        },
+        "title": "Search Request",
+        "type": "object"
+      }
+    },
+    {
+      "name": "weather_alerts",
+      "description": "Get active US National Weather Service alerts affecting latitude/longitude, including severity, affected areas, effective/expiry times and official instructions. Defaults to 20 alerts (maximum 100); truncated indicates more than the limit. An empty alerts array means NWS returned no active alerts for that point, not a guarantee of safety or global coverage. Includes official source and documentation links.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "latitude": {
+            "anyOf": [
+              {
+                "maximum": 90,
+                "minimum": -90,
+                "type": "number"
+              },
+              {
+                "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                "type": "string"
+              }
+            ]
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              }
+            ],
+            "description": "Default 20; at most 100 active alerts for this point."
+          },
+          "longitude": {
+            "anyOf": [
+              {
+                "maximum": 180,
+                "minimum": -180,
+                "type": "number"
+              },
+              {
+                "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": [
+          "latitude",
+          "longitude"
+        ],
+        "title": "Get Alerts Request",
+        "type": "object"
+      }
+    },
+    {
+      "name": "weather_forecast",
+      "description": "Get the US National Weather Service forecast at latitude/longitude, in US or SI units. Default: 14 approximately 12-hour periods; hourly=true selects hourly periods, up to 48. US NWS land coverage only, not global or historical weather. Returns local timezone, offset-aware period times, provider update time, units and source links. Resolve a place with geo_places first if needed.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "hourly": {
+            "description": "Hourly instead of approximately 12-hour forecast periods.",
+            "type": "boolean"
+          },
+          "latitude": {
+            "anyOf": [
+              {
+                "maximum": 90,
+                "minimum": -90,
+                "type": "number"
+              },
+              {
+                "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                "type": "string"
+              }
+            ]
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "maximum": 48,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              }
+            ],
+            "description": "Default 14; at most 48 periods. A forecast only covers the provider's available horizon."
+          },
+          "longitude": {
+            "anyOf": [
+              {
+                "maximum": 180,
+                "minimum": -180,
+                "type": "number"
+              },
+              {
+                "pattern": "^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                "type": "string"
+              }
+            ]
+          },
+          "units": {
+            "description": "\"us\" (Fahrenheit) or \"si\" (Celsius); default \"us\".",
+            "enum": [
+              "us",
+              "si"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "latitude",
+          "longitude"
+        ],
+        "title": "Get Forecast Request",
+        "type": "object"
+      }
+    },
+    {
+      "name": "worldbank_fetch",
+      "description": "Fetch annual World Development Indicator observations by supported indicator ID and country ISO code (US/USA), aggregate code (WLD), or all. Defaults to recent 10 calendar years, 50 observations; maximum 100 per page. Follow nextPageToken with unchanged inputs. Missing values are flagged, not zero; dataset lastUpdated differs from observation year. Includes original provider attribution and CC BY 4.0 terms. These are revised annual statistics, not live market data.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "patternProperties": {
+          "^(end_year)$": {
+            "$ref": "#/properties/endYear"
+          },
+          "^(indicator_id)$": {
+            "$ref": "#/properties/indicatorId"
+          },
+          "^(page_token)$": {
+            "$ref": "#/properties/pageToken"
+          },
+          "^(start_year)$": {
+            "$ref": "#/properties/startYear"
+          }
+        },
+        "properties": {
+          "country": {
+            "default": "",
+            "description": "ISO alpha-2/alpha-3 country code, World Bank aggregate code such as WLD, or all.",
+            "pattern": "^[A-Za-z]{2,3}$",
+            "type": "string"
+          },
+          "endYear": {
+            "anyOf": [
+              {
+                "maximum": 2100,
+                "minimum": 1960,
+                "type": "integer"
+              },
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              }
+            ]
+          },
+          "indicatorId": {
+            "default": "",
+            "description": "Choose an ID returned by worldbank_search. Only reviewed WDI indicators are supported.",
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              }
+            ],
+            "description": "Observations per page, default 50; maximum 100."
+          },
+          "pageToken": {
+            "description": "Continue with unchanged parameters. Upstream values may be revised between requests.",
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "startYear": {
+            "anyOf": [
+              {
+                "maximum": 2100,
+                "minimum": 1960,
+                "type": "integer"
+              },
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              }
+            ],
+            "description": "Inclusive year bounds; defaults to the most recent 10 calendar years."
+          }
+        },
+        "title": "Fetch Indicator Request",
+        "type": "object"
+      }
+    },
+    {
+      "name": "worldbank_search",
+      "description": "Search a reviewed catalog of annual World Development Indicators (GDP, population, inflation and trade). Omit query to discover all supported IDs; this is not the entire World Bank catalog. Returns units, attribution and source/license links. Pass an ID to worldbank_fetch. Homepage: https://data.worldbank.org/ . API docs: https://datahelpdesk.worldbank.org/knowledgebase/articles/889392 .",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "patternProperties": {
+          "^(page_token)$": {
+            "$ref": "#/properties/pageToken"
+          }
+        },
+        "properties": {
+          "limit": {
+            "anyOf": [
+              {
+                "maximum": 50,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              }
+            ],
+            "description": "Default 10; maximum 50."
+          },
+          "pageToken": {
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "query": {
+            "description": "Keywords or indicator ID; omit to list the reviewed catalog. Not a country search.",
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "title": "Search Indicators Request",
+        "type": "object"
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "navy.deep/deepnavy",
+    "version": "1.0.0",
+    "remoteUrl": "https://mcp.deep.navy/mcp",
+    "publishedAt": "2026-12-30T16:30:06.385692Z",
+    "fetchedAt": "2026-12-31T09:09:12.888Z",
+    "toolsSha256": "30209abadb26fac9afd5fdaed5f56d7a64e76131ad85fe64c954352ed6b1b834"
+  }
+}
