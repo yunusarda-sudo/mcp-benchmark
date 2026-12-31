@@ -2,6 +2,8 @@
     const SITE_VERSION = '1.5.0';
     const REPO_URL = 'https://github.com/yunusarda-sudo/mcp-benchmark';
 
+    const formatCount = (n) => n.toLocaleString('en-US');
+
     // Small DOM helper: every piece of dynamic text goes through textContent.
     function el(tag, className, text) {
       const node = document.createElement(tag);
@@ -678,13 +680,11 @@
       const sync = window.ECOSYSTEM_SYNC && window.ECOSYSTEM_SYNC.lastSync;
       const summary = document.getElementById('leaderboard-summary');
       summary.replaceChildren();
-      summary.append(`${list.length.toLocaleString('en-US')} remote servers with live `, el('code', '', 'tools/list'), ' data from the official MCP Registry.');
+      summary.append(`${formatCount(list.length)} remote servers with live `, el('code', '', 'tools/list'), ' data from the official MCP Registry.');
       if (sync) summary.append(` Snapshot of ${String(sync).slice(0, 10)}. `);
       const report = el('a', '', 'Read the report');
       report.href = `${REPO_URL}/blob/main/reports/2026-12-mcp-tool-definitions.md`;
       summary.append(report);
-
-      document.getElementById('header-server-count').textContent = `(${list.length.toLocaleString('en-US')})`;
     }
 
     function renderLeaderboardSummary() {
@@ -696,13 +696,13 @@
       // 1. Populate Dropdown Selector
       const select = document.getElementById('category-select');
       const option = (value, text) => { const o = el('option', null, text); o.value = value; return o; };
-      select.replaceChildren(option('all', `All categories (${list.length})`), ...byCount.map(([cat, count]) => option(cat, `${cat} (${count})`)));
+      select.replaceChildren(option('all', `All categories (${formatCount(list.length)})`), ...byCount.map(([cat, count]) => option(cat, `${cat} (${formatCount(count)})`)));
       select.value = activeCategory;
       select.onchange = (e) => selectCategory(e.target.value);
 
       // 2. Populate the category filter bar
       document.getElementById('category-filters').replaceChildren(...[['all', list.length], ...byCount].map(([cat, count]) => {
-        const btn = el('button', '', `${cat === 'all' ? 'All' : cat} (${count})`);
+        const btn = el('button', '', `${cat === 'all' ? 'All' : cat} (${formatCount(count)})`);
         btn.type = 'button';
         btn.setAttribute('data-cat', cat);
         btn.setAttribute('aria-pressed', String(cat === activeCategory));
@@ -823,10 +823,10 @@
       if (currentPage > totalPages) currentPage = totalPages;
       if (currentPage < 1) currentPage = 1;
 
-      document.getElementById('filtered-server-count').textContent = `Showing ${totalItems} servers`;
+      document.getElementById('filtered-server-count').textContent = `Showing ${formatCount(totalItems)} servers`;
       document.getElementById('page-info').textContent = totalItems === 0
         ? 'No servers to show'
-        : `Showing ${Math.min((currentPage - 1) * PAGE_SIZE + 1, totalItems)} - ${Math.min(currentPage * PAGE_SIZE, totalItems)} of ${totalItems} servers`;
+        : `Showing ${formatCount(Math.min((currentPage - 1) * PAGE_SIZE + 1, totalItems))} - ${formatCount(Math.min(currentPage * PAGE_SIZE, totalItems))} of ${formatCount(totalItems)} servers`;
 
       if (totalItems === 0) {
         tbody.appendChild(leaderboardStateRow('No servers match your filters.'));
