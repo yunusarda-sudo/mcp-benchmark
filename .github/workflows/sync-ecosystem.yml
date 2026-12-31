@@ -22,19 +22,20 @@ env:
   SYNC_BRANCH: bot/ecosystem-sync
 
 jobs:
+  # Runs npm packages, so it gets no write access. It hands its changes to the publish job as a patch.
   sync:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     outputs:
-      has_changes: ${{ steps.commit_push.outputs.has_changes }}
+      has_changes: ${{ steps.collect.outputs.has_changes }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -61,19 +62,55 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Collect the changed files
+        id: collect
+        run: |
+          git add registry/ README.md LEADERBOARD.md
+          if git diff --cached --quiet; then
+            echo "Registry data is unchanged."
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --cached --binary --no-renames > "$RUNNER_TEMP/sync.patch"
+          echo "has_changes=true" >> "$GITHUB_OUTPUT"
+
+      - name: Hand over the changes
+        if: steps.collect.outputs.has_changes == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: registry-sync
+          path: ${{ runner.temp }}/sync.patch
+          if-no-files-found: error
+          retention-days: 3
+
+  # Has write access, so it must never run npm or code from the sync job.
+  publish:
+    needs: sync
+    if: needs.sync.outputs.has_changes == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Fetch the changes
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: registry-sync
+          path: ${{ runner.temp }}/sync
+
+      - name: Apply the changes, registry data only
+        run: bash .github/scripts/apply-sync-patch.sh "$RUNNER_TEMP/sync/sync.patch"
+
       - name: Commit, push to main and update pull request fallback
-        id: commit_push
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git add registry/ fixtures/ docs/ README.md LEADERBOARD.md
-          if git diff --cached --quiet; then
-            echo "Registry data is unchanged."
-            echo "has_changes=false" >> $GITHUB_OUTPUT
-            exit 0
-          fi
-
-          echo "has_changes=true" >> $GITHUB_OUTPUT
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "chore(ecosystem): sync MCP Registry leaderboard [skip ci]"
@@ -109,8 +146,11 @@ jobs:
           fi
 
   deploy-pages:
-    needs: sync
-    if: needs.sync.outputs.has_changes == 'true' || github.event_name == 'workflow_dispatch'
+    needs: [sync, publish]
+    # A manual run deploys even when nothing changed and publish was skipped.
+    if: >-
+      !cancelled() && needs.sync.result == 'success' &&
+      (needs.publish.result == 'success' || (needs.publish.result == 'skipped' && github.event_name == 'workflow_dispatch'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
