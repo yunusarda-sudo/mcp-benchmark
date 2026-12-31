@@ -1,5 +1,6 @@
 import { CatalogComparison } from './compare.js';
 import { escapeText } from './safeText.js';
+import { explainGrade } from './scoringV2.js';
 import { ServerBenchmarkResult, ToolAnalysisReport } from './types.js';
 
 function escapeHtml(value: unknown): string {
@@ -74,6 +75,10 @@ function serverCard(result: ServerBenchmarkResult, rank: number): string {
       ? result.tools.map(toolCard).join('')
       : '<p class="findings-clean">No tools were analyzed for this server.</p>';
 
+  const why = result.scoring === 'v2'
+    ? `<ul class="findings">${explainGrade(result).map(line => `<li>${escapeHtml(line)}</li>`).join('')}</ul>`
+    : '';
+
   return `
       <details class="server-card">
         <summary>
@@ -86,7 +91,7 @@ function serverCard(result: ServerBenchmarkResult, rank: number): string {
           </span>
         </summary>
         <div class="server-body">
-          ${tools}
+          ${why}${tools}
         </div>
       </details>`;
 }
@@ -105,7 +110,7 @@ function summaryBanner(results: ServerBenchmarkResult[]): string {
   return `
     <header class="banner">
       <h1>MCP Tool Quality Benchmark</h1>
-      <p class="subtitle">Deterministic Tool Quality Index (TQI) report across ${servers} MCP server${servers === 1 ? '' : 's'}.</p>
+      <p class="subtitle">Deterministic Tool Quality Index (TQI) report across ${servers} MCP server${servers === 1 ? '' : 's'}.${results.some(r => r.scoring === 'v2') ? ' Scoring: v2 (opt-in).' : ''}</p>
       <div class="stats">
         <div class="stat"><span class="stat-value">${servers}</span><span class="stat-label">Servers</span></div>
         <div class="stat"><span class="stat-value">${totalTools}</span><span class="stat-label">Tools Analyzed</span></div>

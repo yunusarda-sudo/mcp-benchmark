@@ -10,7 +10,8 @@ import {
   FLUFF_PATTERNS,
   IMPERATIVE_ACTION_VERBS,
 } from './rules/index.js';
-import { gradeFromScore, tokenEfficiencyScore } from './scoring.js';
+import { gradeFromScore, tokenEfficiencyScore, weightedScore } from './scoring.js';
+import { applyServerCaps, applyToolCaps, descriptionPointsV2, V2_BASE_TOKEN_BUDGET } from './scoringV2.js';
 
 export {
   hasValidPropertyType,
@@ -26,6 +27,7 @@ export function estimateTokenCount(text: string): number {
 }
 
 export function analyzeToolDefinition(tool: McpToolDefinition, options: AnalysisOptions = {}): ToolAnalysisReport {
+  const isV2 = options.scoring === 'v2';
   const schema = tool.inputSchema || {};
   const properties = schema.properties || {};
   const propKeys = Object.keys(properties);
@@ -109,7 +111,9 @@ export function analyzeToolDefinition(tool: McpToolDefinition, options: Analysis
   let semanticScore = 0;
   if (desc.length > 0) {
     semanticScore = 35;
-    if (desc.length >= 25 && desc.length <= 400) {
+    if (isV2) {
+      semanticScore += descriptionPointsV2(desc.length);
+    } else if (desc.length >= 25 && desc.length <= 400) {
       semanticScore += 35;
     } else if (desc.length > 400) {
       semanticScore += 20;
@@ -130,22 +134,23 @@ export function analyzeToolDefinition(tool: McpToolDefinition, options: Analysis
   }
 
   // 3. Context Token Footprint Efficiency (0 - 100)
-  const tokenScore = tokenEfficiencyScore(tokenCount, propKeys.length);
+  const tokenScore = tokenEfficiencyScore(tokenCount, propKeys.length, isV2 ? V2_BASE_TOKEN_BUDGET : undefined);
 
   // 4. Security & Prompt-Injection Hygiene
-  const securityPenalty = [desc, ...schemaDescriptions(schema).map((location) => location.text)]
-    .flatMap(matchSecurityPatterns)
+  const securityMatches = [desc, ...schemaDescriptions(schema).map((location) => location.text)]
+    .flatMap(matchSecurityPatterns);
+  const securityPenalty = securityMatches
     .reduce((total, pattern) => total + pattern.penalty, 0);
 
   // Weighted Tool Quality Index (TQI)
-  const rawScore = Math.round(
-    schemaScore * 0.40 +
-    semanticScore * 0.35 +
-    tokenScore * 0.25
-  );
+  const rawScore = weightedScore({
+    schemaStrictness: schemaScore,
+    semanticDensity: semanticScore,
+    tokenEfficiency: tokenScore,
+  });
   const overallScore = Math.max(0, rawScore - securityPenalty);
 
-  return {
+  const report: ToolAnalysisReport = {
     toolName: tool.name,
     tokenCount,
     propertiesCount: propKeys.length,
@@ -165,11 +170,14 @@ export function analyzeToolDefinition(tool: McpToolDefinition, options: Analysis
     )),
     diagnostics,
   };
+  if (!isV2) return report;
+  return applyToolCaps(tool, report, securityMatches.some((match) => match.severity === 'critical'));
 }
 
 export function benchmarkServerTools(serverName: string, tools: McpToolDefinition[], options?: AnalysisOptions): ServerBenchmarkResult {
+  const finish = (result: ServerBenchmarkResult) => (options?.scoring === 'v2' ? applyServerCaps(result) : result);
   if (tools.length === 0) {
-    return {
+    return finish({
       serverName,
       toolsAnalyzed: 0,
       totalTokens: 0,
@@ -180,7 +188,7 @@ export function benchmarkServerTools(serverName: string, tools: McpToolDefinitio
       overallTQI: 0,
       grade: 'F',
       tools: [],
-    };
+    });
   }
 
   const toolReports = tools.map(tool => analyzeToolDefinition(tool, options));
@@ -192,7 +200,7 @@ export function benchmarkServerTools(serverName: string, tools: McpToolDefinitio
 
   const grade = gradeFromScore(overallTQI);
 
-  return {
+  return finish({
     serverName,
     toolsAnalyzed: tools.length,
     totalTokens,
@@ -203,5 +211,5 @@ export function benchmarkServerTools(serverName: string, tools: McpToolDefinitio
     overallTQI,
     grade,
     tools: toolReports,
-  };
+  });
 }

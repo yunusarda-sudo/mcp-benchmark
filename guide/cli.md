@@ -80,6 +80,7 @@ $ npx mcp-benchmark -f examples/sample-mcp-tools.json --fix
 | `--baseline <path>` | Compare against a baseline catalog: removed tools, newly required inputs, new findings. With `--config`, the config must list one server. |
 | `--fail-on <level>` | Exit with code 1 on `critical`, `high` or `breaking`. Repeatable. With `--baseline`, only new findings count. With this or `--fail-under`, a source that has no tools also fails. |
 | `--english-style` | Turn on the advisory English wording check. |
+| `--scoring <v1\|v2>` | Grading system, default `v1`. `v2` caps the grade on serious gaps and says why. It is opt-in and may change before it becomes the default in 2.0.0. Not allowed with `--rules`, `--list-rules`, `--discover`, `--submit` or `--update-leaderboard`. See [Scoring v2](rules.md#scoring-v2-opt-in). |
 | `--json` / `-m, --markdown` | Output format (Markdown is the default). |
 | `--html [path]` | Write a standalone HTML report (default `mcp-benchmark-report.html`). |
 | `--sarif [path]` | Write a SARIF v2.1.0 report (default `mcp-benchmark.sarif`). |

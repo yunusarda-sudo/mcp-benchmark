@@ -1,5 +1,6 @@
 import { ALL_RULES, hasValidPropertyType, createTypeChecker, PROMPT_INJECTION_PATTERNS, matchSecurityPatterns, schemaDescriptions, FLUFF_PATTERNS, IMPERATIVE_ACTION_VERBS, } from './rules/index.js';
-import { gradeFromScore, tokenEfficiencyScore } from './scoring.js';
+import { gradeFromScore, tokenEfficiencyScore, weightedScore } from './scoring.js';
+import { applyServerCaps, applyToolCaps, descriptionPointsV2, V2_BASE_TOKEN_BUDGET } from './scoringV2.js';
 export { hasValidPropertyType, PROMPT_INJECTION_PATTERNS, FLUFF_PATTERNS, IMPERATIVE_ACTION_VERBS, };
 export function estimateTokenCount(text) {
     if (!text)
@@ -8,6 +9,7 @@ export function estimateTokenCount(text) {
     return Math.ceil(text.length / 4);
 }
 export function analyzeToolDefinition(tool, options = {}) {
+    const isV2 = options.scoring === 'v2';
     const schema = tool.inputSchema || {};
     const properties = schema.properties || {};
     const propKeys = Object.keys(properties);
@@ -85,7 +87,10 @@ export function analyzeToolDefinition(tool, options = {}) {
     let semanticScore = 0;
     if (desc.length > 0) {
         semanticScore = 35;
-        if (desc.length >= 25 && desc.length <= 400) {
+        if (isV2) {
+            semanticScore += descriptionPointsV2(desc.length);
+        }
+        else if (desc.length >= 25 && desc.length <= 400) {
             semanticScore += 35;
         }
         else if (desc.length > 400) {
@@ -106,17 +111,20 @@ export function analyzeToolDefinition(tool, options = {}) {
         }
     }
     // 3. Context Token Footprint Efficiency (0 - 100)
-    const tokenScore = tokenEfficiencyScore(tokenCount, propKeys.length);
+    const tokenScore = tokenEfficiencyScore(tokenCount, propKeys.length, isV2 ? V2_BASE_TOKEN_BUDGET : undefined);
     // 4. Security & Prompt-Injection Hygiene
-    const securityPenalty = [desc, ...schemaDescriptions(schema).map((location) => location.text)]
-        .flatMap(matchSecurityPatterns)
+    const securityMatches = [desc, ...schemaDescriptions(schema).map((location) => location.text)]
+        .flatMap(matchSecurityPatterns);
+    const securityPenalty = securityMatches
         .reduce((total, pattern) => total + pattern.penalty, 0);
     // Weighted Tool Quality Index (TQI)
-    const rawScore = Math.round(schemaScore * 0.40 +
-        semanticScore * 0.35 +
-        tokenScore * 0.25);
+    const rawScore = weightedScore({
+        schemaStrictness: schemaScore,
+        semanticDensity: semanticScore,
+        tokenEfficiency: tokenScore,
+    });
     const overallScore = Math.max(0, rawScore - securityPenalty);
-    return {
+    const report = {
         toolName: tool.name,
         tokenCount,
         propertiesCount: propKeys.length,
@@ -134,10 +142,14 @@ export function analyzeToolDefinition(tool, options = {}) {
             : diagnostic.message)),
         diagnostics,
     };
+    if (!isV2)
+        return report;
+    return applyToolCaps(tool, report, securityMatches.some((match) => match.severity === 'critical'));
 }
 export function benchmarkServerTools(serverName, tools, options) {
+    const finish = (result) => (options?.scoring === 'v2' ? applyServerCaps(result) : result);
     if (tools.length === 0) {
-        return {
+        return finish({
             serverName,
             toolsAnalyzed: 0,
             totalTokens: 0,
@@ -148,7 +160,7 @@ export function benchmarkServerTools(serverName, tools, options) {
             overallTQI: 0,
             grade: 'F',
             tools: [],
-        };
+        });
     }
     const toolReports = tools.map(tool => analyzeToolDefinition(tool, options));
     const totalTokens = toolReports.reduce((acc, t) => acc + t.tokenCount, 0);
@@ -157,7 +169,7 @@ export function benchmarkServerTools(serverName, tools, options) {
     const avgEfficiency = Math.round(toolReports.reduce((acc, t) => acc + t.metrics.tokenEfficiency, 0) / tools.length);
     const overallTQI = Math.round(toolReports.reduce((acc, t) => acc + t.metrics.overallScore, 0) / tools.length);
     const grade = gradeFromScore(overallTQI);
-    return {
+    return finish({
         serverName,
         toolsAnalyzed: tools.length,
         totalTokens,
@@ -168,5 +180,5 @@ export function benchmarkServerTools(serverName, tools, options) {
         overallTQI,
         grade,
         tools: toolReports,
-    };
+    });
 }

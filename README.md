@@ -50,7 +50,7 @@ The output is shortened here. The real one adds a suggestion to every finding. `
 | Every server in a client config | `npx mcp-benchmark -c ~/.cursor/mcp.json` |
 | What the definitions cost | `npx mcp-benchmark -f tools.json --cost` |
 
-It needs Node.js 18 or later. All options and the TypeScript API are in the [command line guide](guide/cli.md).
+It needs Node.js 18 or later. All options and the TypeScript API are in the [command line guide](guide/cli.md). `--scoring v2` is an opt-in, stricter grading that [caps the grade on serious gaps](guide/rules.md#scoring-v2-opt-in).
 
 ### In CI
 

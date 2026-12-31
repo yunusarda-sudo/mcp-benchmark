@@ -7,6 +7,7 @@ Notable changes to `mcp-benchmark`. The format is based on [Keep a Changelog](ht
 ### Added
 
 - `--version` and `-v` print the package version.
+- `--scoring v2`, and a `scoring` input for the GitHub Action. It computes a score, caps the grade on serious gaps and says which cap decided it. The default stays `v1`, so default output does not change. v2 is opt-in and may change before it becomes the default in 2.0.0. The thresholds are our own choice. Meaning is not measured, so a long description that says little can still score well.
 
 ## [1.5.0] - 2026-12-28
 
