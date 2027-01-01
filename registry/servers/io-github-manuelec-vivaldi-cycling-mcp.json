@@ -1,14 +1,14 @@
 {
   "$schema": "../schema.json",
   "name": "io.github.manuelec/vivaldi-cycling-mcp",
-  "title": "Vivaldi Cycling Physics",
+  "title": "Vivaldi Cycling MCP",
   "category": "Developer Tools & DevOps",
-  "description": "Stateless cycling climb pacing, GPX analysis, fueling, physiology, and training plan tools.",
+  "description": "Cycling & bike coach: climb/granfondo pacing, GPX, FTP power, nutrition, training plans (ciclismo).",
   "repository": "https://github.com/manuelec/vivaldi-cycling-mcp",
   "tools": [
     {
       "name": "optimize_climb_pacing",
-      "description": "Computes deterministic climb power targets, summit finish times, work (kJ), and post-climb W' reserve trajectories for a single climb or sequence of climbs. A single call returns all four climb effort tiers (comfort, tempo, race, max_effort) in climbs[].efforts and climbs[].raceReserve, while intent selects the headline tier for recommendedTargetW, totalTimeSec, optional estimatedTotalRouteTimeSec non-climb transit, and sensitivityHints. Use when pacing a climb, estimating time-to-summit or multi-climb race/granfondo targets, or testing bike, road-surface, wind, altitude, heat, and drafting effects via exact road-grade trigonometry, humid-air density, and W'-balance dynamic programming.",
+      "description": "Stateless read-only climb pacing calculator (zero user data stored, no account linkage) that computes forward climb power targets (W, W/kg), summit finish times, mechanical work (kJ), W'-balance reserve trajectories, 3-sector altitude-coupled climbs[].pacingSplits, and single- vs multi-climb climbs[].tierGuidance using humid-air QFE density, hypoxic CP(z) decay, exact road-grade trigonometry, and allometric CdA scaling.\n- Inputs & semantics: Pass athlete ({ ftpWatts, weightKg, optional cpWatts, wPrimeJ }) plus either climbs[] (1-20 climbs) or flat single-climb lengthKm and gainM (omit avgGradientPct when both are exact). A single call returns all four climb effort tiers (comfort, tempo, race, max_effort) in climbs[].efforts and climbs[].raceReserve; intent only selects the headline tier independently of rideContext drafting (explicit draftFactor takes precedence unrelaxed).\n- Behavior & limits: Zero external fetches; rate-limited to 60 req/min per IP (10 req/min for >=5 climbs); rejects invalid or conflicting parameters with JSON-RPC -32602.\n- Use when / not when: Use when climb lengthKm and gainM are known and forward pacing targets or splits are needed. Do not use for raw GPX or .fit/.tcx elevation tracks (use analyze_route_gpx), inverse target-time-to-required-watts or KOM feasibility (use calculate_cycling_physiology mode 'climb_vam'), standalone ride nutrition (use calculate_fueling_plan), or multi-week schedules (use generate_training_plan).",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -21,7 +21,7 @@
             "type": "array",
             "minItems": 1,
             "maxItems": 20,
-            "description": "Ordered list of climbs. Alternatively pass flat single-climb fields (lengthKm, gainM, avgGradientPct, startElevationM).",
+            "description": "Ordered list of climbs. Alternatively pass flat single-climb fields (lengthKm, gainM, avgGradientPct, startElevationM). Modeled climb time is sensitive to exact side-specific lengthKm, gainM, and startElevationM; verifying named climbs against public altimetry when not supplied by the rider avoids ~2-4 min memory-recall error.",
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -32,37 +32,44 @@
               "properties": {
                 "name": {
                   "type": "string",
-                  "maxLength": 100
+                  "maxLength": 100,
+                  "description": "Optional display name for the climb."
                 },
                 "lengthKm": {
                   "type": "number",
                   "minimum": 0.1,
-                  "maximum": 100
+                  "maximum": 100,
+                  "description": "Climb length in kilometers (0.1 to 100)."
                 },
                 "gainM": {
                   "type": "number",
                   "minimum": 10,
-                  "maximum": 4500
+                  "maximum": 4500,
+                  "description": "Climb elevation gain in meters; exact side-specific gainM (verified against public altimetry when not supplied by the rider) prevents ~2-4 min timing error."
                 },
                 "avgGradientPct": {
                   "type": "number",
                   "minimum": 0.5,
-                  "maximum": 30
+                  "maximum": 30,
+                  "description": "Optional climb average gradient (%). Omit when lengthKm and gainM are exact so gradient is derived directly as gainM / (lengthKm * 10)."
                 },
                 "startElevationM": {
                   "type": "number",
                   "minimum": 0,
-                  "maximum": 4500
+                  "maximum": 4500,
+                  "description": "Optional starting elevation at the base of the climb in meters above sea level (0 to 4500)."
                 },
                 "startKm": {
                   "type": "number",
                   "minimum": 0,
-                  "maximum": 500
+                  "maximum": 500,
+                  "description": "Optional cumulative route distance in km where the climb begins (used for inter-climb W' recovery modeling)."
                 },
                 "endKm": {
                   "type": "number",
                   "minimum": 0,
-                  "maximum": 500
+                  "maximum": 500,
+                  "description": "Optional cumulative route distance in km where the climb finishes."
                 }
               }
             }
@@ -82,13 +89,13 @@
             "type": "number",
             "minimum": 10,
             "maximum": 4500,
-            "description": "Single-climb elevation gain in meters."
+            "description": "Single-climb elevation gain in meters; exact side-specific gainM (verified against public altimetry when not supplied by the rider) prevents ~2-4 min timing error."
           },
           "avgGradientPct": {
             "type": "number",
             "minimum": 0.5,
             "maximum": 30,
-            "description": "Optional single-climb average gradient (%)."
+            "description": "Optional single-climb average gradient (%). Omit when lengthKm and gainM are exact so gradient is derived directly as gainM / (lengthKm * 10)."
           },
           "startElevationM": {
             "type": "number",
@@ -103,6 +110,7 @@
               "ftpWatts",
               "weightKg"
             ],
+            "description": "Rider physiological baseline ({ ftpWatts, weightKg, optional cpWatts and wPrimeJ }); cpWatts defaults to round(ftpWatts / 0.95) and wPrimeJ defaults to the rider's W/kg tier when omitted.",
             "properties": {
               "ftpWatts": {
                 "type": "number",
@@ -139,7 +147,7 @@
               "max_effort"
             ],
             "default": "race",
-            "description": "Headline effort intensity tier on climbs and non-climb transit: comfort (steady endurance ~75-80% CP, not easy Z2 recovery), tempo, race (hard sustainable effort), or max_effort (all-out DP using W'). Every call already returns all four climb effort tiers in climbs[].efforts (comfort, tempo, race, max_effort) and climbs[].raceReserve, so intent only selects which tier drives recommendedTargetW, totalTimeSec, optional totalDistanceKm transit estimates, and sensitivityHints. Independent of rideContext (default race)."
+            "description": "Headline effort intensity tier on climbs and non-climb transit: comfort (aerobic endurance ~65-75% CP in solo_training; steady sportive endurance ~75-80% CP in group_granfondo/competitive_race), tempo (structured ~76-87% CP in solo_training; ~80-95% CP in events), race (~90% of max_effort, conserving W' and glycogen across multi-climb granfondos or road races), or max_effort (headline tier for a single dry hill-climb TT, PR, or KOM attempt using W'-balance DP while retaining >=2,000 J W' summit reserve). Every call already returns all four climb effort tiers in climbs[].efforts (comfort, tempo, race, max_effort) and climbs[].raceReserve, plus climbs[].pacingSplits and climbs[].tierGuidance, so intent only selects which tier drives recommendedTargetW, totalTimeSec, optional totalDistanceKm transit estimates, and sensitivityHints. Independent of rideContext (default race)."
           },
           "rideContext": {
             "type": "string",
@@ -154,6 +162,7 @@
           "environment": {
             "type": "object",
             "additionalProperties": false,
+            "description": "Optional ambient weather and altitude conditions ({ tempC, altitudeM, humidityPct, barometricPressureHpa, windMs, windYawDeg, acclimatized }) governing QFE humid-air density, aerodynamic drag, and hypoxic/thermal CP scaling.",
             "properties": {
               "tempC": {
                 "type": "number",
@@ -194,12 +203,18 @@
                 "maximum": 180,
                 "default": 0,
                 "description": "Optional wind angle in degrees relative to travel direction (0 = direct headwind, default 0)."
+              },
+              "acclimatized": {
+                "type": "boolean",
+                "default": false,
+                "description": "Whether the rider is altitude-acclimatized (2-3+ weeks at altitude: ~4.0%/1,000 m power loss above 300 m with 0.65 floor vs ~6.3%/1,000 m non-acclimatized, default false)."
               }
             }
           },
           "equipment": {
             "type": "object",
             "additionalProperties": false,
+            "description": "Optional bike, tire, mass, and drivetrain configuration ({ bikeProfile, cdaM2, roadSurface, crr, bikeMassKg, gearMassKg, waterMassKg, drivetrainEff }); explicit cdaM2, crr, or bikeMassKg take precedence over presets.",
             "properties": {
               "bikeProfile": {
                 "type": "string",
@@ -212,7 +227,7 @@
                   "gravel_upright"
                 ],
                 "default": "standard_road_hoods",
-                "description": "Bike aerodynamic and weight preset (default standard_road_hoods; preset CdA scales allometrically by (weightKg/70)^0.4 clamped to [0.85, 1.18] when cdaM2 is omitted)."
+                "description": "Bike aerodynamic and weight preset (default standard_road_hoods; preset CdA scales allometrically by (weightKg/70)^0.4 clamped to [0.85, 1.18] when cdaM2 is omitted). Presets: standard_road_hoods (0.32 m² / 8.0 kg, default everyday road riding on hoods), race_road_drops (0.30 m² / 7.4 kg, amateur aero or race road frames such as Cervelo S5 or Tarmac on hoods/drops, including mountain climbs), pro_aero_road (0.26 m² / 6.8 kg, pro-level aero-tucked/skinsuit position only), tt_aero (0.22 m² / 8.2 kg, triathlon/TT bike on aero bars for flat or rolling courses <=4-5% grade; on mountain climbs or hill-climb TTs >=5-6% grade / \"cronoscalata\", cyclists normally use road setups such as race_road_drops 7.4 kg or pro_aero_road 6.8 kg unless an aero-bar TT bike is explicitly specified), endurance_upright (0.38 m² / 8.8 kg, upright endurance geometry), gravel_upright (0.42 m² / 9.5 kg, upright gravel bike)."
               },
               "cdaM2": {
                 "type": "number",
@@ -297,7 +312,7 @@
     },
     {
       "name": "analyze_route_gpx",
-      "description": "Analyzes an inline UTF-8 GPX 1.1 route (max 2 MB, max 50,000 points, zero entity expansion, no URL fetching, zero storage) or compact elevationProfile array ({ distanceKm, elevationM }) statelessly in memory. A single call returns all four climb effort tiers (comfort, tempo, race, max_effort) in climbs[].efforts and climbs[].raceReserve for every detected climb, alongside full-route pacing (routeSummary) and coupled fuelingEstimate for the selected intent. Use for full-route pacing, climb detection, route-quality checks, rider-specific finish-time/speed/work estimates across solo_training, group_granfondo, or competitive_race contexts, and route-coupled hourly fueling estimates.",
+      "description": "Stateless read-only GPX and elevation-profile route analyzer (zero user data stored, no account linkage) performing automatic climb detection, technical descent speed-cap physics, humid-air QFE density and hypoxic CP(z) modeling, terrain-coupled 3-sector climbs[].pacingSplits, climbs[].tierGuidance, route-quality checks, and route-coupled fueling.\n- Inputs & semantics: Pass athlete plus exactly one of inline UTF-8 gpxXml (<=2 MB, <=50,000 points) or compact elevationProfile ({ distanceKm, elevationM }, 2-10,000 points, including tracks extracted locally from .fit or .tcx ride files). A single call returns all four climb effort tiers (comfort, tempo, race, max_effort) in climbs[].efforts and climbs[].raceReserve for every detected climb, while intent governs full-route routeSummary and fuelingEstimate independently of rideContext drafting and climbPreset (more_climbs >=0.3 km vs major_climbs >=2.2 km).\n- Behavior & limits: Zero external URL fetches and zero XML entity expansion; rate-limited to 10 req/min per IP; returns JSON-RPC -32602 on schema/XOR violations and isError: true on malformed, oversized, or zero-track GPX payloads.\n- Use when / not when: Use when analyzing a GPX XML string or { distanceKm, elevationM } track from a route, .fit, or .tcx file. Do not use when summary climb lengthKm and gainM are already known without a track (use optimize_climb_pacing), for standalone fueling without a route track (use calculate_fueling_plan), for post-ride NP/TSS or CP/W' fitting (use calculate_cycling_physiology), or for multi-week workouts (use generate_training_plan).",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -316,7 +331,7 @@
             "type": "array",
             "minItems": 2,
             "maxItems": 10000,
-            "description": "Compact alternative to gpxXml for large routes: ordered distance/elevation samples ({ distanceKm, elevationM }). Provide exactly one of elevationProfile or gpxXml.",
+            "description": "Compact alternative to gpxXml for large routes and elevation/distance tracks extracted from .fit/.tcx files (typically 300-1,200 points): ordered distance/elevation samples ({ distanceKm, elevationM }) for automatic climb detection and full-route benchmarking. Provide exactly one of elevationProfile or gpxXml.",
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -328,12 +343,14 @@
                 "distanceKm": {
                   "type": "number",
                   "minimum": 0,
-                  "maximum": 1000
+                  "maximum": 1000,
+                  "description": "Cumulative distance from route start in kilometers (0 to 1000)."
                 },
                 "elevationM": {
                   "type": "number",
                   "minimum": -500,
-                  "maximum": 9000
+                  "maximum": 9000,
+                  "description": "Elevation in meters above sea level (-500 to 9000)."
                 }
               }
             }
@@ -345,6 +362,7 @@
               "ftpWatts",
               "weightKg"
             ],
+            "description": "Rider physiological baseline ({ ftpWatts, weightKg, optional cpWatts and wPrimeJ }); cpWatts defaults to round(ftpWatts / 0.95) and wPrimeJ defaults to the rider's W/kg tier when omitted.",
             "properties": {
               "ftpWatts": {
                 "type": "number",
@@ -381,7 +399,7 @@
               "max_effort"
             ],
             "default": "race",
-            "description": "Headline effort intensity level governing full-route routeSummary pacing/speed/work and fuelingEstimate: comfort (steady endurance ~75-80% CP, not easy Z2 recovery), tempo, race (hard sustainable effort), or max_effort (all-out DP using W'). Every call already returns all four climb effort tiers in climbs[].efforts (comfort, tempo, race, max_effort) and climbs[].raceReserve for every detected climb. Independent of rideContext (default race)."
+            "description": "Headline effort intensity level governing full-route routeSummary pacing/speed/work and fuelingEstimate: comfort (aerobic endurance ~65-75% CP on climbs in solo_training; steady sportive endurance ~75-80% CP in group_granfondo/competitive_race), tempo (structured ~76-87% CP in solo_training; ~80-95% CP in events), race (hard sustainable effort), or max_effort (all-out DP using W'). Every call already returns all four climb effort tiers in climbs[].efforts (comfort, tempo, race, max_effort) and climbs[].raceReserve for every detected climb. Independent of rideContext (default race)."
           },
           "rideContext": {
             "type": "string",
@@ -405,6 +423,7 @@
           "environment": {
             "type": "object",
             "additionalProperties": false,
+            "description": "Optional ambient weather and altitude conditions ({ tempC, altitudeM, humidityPct, barometricPressureHpa, windMs, windYawDeg, acclimatized }) governing QFE humid-air density, aerodynamic drag, and hypoxic/thermal CP scaling.",
             "properties": {
               "tempC": {
                 "type": "number",
@@ -445,12 +464,18 @@
                 "maximum": 180,
                 "default": 0,
                 "description": "Optional wind angle in degrees relative to travel direction (0 = direct headwind, default 0)."
+              },
+              "acclimatized": {
+                "type": "boolean",
+                "default": false,
+                "description": "Whether the rider is altitude-acclimatized (2-3+ weeks at altitude: ~4.0%/1,000 m power loss above 300 m with 0.65 floor vs ~6.3%/1,000 m non-acclimatized, default false)."
               }
             }
           },
           "equipment": {
             "type": "object",
             "additionalProperties": false,
+            "description": "Optional bike, tire, mass, and drivetrain configuration ({ bikeProfile, cdaM2, roadSurface, crr, bikeMassKg, gearMassKg, waterMassKg, drivetrainEff }); explicit cdaM2, crr, or bikeMassKg take precedence over presets.",
             "properties": {
               "bikeProfile": {
                 "type": "string",
@@ -463,7 +488,7 @@
                   "gravel_upright"
                 ],
                 "default": "standard_road_hoods",
-                "description": "Bike aerodynamic and weight preset (default standard_road_hoods; preset CdA scales allometrically by (weightKg/70)^0.4 clamped to [0.85, 1.18] when cdaM2 is omitted)."
+                "description": "Bike aerodynamic and weight preset (default standard_road_hoods; preset CdA scales allometrically by (weightKg/70)^0.4 clamped to [0.85, 1.18] when cdaM2 is omitted). Presets: standard_road_hoods (0.32 m² / 8.0 kg, default everyday road riding on hoods), race_road_drops (0.30 m² / 7.4 kg, amateur aero or race road frames such as Cervelo S5 or Tarmac on hoods/drops, including mountain climbs), pro_aero_road (0.26 m² / 6.8 kg, pro-level aero-tucked/skinsuit position only), tt_aero (0.22 m² / 8.2 kg, triathlon/TT bike on aero bars for flat or rolling courses <=4-5% grade; on mountain climbs or hill-climb TTs >=5-6% grade / \"cronoscalata\", cyclists normally use road setups such as race_road_drops 7.4 kg or pro_aero_road 6.8 kg unless an aero-bar TT bike is explicitly specified), endurance_upright (0.38 m² / 8.8 kg, upright endurance geometry), gravel_upright (0.42 m² / 9.5 kg, upright gravel bike)."
               },
               "cdaM2": {
                 "type": "number",
@@ -548,7 +573,7 @@
     },
     {
       "name": "calculate_fueling_plan",
-      "description": "Calculates deterministic hourly carbohydrate targets (g/h and none/1:0/2:1/1:0.8 glucose:fructose ratio), sweat rate (L/h), hyponatremia-safe fluid ceilings (<=950 mL/h and <=85% sweat loss), sodium (mg/h), optional EFSA-capped caffeine dosing (0 mg when avoid), GI distress risk index, and 20-30 minute intake blocks. Use when planning on-bike nutrition, hydration, electrolytes, or caffeine for any ride duration and climate.",
+      "description": "Stateless read-only endurance cycling nutrition and hydration calculator (zero user data stored, no account linkage) computing periodized hourly carbohydrates (g/h and none/1:0/2:1/1:0.8 glucose:fructose ratio), sweat rate (L/h), hyponatremia-safe fluid ceilings (<=950 mL/h and <=85% sweat loss), sodium (mg/h), optional EFSA-capped caffeine dosing, GI distress risk (0-100), and reconciled 20-30 minute intake blocks.\n- Inputs & semantics: Pass durationMinutes and weightKg plus optional scenario, intensityFactor, avgPowerWatts, weather, sweat metrics, choToleranceGPerH, and caffeine options. Explicit intensityFactor takes precedence over scenario defaults; choToleranceGPerH is an upper gut ceiling rather than a floor (shifting glucoseFructoseRatio to 1:0.8 above 90 g/h); sweatRateLPerH takes precedence over avgPowerWatts metabolic-heat sweat modeling, which takes precedence over climate-only estimation; caffeineSensitivity='avoid' forces 0 mg (caffeinePlan: null) even when includeCaffeine=true.\n- Behavior & limits: Zero external fetches; rate-limited to 60 req/min per IP; scheduleBlocks sums strictly reconcile with totalChoG, totalFluidL, and totalSodiumMg; rejects out-of-range inputs with JSON-RPC -32602.\n- Use when / not when: Use for standalone ride carbohydrate, fluid, sodium, and caffeine planning from duration, body mass, intensity, and climate. Do not use when analyzing a GPX or elevation track that needs route-coupled climb pacing plus fueling together (use analyze_route_gpx), for FatMax or substrate oxidation curves (use calculate_cycling_physiology mode 'substrate_fatmax'), or for multi-week training schedules (use generate_training_plan).",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -569,6 +594,12 @@
             "minimum": 0.4,
             "maximum": 1.2,
             "description": "Optional ride Intensity Factor (NP/FTP, 0.40 to 1.20); derived from scenario when omitted."
+          },
+          "avgPowerWatts": {
+            "type": "number",
+            "minimum": 40,
+            "maximum": 1200,
+            "description": "Optional expected or actual average mechanical power in watts (40 to 1200). When supplied without an explicit sweatRateLPerH, sweat rate is modeled from metabolic heat production (~22.5% gross efficiency) adjusted for ambient temperature, humidity, and altitude."
           },
           "scenario": {
             "type": "string",
@@ -649,10 +680,354 @@
     },
     {
       "name": "calculate_cycling_physiology",
-      "description": "Runs pure physiological and mechanical cycling calculators across six modes: zones (Coggan power and HR/LTHR/Karvonen zones), climb_vam (bidirectional climb time from watts or watts from target time, VAM, and CP/W' feasibility), cp_wprime (2-parameter and Morton 3-parameter CP/W' curve fitting), substrate_fatmax (Jeukendrup & Wallis / Cheneviere SIN FatMax and oxidation), load_tss (post-ride canonical 30 s NP, IF, TSS clamped at 700, hrTSS), and altitude_adjustment (aerobic power scaling at elevation). Use for post-ride load/performance analysis, threshold/zone setup, or standalone cycling physiology checks.",
+      "description": "Stateless read-only six-mode cycling physiology and mechanical power calculator (zero user data stored, no account linkage) covering Coggan 7-zone power and HR/LTHR/Karvonen zones ('zones'), bidirectional climb required-watts/duration and altitude/heat CP/W' feasibility ('climb_vam'), 2-parameter hyperbolic and bounded Morton 3-parameter CP/W' curve fitting ('cp_wprime'), Jeukendrup/Cheneviere SIN FatMax oxidation ('substrate_fatmax'), post-ride 30 s rolling NP/IF/TSS/kJ and Banister hrTSS ('load_tss'), and elevation aerobic power scaling ('altitude_adjustment').\n- Inputs & semantics: Select mode and pass only that mode's parameters (strict per-mode schema branches): 'climb_vam' requires exactly one of timeMinutes (inverse target-time-to-required-watts, e.g. PR/KOM feasibility) or powerWatts; 'cp_wprime' treats effortSource='single_ride_or_race' as a lower bound, preserving knownFtpWatts/knownCpWatts in recommendedPacingBaseline (CP >= FTP) with anti-double-discount estimatedFtpWatts; 'load_tss' prioritizes >=30-sample 1 Hz wattsSamples (e.g. from .fit/.tcx streams) over pre-computed normalizedPowerWatts, then avgWatts.\n- Behavior & limits: Zero external fetches; rate-limited to 60 req/min per IP (10 req/min for >5,000 wattsSamples); returns JSON-RPC -32602 on cross-mode keys or XOR violations and isError: true on non-physiological/non-monotonic CP trial pairs.\n- Use when / not when: Use for standalone physiological or inverse-power formulas in one of its six modes without a full route track. Do not use for forward 4-tier W'-balance climb pacing and 3-sector splits from known lengthKm/gainM (use optimize_climb_pacing), raw GPX or elevation-profile climb detection (use analyze_route_gpx), ride nutrition intake schedules (use calculate_fueling_plan), or multi-week workout plans (use generate_training_plan).",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "zones",
+              "climb_vam",
+              "cp_wprime",
+              "substrate_fatmax",
+              "load_tss",
+              "altitude_adjustment"
+            ],
+            "description": "Calculator mode discriminator selecting the active physiology formula and its strict oneOf parameter branch."
+          },
+          "ftpWatts": {
+            "type": "number",
+            "minimum": 50,
+            "maximum": 700,
+            "description": "Functional Threshold Power in watts (50 to 700; used in zones, climb_vam feasibility, substrate_fatmax VO2max estimate, and load_tss)."
+          },
+          "hrMax": {
+            "type": "number",
+            "minimum": 100,
+            "maximum": 230,
+            "description": "Optional maximum heart rate in bpm (100 to 230; used in zones and substrate_fatmax)."
+          },
+          "hrRest": {
+            "type": "number",
+            "minimum": 25,
+            "maximum": 120,
+            "description": "Optional resting heart rate in bpm (25 to 120; used in zones, substrate_fatmax, and load_tss)."
+          },
+          "lthr": {
+            "type": "number",
+            "minimum": 80,
+            "maximum": 220,
+            "description": "Optional lactate threshold heart rate in bpm (80 to 220; used in zones and load_tss)."
+          },
+          "age": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 100,
+            "description": "Optional age in years for Tanaka HRmax estimation (10 to 100; mode 'zones')."
+          },
+          "lengthKm": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 100,
+            "description": "Climb length in kilometers (0.1 to 100; mode 'climb_vam')."
+          },
+          "gainM": {
+            "type": "number",
+            "minimum": 10,
+            "maximum": 4500,
+            "description": "Climb elevation gain in meters (10 to 4500; mode 'climb_vam')."
+          },
+          "timeMinutes": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 600,
+            "description": "Target climb duration in minutes to solve inverse required pedal watts and CP/W' feasibility (1 to 600; mode 'climb_vam', XOR with powerWatts)."
+          },
+          "powerWatts": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 2500,
+            "description": "Constant pedal power in watts for mode 'climb_vam' (20 to 2500, XOR with timeMinutes) or sea-level aerobic power (FTP or CP) for mode 'altitude_adjustment' (1 to 1000)."
+          },
+          "weightKg": {
+            "type": "number",
+            "minimum": 35,
+            "maximum": 160,
+            "description": "Rider body mass in kilograms (35 to 160; used in climb_vam, cp_wprime, and substrate_fatmax)."
+          },
+          "bikeProfile": {
+            "type": "string",
+            "enum": [
+              "tt_aero",
+              "pro_aero_road",
+              "race_road_drops",
+              "standard_road_hoods",
+              "endurance_upright",
+              "gravel_upright"
+            ],
+            "default": "standard_road_hoods",
+            "description": "Bike aerodynamic and weight preset (default standard_road_hoods; preset CdA scales allometrically by (weightKg/70)^0.4 clamped to [0.85, 1.18] when cdaM2 is omitted). Presets: standard_road_hoods (0.32 m² / 8.0 kg, default everyday road riding on hoods), race_road_drops (0.30 m² / 7.4 kg, amateur aero or race road frames such as Cervelo S5 or Tarmac on hoods/drops, including mountain climbs), pro_aero_road (0.26 m² / 6.8 kg, pro-level aero-tucked/skinsuit position only), tt_aero (0.22 m² / 8.2 kg, triathlon/TT bike on aero bars for flat or rolling courses <=4-5% grade; on mountain climbs or hill-climb TTs >=5-6% grade / \"cronoscalata\", cyclists normally use road setups such as race_road_drops 7.4 kg or pro_aero_road 6.8 kg unless an aero-bar TT bike is explicitly specified), endurance_upright (0.38 m² / 8.8 kg, upright endurance geometry), gravel_upright (0.42 m² / 9.5 kg, upright gravel bike)."
+          },
+          "roadSurface": {
+            "type": "string",
+            "enum": [
+              "velodrome_tt_slick",
+              "smooth_race_tarmac",
+              "standard_road_tarmac",
+              "rough_tarmac_chipseal",
+              "training_tires",
+              "cobbles_pave",
+              "fine_gravel",
+              "rough_gravel"
+            ],
+            "default": "standard_road_tarmac",
+            "description": "Optional road surface rolling-resistance preset (mode 'climb_vam')."
+          },
+          "bikeMassKg": {
+            "type": "number",
+            "minimum": 6,
+            "maximum": 20,
+            "description": "Optional custom bike mass in kilograms (mode 'climb_vam'; takes precedence over bikeProfile mass preset)."
+          },
+          "gearMassKg": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10,
+            "default": 1.5,
+            "description": "Kit, helmet, shoes, and spares mass in kilograms (default 1.5, independent of waterMassKg; mode 'climb_vam')."
+          },
+          "waterMassKg": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 6,
+            "default": 1.2,
+            "description": "Hydration/bidon mass in kilograms (default 1.2, independent of gearMassKg; mode 'climb_vam')."
+          },
+          "cdaM2": {
+            "type": "number",
+            "minimum": 0.18,
+            "maximum": 0.55,
+            "description": "Optional custom drag area CdA in m² (mode 'climb_vam'; takes precedence over bikeProfile CdA preset)."
+          },
+          "crr": {
+            "type": "number",
+            "minimum": 0.002,
+            "maximum": 0.02,
+            "description": "Optional custom rolling resistance coefficient (mode 'climb_vam'; takes precedence over roadSurface preset)."
+          },
+          "tempC": {
+            "type": "number",
+            "minimum": -15,
+            "maximum": 45,
+            "default": 18,
+            "description": "Ambient air temperature at ride altitude in Celsius (default 18; mode 'climb_vam')."
+          },
+          "altitudeM": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 4500,
+            "description": "Representative or target ride altitude in meters above sea level (0 to 4500; modes 'climb_vam' and 'altitude_adjustment')."
+          },
+          "startElevationM": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 4500,
+            "description": "Optional climb starting elevation in meters above sea level (0 to 4500; mode 'climb_vam')."
+          },
+          "humidityPct": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "default": 50,
+            "description": "Relative humidity percentage (0 to 100, default 50; mode 'climb_vam')."
+          },
+          "windMs": {
+            "type": "number",
+            "minimum": -20,
+            "maximum": 20,
+            "default": 0,
+            "description": "Headwind (+) or tailwind (-) in m/s (default 0; mode 'climb_vam')."
+          },
+          "draftFactor": {
+            "type": "number",
+            "minimum": 0.4,
+            "maximum": 1,
+            "default": 1,
+            "description": "Aerodynamic drafting multiplier (0.40 to 1.00, default 1.00 solo; mode 'climb_vam')."
+          },
+          "drivetrainEff": {
+            "type": "number",
+            "minimum": 0.9,
+            "maximum": 0.99,
+            "default": 0.97,
+            "description": "Drivetrain mechanical efficiency fraction (0.90 to 0.99, default 0.97; mode 'climb_vam')."
+          },
+          "applyAltitudePhysiology": {
+            "type": "boolean",
+            "default": true,
+            "description": "Apply altitude aerobic power decrement above 300 m in climb_vam feasibility checks (default true)."
+          },
+          "acclimatized": {
+            "type": "boolean",
+            "default": false,
+            "description": "Whether the rider is altitude-acclimatized (~4.0%/1,000 m loss vs ~6.3%/1,000 m above 300 m, floor 0.65; default false; modes 'climb_vam' and 'altitude_adjustment')."
+          },
+          "applyHeatPenalty": {
+            "type": "boolean",
+            "default": true,
+            "description": "Apply heat/humidity sustainable power penalty above 24°C heat index in climb_vam feasibility checks (default true)."
+          },
+          "cpWatts": {
+            "type": "number",
+            "minimum": 50,
+            "maximum": 750,
+            "description": "Optional rider Critical Power in watts for climb_vam feasibility assessment (50 to 750)."
+          },
+          "wPrimeJ": {
+            "type": "number",
+            "minimum": 5000,
+            "maximum": 45000,
+            "description": "Optional rider W' anaerobic capacity in Joules for climb_vam feasibility assessment (5000 to 45000)."
+          },
+          "efforts": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 12,
+            "description": "2 to 12 maximal effort observations ({ durationSec, watts }) for Critical Power and W' curve fitting (mode 'cp_wprime').",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "durationSec",
+                "watts"
+              ],
+              "properties": {
+                "durationSec": {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 14400,
+                  "description": "Effort duration in seconds (1 to 14400)."
+                },
+                "watts": {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 2500,
+                  "description": "Mean maximal power for the effort in watts (1 to 2500)."
+                }
+              }
+            }
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "2p",
+              "morton3p"
+            ],
+            "default": "2p",
+            "description": "Critical Power model: 2p (2-parameter hyperbolic, default) or morton3p (Morton 3-parameter with sprint anchor; mode 'cp_wprime')."
+          },
+          "effortSource": {
+            "type": "string",
+            "enum": [
+              "fresh_exhaustive_tests",
+              "single_ride_or_race"
+            ],
+            "default": "fresh_exhaustive_tests",
+            "description": "Provenance of cp_wprime effort peaks: fresh_exhaustive_tests (default) or single_ride_or_race (treated strictly as a physiological lower bound)."
+          },
+          "knownFtpWatts": {
+            "type": "number",
+            "minimum": 50,
+            "maximum": 700,
+            "description": "Optional declared fresh FTP in watts preserved in cp_wprime recommendedPacingBaseline without downgrading from single-ride lower-bound peaks."
+          },
+          "knownCpWatts": {
+            "type": "number",
+            "minimum": 50,
+            "maximum": 750,
+            "description": "Optional declared fresh Critical Power in watts preserved in cp_wprime recommendedPacingBaseline without downgrading from single-ride lower-bound peaks."
+          },
+          "vo2maxMlKgMin": {
+            "type": "number",
+            "minimum": 20,
+            "maximum": 100,
+            "description": "Optional laboratory or estimated VO2max in mL/kg/min (20 to 100; mode 'substrate_fatmax')."
+          },
+          "profile": {
+            "type": "string",
+            "enum": [
+              "low",
+              "active",
+              "trained",
+              "very_trained"
+            ],
+            "default": "trained",
+            "description": "Endurance training status tier governing peak fat oxidation scaling (low, active, trained default, very_trained; mode 'substrate_fatmax')."
+          },
+          "sex": {
+            "type": "string",
+            "enum": [
+              "male",
+              "female",
+              "other"
+            ],
+            "description": "Optional biological sex parameter for substrate_fatmax stoichiometry or load_tss Banister TRIMPexp hrTSS (male, female, other)."
+          },
+          "fedState": {
+            "type": "string",
+            "enum": [
+              "fasted",
+              "fed"
+            ],
+            "default": "fasted",
+            "description": "Pre-ride nutritional state (fasted default or fed; mode 'substrate_fatmax')."
+          },
+          "movingTimeSec": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 86400,
+            "description": "Total moving ride duration in seconds (1 to 86400; mode 'load_tss')."
+          },
+          "avgWatts": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2000,
+            "description": "Optional average mechanical power in watts (0 to 2000; mode 'load_tss', used for kJ, variabilityIndex, and NP fallback)."
+          },
+          "normalizedPowerWatts": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2500,
+            "description": "Optional pre-computed 30 s rolling Normalized Power in watts (0 to 2500; mode 'load_tss', used when full wattsSamples is omitted)."
+          },
+          "wattsSamples": {
+            "type": "array",
+            "maxItems": 50000,
+            "description": "Optional 1 Hz power stream in watts (up to 50,000 samples; mode 'load_tss', takes precedence over normalizedPowerWatts when >=30 samples).",
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3000
+            }
+          },
+          "avgHr": {
+            "type": "number",
+            "minimum": 30,
+            "maximum": 230,
+            "description": "Optional average ride heart rate in bpm for Banister TRIMPexp hrTSS (30 to 230; mode 'load_tss')."
+          },
+          "maxHr": {
+            "type": "number",
+            "minimum": 100,
+            "maximum": 230,
+            "description": "Optional maximum heart rate in bpm for load_tss hrTSS reserve calculation (100 to 230)."
+          }
+        },
         "oneOf": [
           {
             "additionalProperties": false,
@@ -724,7 +1099,7 @@
                 "type": "number",
                 "minimum": 1,
                 "maximum": 600,
-                "description": "Target climb duration in minutes (provide exactly one of timeMinutes or powerWatts)."
+                "description": "Target climb duration in minutes to solve exact required pedal power (W) and altitude/heat CP/W' feasibility (provide exactly one of timeMinutes or powerWatts)."
               },
               "powerWatts": {
                 "type": "number",
@@ -749,7 +1124,7 @@
                   "gravel_upright"
                 ],
                 "default": "standard_road_hoods",
-                "description": "Optional bike aerodynamic and weight preset."
+                "description": "Bike aerodynamic and weight preset (default standard_road_hoods; preset CdA scales allometrically by (weightKg/70)^0.4 clamped to [0.85, 1.18] when cdaM2 is omitted). Presets: standard_road_hoods (0.32 m² / 8.0 kg, default everyday road riding on hoods), race_road_drops (0.30 m² / 7.4 kg, amateur aero or race road frames such as Cervelo S5 or Tarmac on hoods/drops, including mountain climbs), pro_aero_road (0.26 m² / 6.8 kg, pro-level aero-tucked/skinsuit position only), tt_aero (0.22 m² / 8.2 kg, triathlon/TT bike on aero bars for flat or rolling courses <=4-5% grade; on mountain climbs or hill-climb TTs >=5-6% grade / \"cronoscalata\", cyclists normally use road setups such as race_road_drops 7.4 kg or pro_aero_road 6.8 kg unless an aero-bar TT bike is explicitly specified), endurance_upright (0.38 m² / 8.8 kg, upright endurance geometry), gravel_upright (0.42 m² / 9.5 kg, upright gravel bike)."
               },
               "roadSurface": {
                 "type": "string",
@@ -850,6 +1225,11 @@
                 "default": true,
                 "description": "Apply altitude aerobic power decrement above 300 m in feasibility checks (default true)."
               },
+              "acclimatized": {
+                "type": "boolean",
+                "default": false,
+                "description": "Whether the rider is altitude-acclimatized (2-3+ weeks at altitude: ~4.0%/1,000 m power loss above 300 m with 0.65 floor vs ~6.3%/1,000 m non-acclimatized, default false)."
+              },
               "applyHeatPenalty": {
                 "type": "boolean",
                 "default": true,
@@ -889,7 +1269,7 @@
                 "type": "array",
                 "minItems": 2,
                 "maxItems": 12,
-                "description": "2 to 12 maximal time-trial efforts ({ durationSec, watts }) spanning short and long durations.",
+                "description": "2 to 12 fresh maximal exhaustive time-trial efforts ({ durationSec, watts }); 2p hyperbolic validity is typically 2-20 min (including 60-min mass-start race intervals biases CP downward and inflates W').",
                 "items": {
                   "type": "object",
                   "additionalProperties": false,
@@ -927,6 +1307,27 @@
                 "minimum": 35,
                 "maximum": 160,
                 "description": "Optional rider body mass in kilograms to compute W/kg metrics."
+              },
+              "effortSource": {
+                "type": "string",
+                "enum": [
+                  "fresh_exhaustive_tests",
+                  "single_ride_or_race"
+                ],
+                "default": "fresh_exhaustive_tests",
+                "description": "Provenance of submitted effort peaks: fresh_exhaustive_tests (default, dedicated maximal time-trial tests) or single_ride_or_race (peak windows extracted from a single ride or mass-start race, treated strictly as a physiological lower bound)."
+              },
+              "knownFtpWatts": {
+                "type": "number",
+                "minimum": 50,
+                "maximum": 700,
+                "description": "Optional rider declared or multi-test fresh FTP in watts; used to build recommendedPacingBaseline without downgrading a higher baseline from single-ride lower-bound peaks."
+              },
+              "knownCpWatts": {
+                "type": "number",
+                "minimum": 50,
+                "maximum": 750,
+                "description": "Optional rider declared or multi-test fresh Critical Power in watts; used to build recommendedPacingBaseline without downgrading a higher baseline from single-ride lower-bound peaks."
               }
             }
           },
@@ -1028,7 +1429,13 @@
                 "type": "number",
                 "minimum": 0,
                 "maximum": 2000,
-                "description": "Optional average mechanical power in watts (used when 1 Hz wattsSamples are omitted)."
+                "description": "Optional average mechanical power in watts (used for kJ, variabilityIndex, and as NP fallback when neither wattsSamples nor normalizedPowerWatts is provided)."
+              },
+              "normalizedPowerWatts": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 2500,
+                "description": "Optional pre-computed 30 s rolling Normalized Power in watts (0 to 2500, e.g. computed locally from a .fit/.tcx 1 Hz power stream or activity summary when passing full wattsSamples is impractical; wattsSamples takes precedence when >=30 samples are supplied)."
               },
               "wattsSamples": {
                 "type": "array",
@@ -1110,7 +1517,7 @@
     },
     {
       "name": "generate_training_plan",
-      "description": "Builds a deterministic 1-to-12-week periodized cycling training plan with Coggan-normalized structured interval blocks, exact watt targets from FTP, daily Banister/Coggan PMC simulation (CTL, ATL, TSB), readiness and acute fatigue deloads (TSB < -25, return from break, off-season transition), hard weekday duration caps, cross-week HIT spacing (>=48 h), and a 10-invariant validation report. Use when creating a structured weekly cycling schedule, granfondo/race preparation block, polarized/sweet-spot/VO2max mesocycle, or taper.",
+      "description": "Stateless read-only periodized cycling training-plan generator (zero user data stored, no account linkage) building deterministic 1-to-12-week schedules with Coggan-normalized watt intervals, daily Banister/Coggan PMC simulation (CTL, ATL, TSB), readiness and acute-fatigue adaptations, weekday session caps, >=48 h cross-week HIT spacing, EAH-safe fueling hints, and a 10-invariant validation audit.\n- Inputs & semantics: Pass athlete ({ ftpWatts, weightKg, optional cpWatts, currentCtl, currentAtl, riderProfile, readinessState }), goal ({ mesocycleType, numWeeks 1-12, mode 'hours' | 'tss', XOR weeklyHours or weeklyTss, optional targetRaceDayIndex }), and schedule ({ availableDays[7] with >=2 true, optional trainingDaysPerWeek, preferredLongDay, maxSessionMinutesByDay[7] }). Supply weeklyHours only when goal.mode='hours' and weeklyTss only when goal.mode='tss'; trainingDaysPerWeek must not exceed available true days; starting TSB (currentCtl - currentAtl) < -25 or non-normal readinessState triggers automatic deload or transition blocks. Chain sequential calls for macrocycles longer than 12 weeks.\n- Behavior & limits: Zero external fetches; rate-limited to 60 req/min per IP; every week returns 7 daily entries (workouts plus explicit rest days) bounded by maxSessionMinutesByDay; rejects invalid or conflicting parameters with JSON-RPC -32602.\n- Use when / not when: Use when generating a structured multi-day or 1-to-12-week cycling workout schedule. Do not use for single-ride climb pacing (use optimize_climb_pacing), GPX or elevation-track route analysis (use analyze_route_gpx), standalone ride nutrition and hydration timelines (use calculate_fueling_plan), or standalone FTP zone tables and post-ride TSS calculations (use calculate_cycling_physiology).",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -1128,6 +1535,7 @@
               "ftpWatts",
               "weightKg"
             ],
+            "description": "Rider baseline and current load state ({ ftpWatts, weightKg, optional cpWatts, currentCtl, currentAtl, riderProfile, readinessState }); TSB (currentCtl - currentAtl) < -25 or non-normal readinessState triggers automatic deload or transition adaptation.",
             "properties": {
               "ftpWatts": {
                 "type": "number",
@@ -1193,6 +1601,7 @@
               "numWeeks",
               "mode"
             ],
+            "description": "Mesocycle target ({ mesocycleType, numWeeks 1..12, mode 'hours' | 'tss', XOR weeklyHours or weeklyTss, optional targetRaceDayIndex 0=Mon..6=Sun }); supply weeklyHours only when mode='hours' and weeklyTss only when mode='tss'.",
             "properties": {
               "mesocycleType": {
                 "type": "string",
@@ -1251,6 +1660,7 @@
             "required": [
               "availableDays"
             ],
+            "description": "Weekly availability and session-cap constraints ({ availableDays[7] Mon..Sun with >=2 true, optional trainingDaysPerWeek <= available true count, preferredLongDay, maxSessionMinutesByDay[7] }); weekday caps strictly bound generated workout durations.",
             "properties": {
               "availableDays": {
                 "type": "array",
@@ -1304,10 +1714,10 @@
     "type": "registry",
     "registry": "registry.modelcontextprotocol.io",
     "name": "io.github.manuelec/vivaldi-cycling-mcp",
-    "version": "1.0.0",
+    "version": "1.1.4",
     "remoteUrl": "https://mcp.vivaldi-cycling.app/physics/mcp",
-    "publishedAt": "2026-12-28T16:44:49.030194Z",
-    "fetchedAt": "2026-12-29T09:20:10.662Z",
-    "toolsSha256": "a019252c9019d9f98a75b7f824d83d74cea72427f4abc0ff26644902bd4688cc"
+    "publishedAt": "2026-12-31T21:44:57.762433Z",
+    "fetchedAt": "2027-01-01T09:33:24.607Z",
+    "toolsSha256": "0a26d61d31a1a1570c5a4b3b1f3e812689295fbec7aabb782798814bc1e6823c"
   }
 }
