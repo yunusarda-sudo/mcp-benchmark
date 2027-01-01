@@ -231,9 +231,11 @@ export const CATEGORY_KEYWORDS = [
 
 /** Keyword heuristic over name/title/description; falls back to "Other". */
 export function guessCategory(...texts) {
+  // The official registry name is stable across description changes.
+  if (texts[0] === 'ai.supergood/mcp') return 'Web Scraping & Automation';
   const haystack = ` ${texts.filter(t => typeof t === 'string').join(' ').toLowerCase()} `;
   for (const [category, keywords] of CATEGORY_KEYWORDS) {
-    if (keywords.some(k => haystack.includes(k))) return category;
+    if (keywords.some(k => k === 'ui' ? /\bui\b/.test(haystack) : haystack.includes(k))) return category;
   }
   return 'Other';
 }
