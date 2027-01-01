@@ -386,6 +386,9 @@ function readOptions(args) {
     };
 }
 function readToolFile(file) {
+    return readToolCatalog(file).tools;
+}
+function readToolCatalog(file) {
     const filePath = path.resolve(file);
     let input;
     try {
@@ -410,7 +413,16 @@ function readToolFile(file) {
         throw new Error('Expected a tool array, a { "tools": [...] } object, or a tools/list JSON-RPC response.');
     }
     tools.forEach(assertToolDefinition);
-    return tools;
+    return {
+        tools: tools,
+        replaceTools(fixedTools) {
+            if (Array.isArray(input))
+                return fixedTools;
+            if (isRecord(list))
+                list.tools = fixedTools;
+            return input;
+        },
+    };
 }
 function errorMessage(error) {
     return error instanceof Error ? error.message : String(error);
@@ -467,11 +479,11 @@ async function run() {
         return;
     }
     if (options.fix && options.file) {
-        const rawTools = readToolFile(options.file);
-        const { tools: fixedTools, changes } = fixToolCatalog(rawTools);
+        const catalog = readToolCatalog(options.file);
+        const { tools: fixedTools, changes } = fixToolCatalog(catalog.tools);
         if (options.write) {
             const targetPath = options.write === '__DEFAULT__' ? path.resolve(options.file) : path.resolve(options.write);
-            fs.writeFileSync(targetPath, JSON.stringify({ tools: fixedTools }, null, 2), 'utf-8');
+            fs.writeFileSync(targetPath, JSON.stringify(catalog.replaceTools(fixedTools), null, 2), 'utf-8');
             console.error(`✨ Fixed ${changes.length} issue(s) across ${fixedTools.length} tool(s). Saved to ${escapeText(targetPath)}`);
         }
         else {

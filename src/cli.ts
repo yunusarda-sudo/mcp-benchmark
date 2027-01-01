@@ -400,6 +400,10 @@ function readOptions(args: string[]) {
 }
 
 function readToolFile(file: string): McpToolDefinition[] {
+  return readToolCatalog(file).tools;
+}
+
+function readToolCatalog(file: string) {
   const filePath = path.resolve(file);
   let input: unknown;
   try {
@@ -425,7 +429,14 @@ function readToolFile(file: string): McpToolDefinition[] {
   }
 
   tools.forEach(assertToolDefinition);
-  return tools as McpToolDefinition[];
+  return {
+    tools: tools as McpToolDefinition[],
+    replaceTools(fixedTools: McpToolDefinition[]) {
+      if (Array.isArray(input)) return fixedTools;
+      if (isRecord(list)) list.tools = fixedTools;
+      return input;
+    },
+  };
 }
 
 function errorMessage(error: unknown): string {
@@ -489,11 +500,11 @@ async function run() {
   }
 
   if (options.fix && options.file) {
-    const rawTools = readToolFile(options.file);
-    const { tools: fixedTools, changes } = fixToolCatalog(rawTools);
+    const catalog = readToolCatalog(options.file);
+    const { tools: fixedTools, changes } = fixToolCatalog(catalog.tools);
     if (options.write) {
       const targetPath = options.write === '__DEFAULT__' ? path.resolve(options.file) : path.resolve(options.write);
-      fs.writeFileSync(targetPath, JSON.stringify({ tools: fixedTools }, null, 2), 'utf-8');
+      fs.writeFileSync(targetPath, JSON.stringify(catalog.replaceTools(fixedTools), null, 2), 'utf-8');
       console.error(`✨ Fixed ${changes.length} issue(s) across ${fixedTools.length} tool(s). Saved to ${escapeText(targetPath)}`);
     } else {
       console.error(`✨ Fixed ${changes.length} issue(s) across ${fixedTools.length} tool(s). (Pass --write to save)`);
