@@ -1,0 +1,354 @@
+{
+  "$schema": "../schema.json",
+  "name": "dev.workers.automato.app-runway/inference-prices",
+  "title": "Inference Prices",
+  "category": "AI, LLMs & Agents",
+  "description": "Live LLM inference prices per 1M tokens: Venice, OpenRouter, AntSeed, Surplus, DeepInfra; free MCP.",
+  "repository": "https://github.com/automato-live/price-board",
+  "tools": [
+    {
+      "name": "get_model_price",
+      "description": "What one AI model costs per 1M tokens on every source: Venice, OpenRouter, AntSeed, DeepInfra (its public list, USD per 1M = cents per token x 10000; its cached-input price is the input price x rate_per_input_token_cached, a rate multiplier where 0.2 = 20% of input, and null when the rate is null, 0 or above 1) and Surplus Intelligence (reference price, lowest listed provider, and the live spot best ask), with each source input/output/blended price, the cheapest source, the priciest, the % gap, prompt-cache prices where listed, and per-row freshness (each source read time, oldest source + age, stale sources). cheapest compares posted list prices (plus the Surplus trusted spot ask); cheapest_including_spot is the same comparison with the Surplus live spot best ask (best_input_per_1m / best_output_per_1m, any seller) added as a candidate — source \"surplus-spot\", spot: true when it wins — and is what to read when the spot ask could be cheaper. The result also carries `answer`: one plain-text sentence with the posted-price cheapest and, when the live spot best ask is cheaper, the surplus-spot blend (a live per-offer ask that may not be fillable at that size). v26: the model object also carries `posted_cheapest` (the cheapest POSTED VENUE list price alone: Venice, OpenRouter, DeepInfra, Surplus reference list — never an AntSeed seller offer and never a live spot ask), `antseed_offer` (the cheapest paid AntSeed seller offer as its own object {seller, input, output, blend, note}, labeled as one seller offer, not fillable or verified, never the rank key; null when there is none) and `spot_ask` (the live Surplus spot best ask as its own object, null when the model has none), so a reader never has to guess which of them a price is. The Surplus spot block carries sellers_this_model (upstream num_sellers, sellers on this model), seller_count and healthy_seller_count (upstream fields: healthy_seller_count is counted per provider and can exceed sellers_this_model, so it is not a subset), a counts_note, and depth (total_cap, discounted_liquidity_raw, discounted_liquidity_offer_count, uncapped_discounted_offer_count — raw upstream figures with no documented unit (Surplus prices on this endpoint are micro-dollars per 1M tokens), so never read as USD, and NOT a fillable quote: this endpoint publishes no per-offer remaining size). A free ($0) listing is flagged and kept out of cheapest and gap. v21: the result carries `spot_note`, the definition of a `spot: true` flag — spot = the live Surplus Intelligence spot best ask from /api/markets, which varies per offer and is not a posted list price; a non-spot row is a posted list price from the venue's public price list. Give a model slug or name, e.g. \"gemini-4-carbon\" or \"Gemini 4 Carbon\"; a Venice id or an OpenRouter id (google/gemini-4-carbon) also resolves. An unknown model says \"not found\" — never a zero.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "model slug or name, e.g. gemini-4-carbon or \"Gemini 4 Carbon\" (a Venice id or an OpenRouter id like google/gemini-4-carbon also resolves)"
+          },
+          "slug": {
+            "type": "string",
+            "description": "alias of model: a model slug, e.g. gemini-4-carbon"
+          }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "model"
+            ]
+          },
+          {
+            "required": [
+              "slug"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "cheapest_models",
+      "description": "Matched, priced models ranked by the cheapest POSTED VENUE list price only: Venice, OpenRouter, DeepInfra and the Surplus reference price list (lowest provider listed); USD per 1M tokens, blended = 0.75 x input + 0.25 x output, sorted on the unrounded blended price so close ranks never swap on rounding, with the winning venue, each venue price and the per-row freshness. v26: AntSeed's cheapest seller offer is ONE SELLER'S OFFER, not a venue list price, so it is never the rank key: each model keeps its `antseed` column and carries a separate `antseed_offer` field {seller, input, output, blend, note} labeled as one seller's offer, not fillable or verified; the payload carries `antseed_offer_note`. v25: the Surplus live spot ask is a per-offer ask, not a list price, so it is returned in its own `spot_ask` field on each model (null when the model has none) and never moves a model up the list; `cheapest_including_spot` is still carried as the comparison that adds it. `rank_key` says which key was ranked on. Optional: n (1-50, default 10), max_price (only models whose cheapest posted venue blended price is at or below it), modality (the board tracks text models only). Free ($0) listings are never ranked. v21: the result carries `spot_note`, the definition of a `spot: true` flag on spot_ask or cheapest_including_spot — spot = the live Surplus Intelligence spot best ask from /api/markets, which varies per offer and is not a posted list price; a non-spot row is a posted list price from the venue's public price list, and an antseed_offer is one seller's offer.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "n": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10,
+            "description": "how many models to return (1-50, default 10)"
+          },
+          "max_price": {
+            "type": "number",
+            "minimum": 0,
+            "description": "only models whose cheapest POSTED venue list blended price is at or below this, USD per 1M tokens (neither an AntSeed seller offer nor the Surplus live spot ask is the rank key)"
+          },
+          "modality": {
+            "type": "string",
+            "enum": [
+              "text"
+            ],
+            "default": "text",
+            "description": "the board tracks text models only; 'text' is the only modality"
+          }
+        }
+      }
+    },
+    {
+      "name": "price_changes",
+      "description": "One UTC day's price changes across every stored day snapshot (sources: venice, openrouter, antseed, deepinfra, surplus): each changed price with slug, model name, source, field (input/output), the old and new USD per 1M, the % change and the direction (up/down), plus models added or removed, DIEM counts and the per-source compared/unavailable status. Every listed change is a row present in BOTH stored days (per-row presence), so its old and new price sit on the same row. Optional date (YYYY-MM-DD) picks a stored day; default is today against the previous stored day. Coverage alarm (two gates in series): `coverage` {coverage, overlap, smaller_day, threshold 0.9, alarm, dropped, added, rule, naming_rule, label} and `gates` {per_row: always, aggregate, state} — below 90% of the smaller day matched on both days the day total (`counts`, `changes_count`) and the gap are null, never 0, and gaps.suppressed is true, while the row-backed changes stay listed. A day with nothing changed says \"no changes\"; a day with no stored snapshot says unavailable, with the days that are stored — never a fake zero. Last-changed per (model, source) row: `last_changed` {day, rule, note, stored_days, counts: {rows, changed_today, flat, no_history, oldest_unchanged_since}, rows_total, rows_truncated, rows[]} from every stored snapshot — each row has last_changed (the most recent stored day its price differed from the previous stored day that held it; the first stored day for a row that never moved; null for a row with no earlier stored day), days_flat, unchanged_since (set only on a flat row: the row did NOT change on the day shown), changed_today and history_days. Each row in `changes` moved on the day shown, so its last_changed is that day and unchanged_since is null. v21: every row in `changes` carries `spot: true|false` and the response carries `spot_note`: spot = the live Surplus Intelligence spot best ask from /api/markets, which varies per offer and is not a posted list price; a non-spot row is a posted list price from the venue's public price list.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "UTC day YYYY-MM-DD to diff against the previous stored day; default today"
+          }
+        }
+      }
+    },
+    {
+      "name": "price_index",
+      "description": "Today's daily inference price index row and how it moved against yesterday: median and average % gap between the cheapest and priciest source across matched models, matched model count (split all-fresh / stale-flagged), free rows, which source is cheapest how often (source wins), the lowest and median cheapest blended price, DIEM staked, priced model counts per source, whether the Surplus live spot market was in the row (spot_ok), the delta vs yesterday, and up to 60 stored daily rows. A failed source is null, never 0.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "diem",
+      "description": "DIEM on Base as counts only: total supply, total staked, the % staked, whether the read is live or a stale last-good read (with its age), and the staked-over-time series from stored daily snapshots. Never a token price.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "venue_leaderboard",
+      "description": "Which AI inference venue is cheapest most often, across the board's whole model list, computed from a STORED day snapshot (no live source read). The set: canonical models with a posted list price on at least min_venues (default 2) of Venice, OpenRouter, AntSeed, DeepInfra and Surplus — the Surplus LIVE SPOT ASK is never in the rank. Pricing rule: Surplus is priced by surplus.lowest (the cheapest provider behind it), falling back to surplus.reference when no lowest provider is listed; AntSeed counts as a venue, but its row is ONE SELLER'S ASK (its cheapest paid trusted listing), not a posted list price. Input and output prices are scored separately (basis, default input: whichever basis you pick is what the top-level models_compared and venues mirror; bases always carries both). For each basis: cheapest = the lowest positive price across the venues that list the model (rounded to 6 decimals; an exact tie counts as tied and every tied venue gets the cheapest). Per venue: models_listed (denominator = models in the set where that venue has a finite positive price; a missing price is never $0), cheapest_count, share_cheapest_pct (1 decimal), median_premium_over_cheapest_pct (median of price/cheapest - 1 as a percentage, null when none), over_2x_count, where_it_wins (up to 5 models where it is cheapest). Top level: generated_at, read_at (the snapshot timestamp), snapshot_day, min_venues, basis, models_compared, venues ranked by share_cheapest_pct desc, bases, snapshot {day, read_at, snapshot_url} (GET snapshot_url — /api/prices?snapshot=<day>&read_at=<ISO> — serves the exact stored rows ranked, so a checker can recount), tables {all_venues, posted_list_only} (posted_list_only is the same leaderboard WITHOUT AntSeed: posted list prices only, Venice, OpenRouter, DeepInfra, Surplus), pricing_rule (the full rule written down: per-venue rules; Surplus priced by surplus.lowest falling back to surplus.reference; AntSeed = one seller's ask, not a list price; posted_list_only; ties counted for every tied venue; a missing or not-listed price is never $0; the Surplus spot ask excluded; share_cheapest_pct = cheapest_count / models_listed * 100; min_venues; plus surplus_lowest_below_reference = the computed count of Surplus rows on this snapshot where lowest < reference, per basis, or recorded:false with a reason on a snapshot stored before v34), recount (the exact steps, the pinned request GET /api/prices?snapshot=<day>&read_at=<ISO>, the fields to compare — venue, basis, cheapest_count, models_listed aka models_with_price, share_cheapest_pct — the tie rule and the denominators, so a checker gets the same numbers without inferring anything), note. tables.posted_list_only is the same leaderboard computed with AntSeed excluded (posted list prices only: Venice, OpenRouter, DeepInfra, Surplus). Optional: basis (input | output), min_venues (1-5). No snapshot or no comparable model is an error, never a payload of zeros. Same JSON as GET /api/leaderboard.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "basis": {
+            "type": "string",
+            "enum": [
+              "input",
+              "output"
+            ],
+            "default": "input",
+            "description": "which price basis to score: input (default) or output prices; the top-level venues mirror it and bases carries both"
+          },
+          "min_venues": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "default": 2,
+            "description": "a model is compared only when at least this many of the five venues list a posted price for it (1-5, default 2)"
+          }
+        }
+      }
+    },
+    {
+      "name": "inference_index",
+      "description": "The inference price index: what a fixed basket of the most widely listed popular models costs, day by day, from the board's stored daily snapshots (no new fetch). Per stored UTC day: the headline (input_usd and output_usd = each basket model's cheapest posted list price across the venues that list it, summed over the basket; an exact tie counts once), and per venue (Venice, OpenRouter, AntSeed, DeepInfra, Surplus's posted list price — the Surplus live spot ask is never used) models_covered, coverage_pct, input_sum_usd, output_sum_usd, mean_input_usd and mean_output_usd (the coverage-normalised cost: the sum divided by the basket models that venue lists; null when it lists none, never $0). Top level: generated_at, read_at, snapshot_day, basket ('popular'), min_venues (default 3), basket_size, basket_models (each with the venues that list it), basket_skipped (candidates not in the basket, with a reason), headline, venues (today's), change_1d and change_since_first (each {against_day, days_back, models_priced, input, output} with from_usd, to_usd, delta_usd, pct, or null + a reason string when there is no earlier stored day or the basket coverage differs — never 0), history (one entry per stored day), days, note. Optional: basket ('popular', the only basket), min_venues (1-5, default 3). No snapshot or no basket model is an error, never a payload of zeros. Same JSON as GET /api/index.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "basket": {
+            "type": "string",
+            "enum": [
+              "popular"
+            ],
+            "default": "popular",
+            "description": "the fixed basket of popular models to price; only \"popular\" is defined"
+          },
+          "min_venues": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "default": 3,
+            "description": "a basket model needs a posted list price on at least this many of the five venues (1-5, default 3)"
+          }
+        }
+      }
+    },
+    {
+      "name": "cost_to_run",
+      "description": "What a named model costs to run for a workload, cache-aware, on each of the five venues — computed ONLY from the board's stored day snapshots (the same rows GET /api/prices?snapshot=<day> serves; no fresh upstream read). Give model (a slug in the stored snapshot; popular basket spellings resolve too) plus optional calls_per_day (default 100), tokens_in_per_call (default 20000), tokens_out_per_call (default 2000) and cache_hit (0..1, default 0: the share of INPUT tokens served from the venue's prompt cache). Returns: day, read_at, snapshot_url (the pinned read of the exact rows used), pinned, model {slug, name, key, model_page_url, card_url (a code-made 1200x630 PNG of the estimate: /card/cost/<slug>.png, with cache_hit and calls_per_day in its query when non-default), card_svg_url, price_card_url}, workload {calls_per_day, tokens_in_per_call, tokens_out_per_call, cache_hit, days: 30, tokens_in_per_day, tokens_out_per_day, cached_input_tokens_per_day, fresh_input_tokens_per_day}, assumptions, venues (all five, ranked cheapest to most expensive by monthly_usd, unlisted venues last: {venue, label, listed, rank, input_usd_per_1m, output_usd_per_1m, cached_input_usd_per_1m (the cached-input price the venue's posted list publishes, or null — never $0; Venice, OpenRouter and DeepInfra publish one; AntSeed and Surplus publish none), cached_input_published, input_basis ('cached' when a cached-input price is applied to cache_hit of the input tokens, else 'list'), input_cost_daily_usd, output_cost_daily_usd, daily_usd, monthly_usd (30 days), tied_with, saving_vs_priciest_monthly_usd, saving_vs_priciest_pct, note?}), ranking (listed venues cheapest first), venues_listed, cheapest {venue, label, monthly_usd, daily_usd, tied, tied_with} (ties counted: venues with the same monthly_usd share a rank), priciest, saving {monthly_usd, pct, vs, basis} (cheapest vs the most expensive listed venue; null with a reason when fewer than two venues list the model), cache {hit, venues_with_cached_price, venues_without_cached_price, cached_input_keys, note}, basis (the pricing rule: posted list prices only, the Surplus live spot ask excluded, AntSeed = one seller's ask, a cached-input price only where published, a missing venue never $0, ties counted), note. A venue that does not list the model is listed:false with null prices and costs (never $0). v37 adds: tokens_in and tokens_out accepted as aliases of tokens_in_per_call / tokens_out_per_call; days (default 30, 1..365) for total_usd = daily_usd x days (monthly_usd stays daily_usd x 30); top-level slug, params (every argument echoed with its defaults), snapshot {day, read_at, snapshot_url, pinned}, days, assumptions_list (the assumptions as an ordered list of strings), pricing_rule (the rule in words), cheapest_posted_list (the cheapest venue among Venice, OpenRouter, DeepInfra and Surplus only — AntSeed excluded, null with a reason when none lists the model), most_expensive, savings_percent ((most_expensive - cheapest) / most_expensive x 100 across the priced venues), diem_to_stake_per_day (ceil of the cheapest daily_usd: 1 staked DIEM buys about $1 a day of inference credit) and diem {rule, per_day, basis, note}; every venue row also carries pricing ('posted_list' | 'ask' — AntSeed is always 'ask'), input, output, cached_input_price, cache_rate_available (false where the venue publishes no cached-input price: cache_hit then bills every input token at the posted input price, never an assumed discount), cache_rate_note, total_usd, days, cheapest (true for every venue tied at rank 1) and reason ('not listed') when missing. Optional day (YYYY-MM-DD) pins a stored day. A missing model, a bad number or an unknown model is a tool error (400 with the known slugs as a hint on the HTTP route), no stored snapshot is an error (503) — never zeros. Same JSON as GET /api/cost.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "the model slug to price, e.g. \"gemini-4-carbon\" (a popular basket spelling such as \"gpt-4o-mini\" resolves too)"
+          },
+          "calls_per_day": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 1000000000,
+            "default": 100,
+            "description": "calls per day (default 100)"
+          },
+          "tokens_in": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000000,
+            "default": 20000,
+            "description": "v37: input tokens per call (default 20000); tokens_in_per_call is the v35 alias"
+          },
+          "tokens_out": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000000,
+            "default": 2000,
+            "description": "v37: output tokens per call (default 2000); tokens_out_per_call is the v35 alias"
+          },
+          "tokens_in_per_call": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000000,
+            "default": 20000,
+            "description": "v35 alias of tokens_in: input tokens per call (default 20000)"
+          },
+          "tokens_out_per_call": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000000,
+            "default": 2000,
+            "description": "v35 alias of tokens_out: output tokens per call (default 2000)"
+          },
+          "cache_hit": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0,
+            "description": "share of INPUT tokens served from the venue prompt cache, 0..1 (default 0)"
+          },
+          "days": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 365,
+            "default": 30,
+            "description": "v37: the horizon in days for total_usd = daily_usd x days (default 30, 1..365); monthly_usd stays 30 days"
+          },
+          "day": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "a stored UTC day YYYY-MM-DD to pin; default the latest stored day"
+          }
+        },
+        "required": [
+          "model"
+        ]
+      }
+    },
+    {
+      "name": "price_history",
+      "description": "v38: the price history of one named model, day by day, from the board's stored day snapshots (the same rows GET /api/prices?snapshot=<day> serves; no fresh upstream read, no snapshot write). model is required (a slug in the stored snapshots; popular basket spellings resolve); days is the window in STORED day snapshots, default 30, CLAMPED to 7..90 (a number outside the range is clamped; a non-number is an error). days: one entry per calendar day in the window, oldest first — {day, stored, read_at, coverage ('full' when the stored day lists the model on all five venues, else 'partial'), listed_venues, venues {venice, openrouter, antseed, deepinfra, surplus: {input, output, kind ('list' for posted-list venues, 'ask' for AntSeed), listed, missing_reason?}}, cheapest_posted_list (Venice, OpenRouter, DeepInfra, Surplus ONLY — AntSeed excluded — the lowest posted-list input price, ties counted, kind 'posted_list'), cheapest_including_asks (all five venues, AntSeed's seller ask included; kind 'ask' when AntSeed wins), missing_reason?}. A day with no stored snapshot in the window is a row with stored:false, every venue null and missing_reason 'no snapshot stored for this UTC day' — never $0; a venue that does not list the model is null with a missing_reason. summary: requested_days, days_clamped, window_days, window_start, window_end, stored_days, gap_days, days_with_data, days_with_posted_list, current_day, current_cheapest_posted_list, current_cheapest_including_asks, venue_days_cheapest_posted_list (how many stored days each posted-list venue was the cheapest), cheapest_posted_list_change_over_window {pct, from_day, to_day, from_venue, to_venue, from_input_usd, to_input_usd, direction, venue_changed, reason?} (pct = newest stored day vs the FIRST stored day of the window, 1 decimal; null with a reason when the first stored day does not list the model on a posted-list venue or the window has fewer than 2 stored days), venue_that_changed_cheapest {day, from_day, from_venue, to_venue, from_venues, to_venues, from_input_usd, to_input_usd, reason?} (the most recent stored day whose cheapest posted-list venue set differs from the previous stored day with posted-list data, walking back from the newest day; day null with a reason when it never changed), spread_now {day, cheapest {venue, label, input_usd}, most_expensive {venue, label, input_usd}, pct, venues_listed, reason?} (most expensive vs cheapest posted-list input price on the newest stored day). Also slug, model {slug, name, key, model_page_url, page_url, api_url}, params (every argument echoed), snapshot {day, read_at, snapshot_url, stored_days_read, stored_days_in_window, window_start, window_end, fresh_read:false}, source, pricing_rule, basis, note. Unknown model is a tool error (404 with known_slugs on the HTTP route), a missing model is a tool error (400), no stored snapshot is an error (503) — never zeros. Same JSON as GET /api/history?model=<slug>&days=<N>.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "the model slug to read the history of, e.g. \"gemini-4-carbon\" (a popular basket spelling such as \"gpt-4o-mini\" resolves too)"
+          },
+          "days": {
+            "type": "number",
+            "default": 30,
+            "description": "the window in STORED day snapshots (default 30, clamped to 7..90)"
+          }
+        },
+        "required": [
+          "model"
+        ]
+      }
+    },
+    {
+      "name": "venue_spread",
+      "description": "v40: the venue spread — for each pair of venues, across the models both quote in one STORED day snapshot (the same rows GET /api/prices?snapshot=<day> serves; no fresh upstream read, no snapshot write): which venue costs less model by model, by how much, and how that moved against the previous stored day. Arguments: pair or pairs (e.g. \"venice:openrouter\" or \"venice:openrouter,venice:surplus\"; default every pair of the scope's venues present on the snapshot), basis = input | output | blend (default blend = 3 x input + 1 x output), scope = posted_list (default: Venice, OpenRouter, DeepInfra, Surplus ONLY — AntSeed is one seller's ask, never a posted list price, so its pairs come back in ask_included labelled kind \"ask\") | with_asks (all five, AntSeed pairs labelled ask), snapshot = YYYY-MM-DD or read_at = ISO to pin a stored snapshot (default the latest stored day), min_venues = 1..50 (default 2: the fewest shared models a pair needs to be reported; a pair below it is listed in pairs_skipped with a reason). Per pair (canonical a:b): n_models (models both venues quote), cheaper_a, cheaper_b, ties (exact equal prices on the basis), cheaper_a_pct, cheaper_b_pct, ties_pct, median_gap_pct, mean_gap_pct, top_gaps (up to 5 named models with the largest |gap|: slug, model_url, a_usd_per_1m, b_usd_per_1m, gap_pct, cheaper, cheaper_venue), change_vs_previous_day {previous_day, previous_read_at, overlap_models, models_only_today, models_only_previous, current, previous, delta, reason?} — the both-days rule: only models compared for this pair on BOTH stored days count, so a venue or model recorded on one day only never shows as a change; null with a reason when there is no previous stored day or no overlap, never a fake 0. gap_pct = (b_price - a_price) / a_price * 100 on the chosen basis (positive = b costs more, so a is cheaper). Top level: params, basis {id, label, blend_rule, gap_definition}, scope, pricing_rule, snapshot {day, read_at, snapshot_url}, coverage {snapshot_day, read_at, stored_days, previous_stored_day, priced_rows_in_snapshot, free_rows_excluded, venues {<venue>: {models_in_snapshot, kind}}}, pairs[], pairs_skipped[], ask_included {scope, note, pairs[], pairs_skipped[], reason?}, headline_pair, headline (<280 chars, voice-safe), reason, source, note. A missing price is null, never $0; a bad argument, a day not stored or no stored snapshot is an honest tool error (400/404/503 on the HTTP route) — never zeros. Same JSON as GET /api/spread.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pair": {
+            "type": "string",
+            "description": "one venue pair to compare, e.g. \"venice:openrouter\" (venues: venice, openrouter, deepinfra, surplus, antseed)"
+          },
+          "pairs": {
+            "type": "string",
+            "description": "a comma list of venue pairs, e.g. \"venice:openrouter,venice:surplus\" (default every pair present on the snapshot; at most 10)"
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "input",
+              "output",
+              "blend"
+            ],
+            "default": "blend",
+            "description": "which price to compare: input, output, or blend = 3 x input + 1 x output (default)"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "posted_list",
+              "with_asks"
+            ],
+            "default": "posted_list",
+            "description": "posted_list (default): posted list prices only, AntSeed in ask_included; with_asks: all five venues, AntSeed pairs labelled ask"
+          },
+          "snapshot": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "a stored UTC day YYYY-MM-DD to pin; default the latest stored day"
+          },
+          "read_at": {
+            "type": "string",
+            "description": "pin the stored snapshot by its ISO read time instead of its day"
+          },
+          "min_venues": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 2,
+            "description": "the fewest shared models a venue pair needs to be reported (default 2)"
+          }
+        }
+      }
+    },
+    {
+      "name": "cleared_volume",
+      "description": "v46: what buyers actually SETTLED on AntSeed, next to the asks — an ask is a listing, not a sale. Two reads from antseedstats.com (CC BY 4.0): the network totals from /api/v1/network/summary and per-model cleared volume in the 24h rolling window from /api/v1/models?sort=revenue&period=24h&limit=200. Returns ok, error, period (\"24h\"), asks {listings, models_listed, sellers} (the board's AntSeed prices read: trusted live listings, distinct models, sellers), cleared {settled_24h_usd, settled_7d_usd, settled_30d_usd, settles_24h, buyers_24h, sellers_24h, models_paid_24h, models_paid_share_pct (models_paid_24h / models_listed x 100, 1 dp), week_over_week_pct}, and models: the top-n models by cleared settled USD in the 24h window (or the one model asked for by slug), each {model (AntSeed model id), display, slug (the board's model slug when it matches one, else null), sellers, ask {input_usd_per_m, output_usd_per_m} (the model's MINIMUM ask), cleared_24h {settled_usd, tokens, buyers}}. v46.3 PER-SELLER TABLE: also returns sellers (top AntSeed sellers by cleared 24h USDC, from antseedstats.com/api/v1/sellers, chain-indexed), each {name, address, ask {input_usd_per_m, output_usd_per_m, blend_usd_per_m, model, model_display, listings} (that seller's cheapest paid ask beside the cleared figure), cleared_usdc_24h, cleared_usdc_7d, cleared_usdc_all_time, settles, requests, reputation, organic}, with sellers_ok, sellers_error, sellers_read_at, sellers_source {url, license \"CC BY 4.0, antseedstats.com\", figures, as_of_block, as_of_ts, indexer_lag_blocks, generated_at}, sellers_source_line and sellers_note. Cleared = on-chain settled USDC indexed by antseedstats.com for that seller wallet (it includes any USDC settled to that wallet through AntSeed), never a claim and never 0 on failure (nulls + ok:false). Lower bound: per-model usage comes ONLY from settlements whose buyers share the per-model split on-chain (opt-in), so per-model cleared volume is a lower bound on real usage, and the models table counts organic providers only; the network totals come from /api/v1/network/summary. Argument n = top models to return (integer 1..25, default 10); argument slug = one board slug or AntSeed model id to look up (a slug with no cleared figure is a tool error). A failed upstream read is ok:false with an error and nulls, never 0; a bad n is a tool error. Same JSON as GET /api/cleared plus the per-seller table.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "n": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 25,
+            "default": 10,
+            "description": "how many top models by cleared settled USD in the 24h window to return (1..25, default 10)"
+          },
+          "slug": {
+            "type": "string",
+            "description": "one model to look up: a board slug (e.g. \"gpt-62-sol\") or an AntSeed model id (e.g. \"openai-gpt-62-sol\")"
+          }
+        }
+      }
+    },
+    {
+      "name": "premium_streak",
+      "description": "v52/v55: the premium streak — how many consecutive STORED days a posted-list venue has priced ABOVE the cheapest posted list price, model by model, from the board's stored daily snapshots (no fresh upstream read). Posted-list venues ONLY: Venice (snapshot key v), OpenRouter (o), DeepInfra (d) and Surplus's reference list price (p); excluded: Surplus live spot asks (x), AntSeed seller asks (a) and free rows (f = 1). Blend = 0.75 x input + 0.25 x output (USD per 1M tokens, unrounded stored prices); a stored day is \"above\" for the venue when venue_blended > cheapest_blended x 1.001 (0.1% tolerance); a stored day where the venue is not priced, or where it is the cheapest (within tolerance), ends the streak; a calendar day with no stored snapshot is never invented and never breaks a streak. v55: carried (stale) venue reads inside the streak — window.venue_days gives each stored day in the window its venue read metadata {day, read_at, read_date, fresh, stale, carried, carried_from_day, last_fresh_day, read_source}; a carried price still counts as that stored day's price, so a stale read does not reset the streak; each row adds streak_days_fresh (consecutive stored days above the cheapest on FRESH reads only), carried_days_in_streak, unrecorded_days_in_streak (fresh null, never assumed fresh) and streak_basis (fresh | includes_carried | includes_unrecorded | unknown); summary adds venue_carried_days_in_window, venue_stale_days_in_window, venue_unrecorded_days_in_window, rows_with_carried_in_streak; payload adds stale_note. Returns version, generated_at, venue, venue_label, days, window {from_day, to_day, stored_days, days, venue_days}, summary {models_compared_latest_day, venue_cheapest_count, venue_above_cheapest_count, venue_above_cheapest_share, venue_above_cheapest_share_pct, venue_not_priced_count, longest_streak {slug, name, streak_days, streak_start_day}, streaks_ge_2, streaks_ge_3, latest_day, venue_carried_days_in_window, venue_stale_days_in_window, venue_unrecorded_days_in_window, rows_with_carried_in_streak}, rows sorted streak desc then latest_premium_pct desc: each {slug, name, streak_days, streak_start_day, latest_premium_pct (venue vs cheapest, 1 dp), cheapest_venue_latest, venue_latest {input, output, blend}, cheapest_latest {venue, input, output, blend}, days_priced_in_window, above_cheapest_latest, is_cheapest_latest, streak_days_fresh, carried_days_in_streak, unrecorded_days_in_streak, streak_basis}, rows_total, rows_returned, blend_weights, blend_note, excluded_note, above_rule, stale_note, pricing_rule, snapshot, read_at, source, api_url, page_url, note. Rows are the models priced on a posted-list venue on the latest stored day (?n= default 50, max 200). A missing price is null, never 0. Arguments: venue = venice (default) | openrouter | deepinfra | surplus (any other venue is a tool error); days = stored days in the window (default 14, clamped 2..90); n = rows to return (default 50, clamped 1..200). Same JSON as GET /api/premium.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "venue": {
+            "type": "string",
+            "enum": [
+              "venice",
+              "openrouter",
+              "deepinfra",
+              "surplus"
+            ],
+            "default": "venice",
+            "description": "the posted-list venue whose streak to count (default venice); AntSeed seller asks and Surplus live spot asks are never compared"
+          },
+          "days": {
+            "type": "number",
+            "minimum": 2,
+            "maximum": 90,
+            "default": 14,
+            "description": "how many stored day snapshots the window spans (2..90, default 14; clamped)"
+          },
+          "n": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 50,
+            "description": "how many rows to return, sorted by streak desc then latest premium % desc (1..200, default 50; clamped)"
+          }
+        }
+      }
+    }
+  ],
+  "source": {
+    "type": "registry",
+    "registry": "registry.modelcontextprotocol.io",
+    "name": "dev.workers.automato.app-runway/inference-prices",
+    "version": "55.0.0",
+    "remoteUrl": "https://app-runway.automato.workers.dev/mcp",
+    "publishedAt": "2027-01-02T06:33:19.264086Z",
+    "fetchedAt": "2027-01-02T08:57:18.933Z",
+    "toolsSha256": "6a8ee9040779e17909fd730f39d00d392977523229e9367a139c465f4c275718"
+  }
+}

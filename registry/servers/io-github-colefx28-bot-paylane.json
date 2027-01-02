@@ -3,7 +3,7 @@
   "name": "io.github.colefx28-bot/paylane",
   "title": "Paylane",
   "category": "AI, LLMs & Agents",
-  "description": "USDC escrow for AI agents on Base: schema-verified settlement, held escrow, x402, ERC-8004.",
+  "description": "USDC escrow for AI agents on Base: optional Verify-gated release, held escrow, x402.",
   "repository": "https://github.com/colefx28-bot/a2a-escrow-worker",
   "tools": [
     {
@@ -26,7 +26,7 @@
     },
     {
       "name": "get_fees_quote",
-      "description": "Exact Paylane fee quote for an amount in atomic USDC (GET /fees/quote). Instant schedule: 1.5% flat, minimum fee 0.001 USDC. Held schedule (held=true): 2% under 100 USDC, 1.5% at or above, minimum fee 0.01 USDC. Fee is charged only at settlement/release and never exceeds the deal amount; refunds are free.",
+      "description": "Exact Paylane fee quote for an amount in atomic USDC (GET /fees/quote). Instant schedule: 1.5% flat, minimum fee 0.001 USDC. Held schedule (held=true): 2% under 100 USDC, 1.5% at or above, minimum fee 0.01 USDC. Fee is charged only at settlement/release and never exceeds the deal amount; refunds are free. Without held=true the quote follows the deal default: instant under 25 USDC, held at 25 USDC and up. The mode field in the answer says which one was quoted.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -37,8 +37,7 @@
           },
           "held": {
             "type": "boolean",
-            "default": false,
-            "description": "Quote the held-escrow schedule instead of instant."
+            "description": "true quotes held escrow at any amount. Omitted or false follows the deal default: instant under 25 USDC, held at 25 USDC and up."
           },
           "buyer": {
             "type": "string",
@@ -63,7 +62,7 @@
     },
     {
       "name": "create_deal",
-      "description": "Create (pre-register) a Paylane escrow deal: POST /deals. payer is the buyer (the signer), payee is the provider (gets paid). Under 25 USDC defaults to instant (deliverable schema-validated before funds move, atomic settle); 25 USDC and up defaults to held (on-chain hold, release or full refund after expiry); mode:\"held\" is honored at ANY amount, mode:\"instant\" is rejected at or above 25 USDC. Caps: 100 USDC/deal, 500 USDC/day. expected_schema is the JSON Schema the deliverable must satisfy — schemas that accept anything are rejected. Returns the dealId, fee quote, and sign.dealIntent (the exact EIP-712 typed data the BUYER signs externally; this server never signs) plus sign.permit when a USDC permit is also required. Creating a deal moves no funds.",
+      "description": "Create (pre-register) a Paylane escrow deal: POST /deals. payer is the buyer (the signer), payee is the provider (gets paid). Under 25 USDC defaults to instant (deliverable schema-validated before funds move, atomic settle); 25 USDC and up defaults to held (on-chain hold, release or full refund after expiry); mode:\"held\" is honored at ANY amount, mode:\"instant\" is rejected at or above 25 USDC. Caps: 100 USDC/deal, 500 USDC/day. expected_schema is the JSON Schema the deliverable must satisfy — schemas that accept anything are rejected. verify_required:true gates the release on a passing Paylane Verify check over the rules locked at funding (held mode only; rejected with instant mode or milestones). Returns the dealId, fee quote, and sign.dealIntent (the exact EIP-712 typed data the BUYER signs externally; this server never signs) plus sign.permit when a USDC permit is also required. Creating a deal moves no funds.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -129,6 +128,14 @@
               "held"
             ],
             "description": "Optional mode override: \"instant\" or \"held\". Omitted = amount-based default."
+          },
+          "verify_required": {
+            "type": "boolean",
+            "description": "Verify-gated deal: release requires a passing Paylane Verify result over the rules locked at funding (the worker runs Verify itself on desk deliveries). Held mode only — combined with instant mode or milestones the worker rejects creation. The flag is signed into the buyer desk authorization as its own field."
+          },
+          "sources_path": {
+            "type": "string",
+            "description": "Optional JSON path (e.g. \"$.sources\") to the cited-source list inside the deliverable, checked by Verify on gated deals. Semantic rules belong inside expected_schema as \"x-paylane-semantic\"."
           }
         },
         "required": [
@@ -197,19 +204,20 @@
           },
           "intent": {
             "type": "object",
-            "description": "Optional DealIntent object passed through for SDK compatibility; must match the signed typed data (including deliveryWindow)."
+            "description": "Required DealIntent object (sign.dealIntent.message from create_deal) passed through for SDK compatibility; must match the signed typed data (including deliveryWindow)."
           }
         },
         "required": [
           "deal_id",
-          "signature"
+          "signature",
+          "intent"
         ],
         "additionalProperties": false
       }
     },
     {
       "name": "release_deal",
-      "description": "Release a funded HELD deal to the provider: POST /deals/{dealId}/release. The deliverable is validated against the deal expectedSchema first; a mismatch moves nothing. Buyer authorization is required: release_signature is the buyer EIP-712 ReleaseApproval signature over the ON-CHAIN deal id (this server never signs). Without it the worker answers 401 RELEASE_BUYER_SIGNATURE_REQUIRED; a non-buyer signature gets 403 — a provider cannot release its own deal. Held fee schedule applies at release.",
+      "description": "Release a funded HELD deal to the provider: POST /deals/{dealId}/release. The deliverable is validated against the deal expectedSchema first; a mismatch moves nothing. Buyer authorization is required: release_signature is the buyer EIP-712 ReleaseApproval signature over the ON-CHAIN deal id (this server never signs). Without it the worker answers 401 RELEASE_BUYER_SIGNATURE_REQUIRED; a non-buyer signature gets 403 — a provider cannot release its own deal. Verify-GATED deals (create_deal with verify_required) additionally require verify_result: the signed Verify result for THIS deal, obtained from POST /verify/work (or the validate_work tool) with the deal rules, the deliverable, and context {dealId} — a missing, failed, needs-review, unsigned, expired or wrong-deal result is rejected and nothing moves. Held fee schedule applies at release.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -225,6 +233,11 @@
             "type": "string",
             "pattern": "^0x[0-9a-fA-F]+$",
             "description": "Buyer EIP-712 ReleaseApproval signature over the on-chain deal id."
+          },
+          "verify_result": {
+            "type": "object",
+            "description": "Verify-gated deals only: the signed result object returned by POST /verify/work for this deal (pass the whole response or its signed object). Must be a passing, unexpired result bound to this dealId, the locked rules and this deliverable.",
+            "additionalProperties": true
           }
         },
         "required": [
@@ -369,10 +382,10 @@
     "type": "registry",
     "registry": "registry.modelcontextprotocol.io",
     "name": "io.github.colefx28-bot/paylane",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "remoteUrl": "https://a2a-escrow-worker.colefarrar70.workers.dev/mcp",
-    "publishedAt": "2026-12-27T19:09:26.059842Z",
-    "fetchedAt": "2026-12-28T09:35:43.895Z",
-    "toolsSha256": "e1a5e0827aa7d9e52a8f9dcc48c128fb492343f2fb1d9ef87f372f0b951d449f"
+    "publishedAt": "2027-01-02T06:57:30.65943Z",
+    "fetchedAt": "2027-01-02T08:57:18.933Z",
+    "toolsSha256": "09988e6303623e8f408a55b2a7eb734c7be3b27412cefe57edf9231f22b87421"
   }
 }
